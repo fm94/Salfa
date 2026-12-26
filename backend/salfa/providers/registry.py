@@ -1,0 +1,109 @@
+"""Client factory + provider connectivity helpers."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import httpx
+
+from .anthropic import AnthropicClient
+from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error
+from .mock import MockClient
+from .openai_compat import OpenAICompatClient
+
+
+def get_client(cfg: ProviderConfig):
+    if cfg.type == "mock":
+        return MockClient(cfg)
+    if cfg.type == "anthropic":
+        return AnthropicClient(cfg)
+    return OpenAICompatClient(cfg)
+
+
+def resolve_model(cfg: ProviderConfig, model_id: str) -> dict[str, Any]:
+    m = cfg.model(model_id)
+    if m is None:
+        # Unknown model id: still allow the request (gateways add models all the time).
+        m = {"id": model_id, "context_window": 128_000, "max_tokens": 32_000, "reasoning": "auto", "reasoning_mode": "none"}
+    return m
+
+
+async def fetch_models(cfg: ProviderConfig) -> list[str]:
+    """List model ids from the provider when it supports /models."""
+    if cfg.type == "mock":
+        return [m["id"] for m in cfg.models]
+    base = (cfg.base_url or "").rstrip("/")
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if cfg.type == "anthropic":
+        url = f"{base}/v1/models" if not base.endswith("/v1") else f"{base}/models"
+        headers["anthropic-version"] = "2023-06-01"
+        if cfg.api_key:
+            headers["x-api-key"] = cfg.api_key
+    else:
+        url = f"{base}/models"
+        if cfg.api_key:
+            headers["Authorization"] = f"Bearer {cfg.api_key}"
+    headers.update(cfg.extra_headers or {})
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, headers=headers)
+        if resp.status_code >= 400:
+            raise classify_http_error(resp.status_code, resp.text, cfg.name)
+        data = resp.json()
+    items = data.get("data") if isinstance(data, dict) else None
+    ids: list[str] = []
+    for it in items or []:
+        if isinstance(it, dict) and it.get("id"):
+            ids.append(str(it["id"]))
+    return sorted(set(ids))
+
+
+async def test_provider(cfg: ProviderConfig, model_id: str | None = None) -> dict[str, Any]:
+    """Test a provider: /models probe when possible, then a tiny real completion."""
+    started = time.time()
+    result: dict[str, Any] = {"ok": False, "message": "", "latency_ms": 0, "fetched_models": []}
+    model = cfg.model(model_id) if model_id else cfg.default_model()
+    if model is None and model_id:
+        model = resolve_model(cfg, model_id)
+
+    # 1. Model list (cheap signal for auth/base URL issues).
+    if cfg.type != "mock":
+        try:
+            ids = await fetch_models(cfg)
+            result["fetched_models"] = ids[:200]
+        except ProviderError as exc:
+            if exc.code in ("auth", "not_found", "connection", "timeout"):
+                result["message"] = exc.message
+                result["latency_ms"] = int((time.time() - started) * 1000)
+                return result
+        except Exception as exc:  # noqa: BLE001 - /models is optional on many gateways
+            result.setdefault("warnings", []).append(f"model list unavailable: {exc}")
+
+    if model is None:
+        result["ok"] = True
+        result["message"] = "Connected. No model configured yet — add a model id to chat."
+        result["latency_ms"] = int((time.time() - started) * 1000)
+        return result
+
+    # 2. Tiny completion through the real streaming path.
+    client = get_client(cfg)
+    req = ChatRequest(
+        system="You are a connectivity test.",
+        messages=[{"role": "user", "content": "Reply with the single word OK."}],
+        tools=[],
+        effort="off",
+        max_tokens=16,
+        purpose="title",
+    )
+    try:
+        out = await client.complete(model, req)
+        reply = (out.get("text") or "").strip().replace("\n", " ")[:80]
+        result["ok"] = True
+        result["message"] = f"Connected — {model['id']} replied: {reply or '(empty)'}"
+        result["usage"] = out.get("usage")
+    except ProviderError as exc:
+        result["message"] = exc.message
+    except Exception as exc:  # noqa: BLE001
+        result["message"] = f"Unexpected error: {exc}"
+    result["latency_ms"] = int((time.time() - started) * 1000)
+    return result

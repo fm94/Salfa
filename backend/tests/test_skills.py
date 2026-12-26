@@ -1,0 +1,114 @@
+"""Skill store: built-ins, CRUD, installs, index."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from salfa.agents import Agent
+from salfa.skills.store import SkillError, SkillStore, parse_frontmatter, render_skill_md
+
+
+def test_builtin_skills_are_listed_and_read_only(tmp_path: Path):
+    store = SkillStore(tmp_path / "skills")
+    names = {s.name for s in store.list()}
+    assert {"code-review", "debugging", "git-workflow", "writing-tests", "refactoring", "writing-docs"} <= names
+    sk = store.get("debugging")
+    assert sk is not None and sk.origin == "builtin" and sk.enabled
+    assert "Reproduce" in sk.body
+    with pytest.raises(SkillError):
+        store.update("debugging", body="hacked")
+    with pytest.raises(SkillError):
+        store.delete("debugging")
+
+
+def test_create_view_patch_delete(tmp_path: Path):
+    store = SkillStore(tmp_path / "skills")
+    sk = store.create("Deploy Helper", "How to deploy the app", "# Deploy\n\nRun the script.", category="ops", origin="learned")
+    assert sk.name == "deploy-helper" and sk.category == "ops" and sk.origin == "learned"
+    assert store.get("deploy-helper").path.exists()
+    assert (tmp_path / "skills" / "ops" / "deploy-helper" / "SKILL.md").exists()
+    with pytest.raises(SkillError):
+        store.create("deploy-helper", "dup", "body")
+    store.patch("deploy-helper", "Run the script.", "Run ./deploy.sh and wait.")
+    assert "./deploy.sh" in store.view("deploy-helper")["content"]
+    store.update("deploy-helper", description="New description")
+    assert store.get("deploy-helper").description == "New description"
+    store.delete("deploy-helper")
+    assert store.get("deploy-helper") is None
+    assert not (tmp_path / "skills" / "ops").exists()
+
+
+def test_view_file_must_stay_inside_skill(tmp_path: Path):
+    store = SkillStore(tmp_path / "skills")
+    store.create("refs", "has refs", "body")
+    root = tmp_path / "skills" / "refs"
+    (root / "references").mkdir()
+    (root / "references" / "api.md").write_text("API details")
+    data = store.view("refs", "references/api.md")
+    assert "API details" in data["content"]
+    with pytest.raises(SkillError):
+        store.view("refs", "../../../etc/passwd")
+
+
+def test_install_from_folder_with_references_and_zip(tmp_path: Path):
+    src = tmp_path / "pack" / "my-skill"
+    (src / "references").mkdir(parents=True)
+    (src / "SKILL.md").write_text(render_skill_md("my-skill", "Packed skill", "# Steps\n1. Do it\n"))
+    (src / "references" / "notes.md").write_text("notes")
+    store = SkillStore(tmp_path / "skills")
+    installed = store.install("path", str(tmp_path / "pack"))
+    assert installed == ["my-skill"]
+    sk = store.get("my-skill")
+    assert sk is not None and sk.origin == "installed"
+    assert "references/notes.md" in sk.files()
+
+    # zip with a nested skill
+    import zipfile
+
+    zpath = tmp_path / "pack.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("zipped-skill/SKILL.md", render_skill_md("zipped-skill", "From zip", "Body zip"))
+    store2 = SkillStore(tmp_path / "skills2")
+    assert store2.install("zip", str(zpath)) == ["zipped-skill"]
+
+
+def test_install_zip_with_traversal_is_refused(tmp_path: Path):
+    import zipfile
+
+    store = SkillStore(tmp_path / "skills")
+    zpath = tmp_path / "evil.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("../../evil/SKILL.md", "x")
+    with pytest.raises(SkillError):
+        store.install("zip", str(zpath))
+
+
+def test_install_builtin_name_gets_custom_suffix(tmp_path: Path):
+    src = tmp_path / "pack" / "dbg"
+    src.mkdir(parents=True)
+    (src / "SKILL.md").write_text(render_skill_md("debugging", "My debugging", "Body"))
+    store = SkillStore(tmp_path / "skills")
+    installed = store.install("path", str(src))
+    assert installed == ["debugging-custom"]
+    assert store.get("debugging").origin == "builtin"
+    assert store.get("debugging-custom").origin == "installed"
+
+
+def test_index_respects_agent_and_disabled(tmp_path: Path):
+    store = SkillStore(tmp_path / "skills")
+    agent = Agent(id="a", name="A", skills=["debugging", "refactoring"])
+    idx = store.index(agent=agent, disabled=["refactoring"], max_items=40, desc_limit=50)
+    names = [i["name"] for i in idx]
+    assert names == ["debugging"]
+    assert len(idx[0]["description"]) <= 51
+    all_idx = store.index(agent=Agent(id="b", name="B", skills="all"), disabled=[], max_items=3)
+    assert len(all_idx) == 3
+
+
+def test_frontmatter_roundtrip():
+    text = render_skill_md("n", "d", "Body\n", {"origin": "learned"})
+    meta, body = parse_frontmatter(text)
+    assert meta["name"] == "n" and meta["description"] == "d" and meta["origin"] == "learned"
+    assert body.strip() == "Body"

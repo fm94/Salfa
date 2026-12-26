@@ -1,0 +1,858 @@
+"""REST API for Salfa (all routes except /api/health require the bearer token)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import platform
+import secrets
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+
+from .. import __version__
+from ..agent.compact import compact_task
+from ..agent.learning import apply_learning, dismiss_learning, undo_learning
+from ..agents import Agent
+from ..presets import PRESETS
+from ..providers.registry import fetch_models, test_provider
+from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
+from ..tools.schemas import BUILTIN_TOOLS, SAFE_TOOLS
+from ..util import ensure_within, new_id, now, slugify
+
+router = APIRouter(prefix="/api")
+
+
+# ---------------------------------------------------------------------------
+# auth + small helpers
+# ---------------------------------------------------------------------------
+
+def extract_token(request: Request) -> str:
+    token = request.headers.get("x-salfa-token") or ""
+    if not token:
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip()
+    if not token:
+        token = request.query_params.get("token") or ""
+    return token.strip()
+
+
+async def require_auth(request: Request) -> None:
+    rt = request.app.state.rt
+    token = extract_token(request)
+    if not token or not secrets.compare_digest(token, rt.token):
+        raise HTTPException(status_code=401, detail="Unauthorized — a valid Salfa token is required.")
+
+
+def rt_of(request: Request):
+    return request.app.state.rt
+
+
+def _bad(message: str, status: int = 400) -> HTTPException:
+    return HTTPException(status_code=status, detail=message)
+
+
+def _task_or_404(rt, task_id: str) -> dict[str, Any]:
+    task = rt.db.get_task(task_id)
+    if task is None:
+        raise _bad("task not found", 404)
+    return task
+
+
+# ---------------------------------------------------------------------------
+# health / meta / auth
+# ---------------------------------------------------------------------------
+
+@router.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "name": "salfa", "version": __version__}
+
+
+@router.get("/auth/verify", dependencies=[Depends(require_auth)])
+async def auth_verify(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    return {"ok": True, "version": __version__, "home": str(rt.paths.home)}
+
+
+@router.get("/meta", dependencies=[Depends(require_auth)])
+async def meta(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    return {
+        "version": __version__,
+        "home": str(rt.paths.home),
+        "platform": platform.system(),
+        "presets": PRESETS,
+        "builtin_tools": [t["function"] for t in BUILTIN_TOOLS],
+        "safe_tools": sorted(SAFE_TOOLS),
+        "custom_tool_template": TEMPLATE_YAML,
+        "recent_dirs": rt.recent_dirs(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# settings + providers
+# ---------------------------------------------------------------------------
+
+@router.get("/settings", dependencies=[Depends(require_auth)])
+async def get_settings(request: Request) -> dict[str, Any]:
+    return rt_of(request).sm.export()
+
+
+@router.patch("/settings", dependencies=[Depends(require_auth)])
+async def patch_settings(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        rt.sm.patch(body)
+    except Exception as exc:  # noqa: BLE001 - SettingsError / ValidationError
+        raise _bad(f"Could not save settings: {exc}")
+    rt.on_settings_changed()
+    rt.emit(None, "settings.updated", {}, persist=False)
+    return rt.sm.export()
+
+
+@router.post("/providers/{pid}/test", dependencies=[Depends(require_auth)])
+async def provider_test(request: Request, pid: str, body: dict = Body(default={})) -> dict[str, Any]:
+    rt = rt_of(request)
+    cfg = rt.sm.get_provider_config(pid)
+    if cfg is None:
+        raise _bad(f"unknown provider: {pid}", 404)
+    return await test_provider(cfg, body.get("model") or None)
+
+
+@router.post("/providers/{pid}/fetch-models", dependencies=[Depends(require_auth)])
+async def provider_fetch_models(request: Request, pid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    cfg = rt.sm.get_provider_config(pid)
+    if cfg is None:
+        raise _bad(f"unknown provider: {pid}", 404)
+    try:
+        ids = await fetch_models(cfg)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(getattr(exc, "message", exc)))
+    return {"models": ids}
+
+
+# ---------------------------------------------------------------------------
+# agents
+# ---------------------------------------------------------------------------
+
+@router.get("/agents", dependencies=[Depends(require_auth)])
+async def list_agents(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    return {"agents": [a.to_dict() for a in rt.agents.list()]}
+
+
+def _agent_from_body(body: dict[str, Any], existing: Agent | None = None, agent_id: str | None = None) -> Agent:
+    base = existing.to_dict() if existing else {}
+    base.update({k: v for k, v in body.items() if k in {
+        "name", "description", "soul", "model", "approval", "reasoning_effort",
+        "tools", "mcp_servers", "custom_tools", "skills", "memory",
+    }})
+    name = str(base.get("name") or "Agent").strip()[:80] or "Agent"
+    aid = agent_id or str(body.get("id") or slugify(name))
+    aid = slugify(aid)
+    if not base.get("tools"):
+        base["tools"] = "all"
+    if not base.get("mcp_servers"):
+        base["mcp_servers"] = "all"
+    if not base.get("custom_tools"):
+        base["custom_tools"] = "all"
+    if not base.get("skills"):
+        base["skills"] = "all"
+    if base.get("approval") not in ("ask", "auto", "yolo", None):
+        base["approval"] = None
+    return Agent(
+        id=aid,
+        name=name,
+        description=str(base.get("description") or ""),
+        soul=str(base.get("soul") or ""),
+        model=base.get("model") or None,
+        approval=base.get("approval") or None,
+        reasoning_effort=base.get("reasoning_effort") or None,
+        tools=base.get("tools") or "all",
+        mcp_servers=base.get("mcp_servers") or "all",
+        custom_tools=base.get("custom_tools") or "all",
+        skills=base.get("skills") or "all",
+        memory=bool(base.get("memory", True)),
+    )
+
+
+@router.post("/agents", dependencies=[Depends(require_auth)])
+async def create_agent(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    agent = _agent_from_body(body)
+    if rt.agents.get(agent.id) is not None:
+        raise _bad(f"an agent with id '{agent.id}' already exists")
+    rt.agents.save(agent)
+    rt.emit(None, "agents.updated", {}, persist=False)
+    return {"agent": rt.agents.get(agent.id).to_dict()}  # type: ignore[union-attr]
+
+
+@router.put("/agents/{aid}", dependencies=[Depends(require_auth)])
+async def update_agent(request: Request, aid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    existing = rt.agents.get(aid)
+    if existing is None:
+        raise _bad("agent not found", 404)
+    agent = _agent_from_body(body, existing=existing, agent_id=aid)
+    rt.agents.save(agent)
+    rt.emit(None, "agents.updated", {}, persist=False)
+    return {"agent": rt.agents.get(aid).to_dict()}  # type: ignore[union-attr]
+
+
+@router.delete("/agents/{aid}", dependencies=[Depends(require_auth)])
+async def delete_agent(request: Request, aid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    if aid == "default":
+        raise _bad("the default agent cannot be deleted")
+    if not rt.agents.delete(aid):
+        raise _bad("agent not found", 404)
+    rt.emit(None, "agents.updated", {}, persist=False)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# tools (built-in + custom + MCP catalog), CLI bridge
+# ---------------------------------------------------------------------------
+
+@router.get("/tools", dependencies=[Depends(require_auth)])
+async def list_tools(request: Request, task_id: str | None = None) -> dict[str, Any]:
+    rt = rt_of(request)
+    agent = None
+    if task_id:
+        task = rt.db.get_task(task_id)
+        if task:
+            agent = rt.agent_for(task)
+    builtin = []
+    for t in BUILTIN_TOOLS:
+        fn = t["function"]
+        builtin.append({
+            "name": fn["name"], "description": fn["description"], "source": "builtin",
+            "read_only": fn["name"] in ("read_file", "skill_view"),
+            "safe": fn["name"] in SAFE_TOOLS,
+            "input_schema": fn["parameters"],
+        })
+    custom = rt.custom_tools.list()
+    mcp_servers = []
+    for sid, cfg in rt.settings.mcp_servers.items():
+        entry = rt.mcp.cached(sid) or {}
+        mcp_servers.append({
+            "id": sid, "config": cfg.model_dump(mode="json"),
+            "status": {"ok": bool(entry.get("ok")), "error": entry.get("error"), "checked_at": entry.get("checked_at"), "tools": len(entry.get("tools") or [])},
+            "tools": entry.get("tools") or [],
+        })
+    return {"builtin": builtin, "custom": custom, "mcp_servers": mcp_servers, "agent_id": agent.id if agent else None}
+
+
+@router.get("/tools/custom/template", dependencies=[Depends(require_auth)])
+async def custom_tool_template() -> dict[str, str]:
+    return {"yaml": TEMPLATE_YAML}
+
+
+@router.put("/tools/custom/{name}", dependencies=[Depends(require_auth)])
+async def save_custom_tool(request: Request, name: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    yaml_text = body.get("yaml")
+    if not isinstance(yaml_text, str) or not yaml_text.strip():
+        raise _bad("yaml is required")
+    try:
+        tool = rt.custom_tools.save_yaml(yaml_text, name=name)
+    except CustomToolError as exc:
+        raise _bad(str(exc))
+    rt.emit(None, "tools.updated", {}, persist=False)
+    return {"tool": tool}
+
+
+@router.delete("/tools/custom/{name}", dependencies=[Depends(require_auth)])
+async def delete_custom_tool(request: Request, name: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    if not rt.custom_tools.delete(name):
+        raise _bad("custom tool not found", 404)
+    rt.emit(None, "tools.updated", {}, persist=False)
+    return {"ok": True}
+
+
+@router.post("/tools/test", dependencies=[Depends(require_auth)])
+async def test_tool(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """Try a custom/MCP tool from the Tools page (no approval gate — the user clicked)."""
+    rt = rt_of(request)
+    name = str(body.get("name") or "")
+    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+    workdir = Path(body.get("workdir") or rt.paths.home)
+    if not workdir.is_dir():
+        workdir = rt.paths.home
+    if name.startswith("mcp."):
+        sid, _, tool_name = name[4:].partition(".")
+        cfg = rt.settings.mcp_servers.get(sid)
+        if cfg is None:
+            raise _bad(f"unknown MCP server: {sid}", 404)
+        return await rt.mcp.call(sid, cfg, tool_name, args)
+    ct = rt.custom_tools.get(name)
+    if ct is None:
+        raise _bad(f"unknown custom tool: {name}", 404)
+    return await run_custom_tool(ct, args, workdir=workdir)
+
+
+@router.post("/tools/call", dependencies=[Depends(require_auth)])
+async def bridge_tool_call(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """Bridge endpoint used by `salfa tool call` inside agent shells."""
+    rt = rt_of(request)
+    task_id = str(body.get("task_id") or os.environ.get("SALFA_TASK_ID") or "")
+    task = rt.db.get_task(task_id) if task_id else None
+    if task is None:
+        raise _bad("unknown or missing task_id for tool call")
+    tool = str(body.get("tool") or "")
+    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+    if not tool:
+        raise _bad("tool is required")
+    return await rt.call_extra_tool(task, tool, args)
+
+
+@router.get("/tools/catalog", dependencies=[Depends(require_auth)])
+async def tools_catalog(request: Request, task_id: str | None = None) -> dict[str, Any]:
+    rt = rt_of(request)
+    agent = None
+    if task_id:
+        task = rt.db.get_task(task_id)
+        if task:
+            agent = rt.agent_for(task)
+    catalog = await rt.tool_catalog(agent)
+    return {"tools": catalog}
+
+
+# ---------------------------------------------------------------------------
+# skills
+# ---------------------------------------------------------------------------
+
+@router.get("/skills", dependencies=[Depends(require_auth)])
+async def list_skills(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    skills = [s.to_dict() for s in rt.skills.list(rt.settings.skills.disabled)]
+    return {"skills": skills, "builtin_dir": str(rt.skills.dir)}
+
+
+@router.post("/skills/install", dependencies=[Depends(require_auth)])
+async def install_skill(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    source_type = str(body.get("source_type") or "")
+    value = str(body.get("value") or "")
+    try:
+        installed = await asyncio.to_thread(rt.skills.install, source_type, value)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    rt.emit(None, "skills.updated", {}, persist=False)
+    return {"installed": installed}
+
+
+@router.post("/skills", dependencies=[Depends(require_auth)])
+async def create_skill(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        sk = rt.skills.create(str(body.get("name") or ""), str(body.get("description") or ""), str(body.get("body") or ""), category=body.get("category") or None, origin="user")
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    rt.emit(None, "skills.updated", {}, persist=False)
+    return {"skill": sk.to_dict(include_body=True)}
+
+
+@router.get("/skills/{name}", dependencies=[Depends(require_auth)])
+async def get_skill(request: Request, name: str, file: str | None = None) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        data = rt.skills.view(name, file, disabled=rt.settings.skills.disabled)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc), 404)
+    sk = rt.skills.get(name, rt.settings.skills.disabled)
+    out = {**data, "category": sk.category if sk else None, "path": str(sk.path) if sk else None}
+    if not file:
+        out["meta"] = sk.meta if sk else {}
+    return out
+
+
+@router.put("/skills/{name}", dependencies=[Depends(require_auth)])
+async def update_skill(request: Request, name: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        sk = rt.skills.update(name, description=body.get("description"), body=body.get("body"))
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    if "enabled" in body:
+        disabled = [d for d in rt.settings.skills.disabled if d != name]
+        if not body["enabled"]:
+            disabled.append(name)
+        rt.sm.patch({"skills": {"disabled": disabled}})
+        rt.on_settings_changed()
+    rt.emit(None, "skills.updated", {}, persist=False)
+    fresh = rt.skills.get(name, rt.settings.skills.disabled)
+    return {"skill": fresh.to_dict(include_body=True) if fresh else None}
+
+
+@router.delete("/skills/{name}", dependencies=[Depends(require_auth)])
+async def delete_skill(request: Request, name: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        rt.skills.delete(name)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    rt.emit(None, "skills.updated", {}, persist=False)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# memory
+# ---------------------------------------------------------------------------
+
+def _memory_payload(rt) -> dict[str, Any]:
+    return {
+        "memory": rt.memory.read("memory"),
+        "user": rt.memory.read("user"),
+        "limits": {"memory": rt.memory.limit("memory"), "user": rt.memory.limit("user")},
+        "entries": {"memory": rt.memory.entries("memory"), "user": rt.memory.entries("user")},
+        "history": rt.memory.history(limit=40),
+    }
+
+
+@router.get("/memory", dependencies=[Depends(require_auth)])
+async def get_memory(request: Request) -> dict[str, Any]:
+    return _memory_payload(rt_of(request))
+
+
+@router.put("/memory/{target}", dependencies=[Depends(require_auth)])
+async def put_memory(request: Request, target: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    if target not in ("memory", "user"):
+        raise _bad("target must be 'memory' or 'user'")
+    try:
+        rt.memory.write_raw(target, str(body.get("content") or ""), source="manual")
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    rt.emit(None, "memory.updated", {"targets": [target]}, persist=False)
+    return _memory_payload(rt)
+
+
+@router.post("/memory/history/{hid}/restore", dependencies=[Depends(require_auth)])
+async def restore_memory(request: Request, hid: int) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        rt.memory.restore_history(hid)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    rt.emit(None, "memory.updated", {"targets": ["memory", "user"]}, persist=False)
+    return _memory_payload(rt)
+
+
+# ---------------------------------------------------------------------------
+# learnings
+# ---------------------------------------------------------------------------
+
+@router.get("/learnings", dependencies=[Depends(require_auth)])
+async def list_learnings(request: Request, status: str | None = None, limit: int = 100) -> dict[str, Any]:
+    rt = rt_of(request)
+    return {"learnings": rt.db.list_learnings(status=status or None, limit=limit)}
+
+
+def _learning_or_404(rt, lid: int) -> dict[str, Any]:
+    learning = rt.db.get_learning(lid)
+    if learning is None:
+        raise _bad("learning not found", 404)
+    return learning
+
+
+@router.post("/learnings/{lid}/accept", dependencies=[Depends(require_auth)])
+async def accept_learning(request: Request, lid: int) -> dict[str, Any]:
+    rt = rt_of(request)
+    learning = _learning_or_404(rt, lid)
+    if learning["status"] != "pending":
+        raise _bad("learning is not pending")
+    task = rt.db.get_task(learning["task_id"]) if learning.get("task_id") else None
+    return apply_learning(rt, learning, task)
+
+
+@router.post("/learnings/{lid}/dismiss", dependencies=[Depends(require_auth)])
+async def dismiss_learning_route(request: Request, lid: int) -> dict[str, Any]:
+    rt = rt_of(request)
+    return dismiss_learning(rt, _learning_or_404(rt, lid))
+
+
+@router.post("/learnings/{lid}/undo", dependencies=[Depends(require_auth)])
+async def undo_learning_route(request: Request, lid: int) -> dict[str, Any]:
+    rt = rt_of(request)
+    result = undo_learning(rt, _learning_or_404(rt, lid))
+    if not result.get("ok"):
+        raise _bad(result.get("error") or "could not undo")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# MCP servers
+# ---------------------------------------------------------------------------
+
+def _mcp_map(rt) -> dict[str, Any]:
+    return {k: v.model_dump(mode="json") for k, v in rt.settings.mcp_servers.items()}
+
+
+@router.get("/mcp", dependencies=[Depends(require_auth)])
+async def list_mcp(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    servers = []
+    for sid, cfg in rt.settings.mcp_servers.items():
+        entry = rt.mcp.cached(sid) or {}
+        servers.append({
+            "id": sid, "config": cfg.model_dump(mode="json"),
+            "status": {"ok": bool(entry.get("ok")), "error": entry.get("error"), "checked_at": entry.get("checked_at"), "tools": entry.get("tools") or []},
+        })
+    return {"servers": servers}
+
+
+@router.put("/mcp/{sid}", dependencies=[Depends(require_auth)])
+async def save_mcp(request: Request, sid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    sid = slugify(sid, max_len=40)
+    if not sid:
+        raise _bad("invalid server id")
+    servers = _mcp_map(rt)
+    body = {k: v for k, v in body.items() if v is not None}
+    servers.setdefault(sid, {})
+    servers[sid].update(body)
+    servers[sid].setdefault("name", sid)
+    try:
+        rt.sm.patch({"mcp_servers": servers})
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(f"invalid server settings: {exc}")
+    rt.on_settings_changed()
+    rt.emit(None, "mcp.updated", {"server_id": sid}, persist=False)
+    return {"ok": True, "id": sid}
+
+
+@router.delete("/mcp/{sid}", dependencies=[Depends(require_auth)])
+async def delete_mcp(request: Request, sid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    servers = _mcp_map(rt)
+    if sid not in servers:
+        raise _bad("MCP server not found", 404)
+    servers.pop(sid)
+    rt.sm.patch({"mcp_servers": servers})
+    rt.on_settings_changed()
+    rt.mcp.invalidate(sid)
+    return {"ok": True}
+
+
+@router.post("/mcp/{sid}/test", dependencies=[Depends(require_auth)])
+async def test_mcp(request: Request, sid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    cfg = rt.settings.mcp_servers.get(sid)
+    if cfg is None:
+        raise _bad("MCP server not found", 404)
+    return await rt.mcp.test(sid, cfg)
+
+
+# ---------------------------------------------------------------------------
+# tasks
+# ---------------------------------------------------------------------------
+
+@router.get("/tasks", dependencies=[Depends(require_auth)])
+async def list_tasks(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    tasks = []
+    for t in rt.db.list_tasks():
+        tasks.append(t)
+    return {"tasks": tasks}
+
+
+@router.post("/tasks", dependencies=[Depends(require_auth)])
+async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        task = rt.create_task(
+            agent_id=body.get("agent_id"),
+            workdir=str(body.get("workdir") or ""),
+            provider_id=body.get("provider_id") or None,
+            model=body.get("model") or None,
+            reasoning_effort=body.get("reasoning_effort") if "reasoning_effort" in body else None,
+            approval_mode=body.get("approval_mode") or None,
+            title=body.get("title") or None,
+            send_mode=body.get("send_mode") or None,
+        )
+    except ValueError as exc:
+        raise _bad(str(exc))
+    rt.touch_recent_dir(task["workdir"])
+    return {"task": task}
+
+
+@router.get("/tasks/{tid}", dependencies=[Depends(require_auth)])
+async def get_task(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    detail = rt.task_detail(tid)
+    if detail is None:
+        raise _bad("task not found", 404)
+    return detail
+
+
+@router.patch("/tasks/{tid}", dependencies=[Depends(require_auth)])
+async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        task = rt.update_task(tid, **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort") if k in body})
+    except ValueError as exc:
+        raise _bad(str(exc))
+    return {"task": task}
+
+
+@router.post("/tasks/{tid}/model", dependencies=[Depends(require_auth)])
+async def switch_model(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        task = rt.switch_model(tid, str(body.get("provider_id") or ""), str(body.get("model") or ""), body.get("reasoning_effort", "__keep__"))
+    except ValueError as exc:
+        raise _bad(str(exc))
+    return {"task": task}
+
+
+@router.delete("/tasks/{tid}", dependencies=[Depends(require_auth)])
+async def delete_task(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    await rt.delete_task(tid)
+    return {"ok": True}
+
+
+@router.get("/tasks/{tid}/messages", dependencies=[Depends(require_auth)])
+async def list_messages(request: Request, tid: str, after_seq: int = 0) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    session = rt.sessions.get(tid)
+    return {"messages": rt.db.list_messages(tid, after_seq=after_seq), "stream": session.live if session else None}
+
+
+@router.post("/tasks/{tid}/messages", dependencies=[Depends(require_auth)])
+async def send_message(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        result = await rt.send_message(tid, str(body.get("text") or ""), body.get("mode") or None)
+    except ValueError as exc:
+        raise _bad(str(exc))
+    return result
+
+
+@router.post("/tasks/{tid}/stop", dependencies=[Depends(require_auth)])
+async def stop_task(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    return await rt.stop_task(tid)
+
+
+@router.post("/tasks/{tid}/resume", dependencies=[Depends(require_auth)])
+async def resume_task(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        return await rt.resume_task(tid)
+    except ValueError as exc:
+        raise _bad(str(exc))
+
+
+@router.post("/tasks/{tid}/compact", dependencies=[Depends(require_auth)])
+async def compact_now(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    session = rt.sessions.get(tid)
+    if session and session.is_running():
+        raise _bad("stop the task before compacting manually")
+    return await compact_task(rt, task, manual=True)
+
+
+@router.post("/tasks/{tid}/learn", dependencies=[Depends(require_auth)])
+async def learn_now(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        return await rt.learn_now(tid)
+    except ValueError as exc:
+        raise _bad(str(exc))
+
+
+@router.post("/tasks/{tid}/reload-context", dependencies=[Depends(require_auth)])
+async def reload_context(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    task = rt.build_epoch(tid, bump=True)
+    return {"task": task, "ok": True}
+
+
+@router.delete("/tasks/{tid}/queue/{seq}", dependencies=[Depends(require_auth)])
+async def delete_queue_item(request: Request, tid: str, seq: int) -> dict[str, Any]:
+    rt = rt_of(request)
+    return rt.delete_queued(tid, seq)
+
+
+@router.post("/tasks/{tid}/queue/{seq}/promote", dependencies=[Depends(require_auth)])
+async def promote_queue_item(request: Request, tid: str, seq: int) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        return await rt.promote_queued(tid, seq)
+    except ValueError as exc:
+        raise _bad(str(exc))
+
+
+# ---------------------------------------------------------------------------
+# approvals + questions
+# ---------------------------------------------------------------------------
+
+@router.post("/approvals/{aid}", dependencies=[Depends(require_auth)])
+async def resolve_approval(request: Request, aid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        return rt.resolve_approval(aid, str(body.get("decision") or ""), body.get("reason"), bool(body.get("remember")))
+    except ValueError as exc:
+        raise _bad(str(exc), 409)
+
+
+@router.post("/questions/{qid}", dependencies=[Depends(require_auth)])
+async def resolve_question(request: Request, qid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        return rt.resolve_question(qid, str(body.get("answer") or ""))
+    except ValueError as exc:
+        raise _bad(str(exc), 409)
+
+
+# ---------------------------------------------------------------------------
+# changes (task) + hunk review
+# ---------------------------------------------------------------------------
+
+@router.get("/tasks/{tid}/changes", dependencies=[Depends(require_auth)])
+async def task_changes(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    try:
+        return rt.tracker.changes(task)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(f"could not compute changes: {exc}")
+
+
+@router.post("/tasks/{tid}/changes/hunk", dependencies=[Depends(require_auth)])
+async def change_hunk_action(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    path = str(body.get("path") or "")
+    hunk_hash = str(body.get("hunk_hash") or body.get("hash") or "")
+    action = str(body.get("action") or "")
+    if not path or not hunk_hash or action not in ("accept", "reject"):
+        raise _bad("path, hunk_hash and action (accept|reject) are required")
+    try:
+        if action == "accept":
+            result = rt.tracker.accept(task, path, [hunk_hash])
+        else:
+            result = await asyncio.to_thread(rt.tracker.reject, task, path, [hunk_hash])
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    await asyncio.to_thread(rt.emit_files_changed, tid)
+    return {"result": result, "changes": rt.tracker.changes(task)}
+
+
+@router.post("/tasks/{tid}/changes/file", dependencies=[Depends(require_auth)])
+async def change_file_action(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    path = str(body.get("path") or "")
+    action = str(body.get("action") or "")
+    if not path or action not in ("accept", "reject"):
+        raise _bad("path and action (accept|reject) are required")
+    try:
+        if action == "accept":
+            result = rt.tracker.accept_file(task, path)
+        else:
+            result = await asyncio.to_thread(rt.tracker.reject_file, task, path)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(str(exc))
+    await asyncio.to_thread(rt.emit_files_changed, tid)
+    return {"result": result, "changes": rt.tracker.changes(task)}
+
+
+# ---------------------------------------------------------------------------
+# workdir files (Files tab)
+# ---------------------------------------------------------------------------
+
+@router.get("/tasks/{tid}/files", dependencies=[Depends(require_auth)])
+async def task_files(request: Request, tid: str, path: str = "") -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    try:
+        return rt.list_dir(task, path)
+    except ValueError as exc:
+        raise _bad(str(exc))
+
+
+@router.get("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
+async def task_file(request: Request, tid: str, path: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    try:
+        return rt.read_workfile(task, path)
+    except ValueError as exc:
+        raise _bad(str(exc))
+
+
+# ---------------------------------------------------------------------------
+# review tab (SourceTree-style)
+# ---------------------------------------------------------------------------
+
+@router.get("/review/status", dependencies=[Depends(require_auth)])
+async def review_status(request: Request, path: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    data = await asyncio.to_thread(rt.review_status, path)
+    if data.get("is_git"):
+        rt.touch_recent_dir(data["repo_root"])
+    return data
+
+
+@router.get("/review/diff", dependencies=[Depends(require_auth)])
+async def review_diff(request: Request, path: str, mode: str = "working", base: str | None = None, head: str | None = None, ref: str | None = None) -> dict[str, Any]:
+    rt = rt_of(request)
+    return await asyncio.to_thread(rt.review_diff, path, mode, base=base, head=head, ref=ref)
+
+
+# ---------------------------------------------------------------------------
+# filesystem browse (working directory / repo pickers)
+# ---------------------------------------------------------------------------
+
+@router.get("/fs/browse", dependencies=[Depends(require_auth)])
+async def fs_browse(request: Request, path: str | None = None) -> dict[str, Any]:
+    rt = rt_of(request)
+    target = Path(path).expanduser() if path else Path.home()
+    try:
+        target = target.resolve()
+    except OSError:
+        raise _bad("invalid path")
+    if not target.is_dir():
+        raise _bad(f"not a directory: {target}")
+    dirs = []
+    try:
+        for child in sorted(target.iterdir(), key=lambda p: p.name.lower()):
+            if child.name.startswith(".") and child.name not in (".config",):
+                continue
+            try:
+                if not child.is_dir() or child.is_symlink():
+                    continue
+            except OSError:
+                continue
+            dirs.append({
+                "name": child.name,
+                "path": str(child),
+                "is_git": (child / ".git").exists(),
+                "is_salfa_home": (child / "config.yaml").exists() and (child / "state.db").exists(),
+            })
+    except PermissionError:
+        pass
+    return {
+        "path": str(target),
+        "name": target.name or str(target),
+        "parent": str(target.parent) if target.parent != target else None,
+        "dirs": dirs[:500],
+        "is_git": (target / ".git").exists(),
+    }
+
+
+@router.get("/fs/recent", dependencies=[Depends(require_auth)])
+async def fs_recent(request: Request) -> dict[str, Any]:
+    return {"recent": rt_of(request).recent_dirs()}

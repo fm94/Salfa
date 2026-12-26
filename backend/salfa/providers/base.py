@@ -1,0 +1,193 @@
+"""Shared provider types: request shape, usage accounting, error classification."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class ProviderConfig:
+    id: str
+    name: str
+    type: str = "openai_chat"  # openai_chat | anthropic | mock
+    base_url: str = ""
+    api_key: str = ""
+    models: list[dict[str, Any]] = field(default_factory=list)
+    extra_headers: dict[str, str] = field(default_factory=dict)
+    extra_body: dict[str, Any] = field(default_factory=dict)
+    timeout_s: float = 600.0
+    max_tokens_param: str = "max_tokens"
+    enabled: bool = True
+
+    def model(self, model_id: str) -> dict[str, Any] | None:
+        for m in self.models:
+            if m.get("id") == model_id:
+                return m
+        return None
+
+    def default_model(self) -> dict[str, Any] | None:
+        return self.models[0] if self.models else None
+
+
+@dataclass
+class ChatRequest:
+    """One model call, in Salfa's internal message format."""
+
+    system: str
+    messages: list[dict[str, Any]] = field(default_factory=list)
+    tools: list[dict[str, Any]] = field(default_factory=list)
+    effort: str | None = None
+    max_tokens: int | None = None
+    temperature: float | None = None
+    # mock-only hooks used by automated tests
+    purpose: str = "main"
+
+
+class ProviderError(Exception):
+    """A classified provider failure with a message safe to show to the user."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "provider_error",
+        retryable: bool = False,
+        status: int | None = None,
+        detail: str = "",
+    ):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.retryable = retryable
+        self.status = status
+        self.detail = detail
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "message": self.message,
+            "code": self.code,
+            "retryable": self.retryable,
+            "status": self.status,
+            "detail": self.detail[:2000],
+        }
+
+
+def resolve_reasoning_mode(provider_type: str, model_id: str, setting: str = "auto") -> str:
+    """Map a model to a reasoning dialect: deepseek | openai | none."""
+    if setting and setting != "auto":
+        return setting
+    if provider_type == "mock":
+        return "none"
+    low = (model_id or "").lower()
+    if "deepseek" in low:
+        return "deepseek"
+    if any(tag in low for tag in ("gpt-5", "gpt-6", "o1", "o3", "o4", "reasoner", "codex")):
+        return "openai"
+    return "none"
+
+
+def normalize_openai_usage(u: dict[str, Any] | None) -> dict[str, int]:
+    """Normalize OpenAI/DeepSeek usage fields into one shape."""
+    u = u or {}
+    prompt = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
+    completion = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
+    cached = 0
+    details = u.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        cached = max(cached, int(details.get("cached_tokens") or 0))
+    cached = max(cached, int(u.get("prompt_cache_hit_tokens") or 0), int(u.get("cache_read_input_tokens") or 0))
+    reasoning = 0
+    cdetails = u.get("completion_tokens_details")
+    if isinstance(cdetails, dict):
+        reasoning = int(cdetails.get("reasoning_tokens") or 0)
+    return {
+        "input_tokens": prompt,
+        "cached_tokens": min(cached, prompt) if prompt else cached,
+        "output_tokens": completion,
+        "reasoning_tokens": reasoning,
+    }
+
+
+def empty_usage() -> dict[str, int]:
+    return {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+
+
+def add_usage(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
+    return {k: int(a.get(k, 0)) + int(b.get(k, 0)) for k in ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens")}
+
+
+def compute_cost(model: dict[str, Any] | None, usage: dict[str, int]) -> float:
+    """USD cost from optional per-million pricing on the model spec."""
+    pricing = (model or {}).get("pricing") or {}
+    if not pricing:
+        return 0.0
+    inp = int(usage.get("input_tokens") or 0)
+    cached = min(int(usage.get("cached_tokens") or 0), inp)
+    out = int(usage.get("output_tokens") or 0)
+    miss = max(0, inp - cached)
+    return (
+        miss * float(pricing.get("input_per_m") or 0.0)
+        + cached * float(pricing.get("cached_input_per_m") or pricing.get("input_per_m") or 0.0)
+        + out * float(pricing.get("output_per_m") or 0.0)
+    ) / 1_000_000.0
+
+
+def extract_error_message(body: str) -> str:
+    """Pull a human message out of an error response body."""
+    if not body:
+        return ""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return body.strip()[:600]
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message") or err.get("detail") or json.dumps(err, ensure_ascii=False)
+            code = err.get("code") or err.get("type")
+            return f"{msg}" + (f" ({code})" if code and isinstance(code, str) else "")
+        if isinstance(err, str):
+            return err
+        for key in ("message", "detail", "error_description"):
+            if isinstance(data.get(key), str):
+                return data[key]
+    return str(data)[:600]
+
+
+_CONTEXT_HINTS = (
+    "context length",
+    "context_length_exceeded",
+    "maximum context",
+    "too many tokens",
+    "reduce the length of the messages",
+    "prompt is too long",
+    "input length and `max_tokens` exceed context limit",
+)
+
+
+def classify_http_error(status: int, body: str, provider_name: str) -> ProviderError:
+    detail = extract_error_message(body) or f"HTTP {status}"
+    low = (detail or "").lower()
+    if any(h in low for h in _CONTEXT_HINTS):
+        return ProviderError(
+            "The conversation is larger than this model's context window. Compact the context and try again.",
+            code="context_length", retryable=False, status=status, detail=detail,
+        )
+    if status in (401, 403):
+        return ProviderError(
+            f"Authentication failed for {provider_name}. Check the API key in Settings → Providers.",
+            code="auth", retryable=False, status=status, detail=detail,
+        )
+    if status == 402:
+        return ProviderError(f"{provider_name} reports insufficient balance/billing for this key.", code="billing", retryable=False, status=status, detail=detail)
+    if status == 404:
+        return ProviderError(f"Not found on {provider_name}: check the model id and base URL.", code="not_found", retryable=False, status=status, detail=detail)
+    if status == 429:
+        return ProviderError(f"{provider_name} rate-limited the request. Retrying shortly…", code="rate_limit", retryable=True, status=status, detail=detail)
+    if status >= 500:
+        return ProviderError(f"{provider_name} had a server error ({status}).", code="server", retryable=True, status=status, detail=detail)
+    if status == 400:
+        return ProviderError(f"{provider_name} rejected the request: {detail}", code="bad_request", retryable=False, status=status, detail=detail)
+    return ProviderError(f"{provider_name} request failed ({status}): {detail}", code="http", retryable=status >= 500, status=status, detail=detail)

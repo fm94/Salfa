@@ -1,0 +1,199 @@
+"""Deterministic mock provider — makes the whole loop testable without a network.
+
+Directives understood in the *last* user message:
+
+- ``mock:edit <path> <content>``   → write_file tool call (``\\n`` in content = newline)
+- ``mock:shell <command>``         → shell tool call
+- ``mock:ask <question>``          → ask_user tool call
+- ``mock:memory <text>``           → memory add tool call
+- ``mock:slow <seconds> <text>``   → streams ``text`` slowly for N seconds
+- anything else                    → "Mock reply: <text>"
+
+When the previous message is a tool result, the mock finishes the turn with a summary.
+For reflection prompts (system contains ``[reflection]``) it returns JSON proposals built
+from ``LEARN:`` / ``LEARN_USER:`` / ``SKILL: name | description`` lines in the transcript.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any, AsyncIterator
+
+from ..util import dumps, estimate_messages_tokens, estimate_tokens, new_id
+from .base import ChatRequest, ProviderConfig, empty_usage
+
+
+def _last_user_text(messages: list[dict[str, Any]]) -> str:
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            return m.get("content") or ""
+    return ""
+
+
+def _mock_usage(req: ChatRequest, out_text: str) -> dict[str, int]:
+    msgs = [{"content": req.system}] + list(req.messages)
+    total = estimate_messages_tokens(msgs) + (estimate_tokens(dumps(req.tools)) if req.tools else 0)
+    last = req.messages[-1] if req.messages else {}
+    last_tokens = estimate_tokens(last.get("content") or "") + 8
+    cached = max(0, total - last_tokens) if len(req.messages) > 1 else 0
+    return {
+        "input_tokens": total,
+        "cached_tokens": min(cached, total),
+        "output_tokens": estimate_tokens(out_text),
+        "reasoning_tokens": 0,
+    }
+
+
+def _reflection_json(req: ChatRequest) -> str:
+    """Build a reflection JSON proposal from LEARN:/LEARN_USER:/SKILL: lines."""
+    transcript = "\n".join((m.get("content") or "") for m in req.messages if m.get("role") == "user")
+    memory = []
+    user = []
+    skills = []
+    seen_mem: set[str] = set()
+    seen_user: set[str] = set()
+    seen_skill: set[str] = set()
+    for line in transcript.splitlines():
+        m = re.search(r"LEARN_USER:\s*(.+)$", line)
+        if m and m.group(1).strip() not in seen_user:
+            seen_user.add(m.group(1).strip())
+            user.append({"action": "add", "content": m.group(1).strip()})
+            continue
+        m = re.search(r"LEARN:\s*(.+)$", line)
+        if m and m.group(1).strip() not in seen_mem:
+            seen_mem.add(m.group(1).strip())
+            memory.append({"action": "add", "content": m.group(1).strip()})
+            continue
+        m = re.search(r"SKILL:\s*(.+)$", line)
+        if m:
+            rest = m.group(1).strip()
+            name, _, desc = rest.partition("|")
+            name = name.strip()
+            if name and name.lower() not in seen_skill:
+                seen_skill.add(name.lower())
+                skills.append(
+                    {
+                        "action": "create",
+                        "name": name,
+                        "description": (desc.strip() or f"Skill {name}"),
+                        "category": "learned",
+                        "body": f"# {name}\n\n{desc.strip() or 'Learned from a conversation.'}\n",
+                    }
+                )
+    return json.dumps({"memory": memory, "user": user, "skills": skills}, ensure_ascii=False)
+
+
+def _chunk_text(text: str, size: int = 12) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)] or [""]
+
+
+class MockClient:
+    def __init__(self, cfg: ProviderConfig):
+        self.cfg = cfg
+
+    async def stream_chat(self, model: dict[str, Any], req: ChatRequest) -> AsyncIterator[dict[str, Any]]:
+        delay = 0.004
+        text = ""
+        tool_calls: list[dict[str, Any]] = []
+        last_user = _last_user_text(req.messages)
+        last = req.messages[-1] if req.messages else {"role": "user", "content": ""}
+
+        if "[reflection]" in (req.system or ""):
+            text = _reflection_json(req)
+        elif req.purpose == "title":
+            raw = re.sub(r"\s+", " ", last_user).strip()
+            text = "Mock: " + (raw[:36] + ("…" if len(raw) > 36 else "") if raw else "New task")
+        elif last.get("role") == "tool":
+            preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
+            text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"
+        elif last_user.startswith("mock:edit "):
+            rest = last_user[len("mock:edit ") :]
+            path, _, content = rest.partition(" ")
+            content = content.replace("\\n", "\n")
+            if content and not content.endswith("\n"):
+                content += "\n"
+            tool_calls = [{"id": new_id("call", 4), "name": "write_file", "arguments": dumps({"path": path.strip(), "content": content})}]
+        elif last_user.startswith("mock:shell "):
+            tool_calls = [{"id": new_id("call", 4), "name": "shell", "arguments": dumps({"command": last_user[len("mock:shell ") :].strip()})}]
+        elif last_user.startswith("mock:ask "):
+            tool_calls = [{"id": new_id("call", 4), "name": "ask_user", "arguments": dumps({"question": last_user[len("mock:ask ") :].strip()})}]
+        elif last_user.startswith("mock:memory "):
+            tool_calls = [
+                {
+                    "id": new_id("call", 4),
+                    "name": "memory",
+                    "arguments": dumps({"operations": [{"action": "add", "target": "memory", "content": last_user[len("mock:memory ") :].strip()}]}),
+                }
+            ]
+        elif last_user.startswith("mock:slow "):
+            rest = last_user[len("mock:slow ") :]
+            secs_raw, _, body = rest.partition(" ")
+            try:
+                secs = float(secs_raw)
+            except ValueError:
+                secs = 1.0
+            text = body or "Working…"
+            chunks = _chunk_text(text, 4)
+            delay = max(0.01, secs / max(1, len(chunks)))
+            for c in chunks:
+                await asyncio.sleep(delay)
+                yield {"type": "text", "text": c}
+            yield {"type": "done", "finish_reason": "stop", "usage": _mock_usage(req, text), "tool_calls": [], "text": text, "reasoning": ""}
+            return
+        else:
+            clean = last_user.strip()
+            text = "Mock reply: " + (clean[:500] if clean else "(empty)")
+
+        # Emit optional reasoning for realistic streaming UI in tests.
+        reasoning = "Thinking about the request." if ("mock:reason " in last_user) else ""
+
+        if reasoning:
+            for c in _chunk_text(reasoning, 8):
+                await asyncio.sleep(delay)
+                yield {"type": "reasoning", "text": c}
+
+        if tool_calls:
+            for tc in tool_calls:
+                args = tc["arguments"]
+                pieces = _chunk_text(args, 24)
+                yield {"type": "tool_call_delta", "index": 0, "arguments_delta": ""}
+                for piece in pieces:
+                    await asyncio.sleep(delay)
+                    yield {"type": "tool_call_delta", "index": 0, "arguments_delta": piece}
+            yield {
+                "type": "done",
+                "finish_reason": "tool_calls",
+                "usage": _mock_usage(req, json.dumps(tool_calls)),
+                "tool_calls": tool_calls,
+                "text": "",
+                "reasoning": reasoning,
+            }
+            return
+
+        for c in _chunk_text(text, 10):
+            await asyncio.sleep(delay)
+            yield {"type": "text", "text": c}
+
+        yield {
+            "type": "done",
+            "finish_reason": "stop",
+            "usage": _mock_usage(req, text),
+            "tool_calls": [],
+            "text": text,
+            "reasoning": reasoning,
+        }
+
+    async def complete(self, model: dict[str, Any], req: ChatRequest) -> dict[str, Any]:
+        text, reasoning, tool_calls, usage, finish_reason = "", "", [], empty_usage(), "stop"
+        async for ev in self.stream_chat(model, req):
+            if ev["type"] == "text":
+                text += ev["text"]
+            elif ev["type"] == "reasoning":
+                reasoning += ev["text"]
+            elif ev["type"] == "done":
+                tool_calls = ev.get("tool_calls") or []
+                usage = ev.get("usage") or empty_usage()
+                finish_reason = ev.get("finish_reason") or finish_reason
+        return {"text": text, "reasoning": reasoning, "tool_calls": tool_calls, "usage": usage, "finish_reason": finish_reason}

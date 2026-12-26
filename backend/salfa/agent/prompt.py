@@ -1,0 +1,208 @@
+"""System prompt construction + standards (AGENTS.md etc.) loading.
+
+The system prompt is built once per task *prompt epoch* and frozen: identical bytes on
+every request. All volatile data (time, env, project standards, memory, skill index)
+is stamped at epoch start, which is what keeps provider prefix caches hot.
+"""
+
+from __future__ import annotations
+
+import platform
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from ..agents import Agent
+from ..config import Settings
+from ..paths import Paths
+from ..skills.store import SkillStore
+from ..tools.schemas import tools_for_agent
+from ..util import sha256_short
+
+
+def load_standards(workdir: Path, settings: Settings) -> str:
+    """Concatenate AGENTS.md / CLAUDE.md / … from the project tree (and parents)."""
+    cfg = settings.standards
+    if not cfg.enabled or not cfg.files:
+        return ""
+    seen: set[Path] = set()
+    chunks: list[str] = []
+    total = 0
+    current = workdir.resolve()
+    for _ in range(12):  # workdir and up to 11 parents
+        for fname in cfg.files:
+            candidate = current / fname
+            try:
+                if not candidate.is_file():
+                    continue
+                resolved = candidate.resolve()
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
+                text = resolved.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if len(text) > cfg.max_chars_per_file:
+                text = text[: cfg.max_chars_per_file] + f"\n... [truncated at {cfg.max_chars_per_file} chars]"
+            remaining = cfg.max_total_chars - total
+            if remaining <= 0:
+                break
+            if len(text) > remaining:
+                text = text[:remaining] + "\n... [truncated]"
+            try:
+                label = str(resolved.relative_to(workdir.resolve()))
+            except ValueError:
+                label = str(resolved)
+            block = f"## {label}\n\n{text.strip()}"
+            chunks.append(block)
+            total += len(block)
+        if current.parent == current:
+            break
+        current = current.parent
+    return "\n\n".join(chunks)
+
+
+def format_memory(memory_snapshot: dict[str, str]) -> str:
+    mem = (memory_snapshot.get("memory") or "").strip()
+    usr = (memory_snapshot.get("user") or "").strip()
+    parts = ["## Working memory (notes)", mem or "(empty)", "", "## User profile", usr or "(empty)"]
+    return "\n".join(parts)
+
+
+def format_skills(index: list[dict[str, str]]) -> str:
+    if not index:
+        return "(no skills available)"
+    lines = []
+    for item in index:
+        cat = f" [{item['category']}]" if item.get("category") else ""
+        lines.append(f"- {item['name']}{cat}: {item['description']}")
+    return "\n".join(lines)
+
+
+APPROVAL_COPY = {
+    "ask": "Every action with side effects (shell commands, file writes, non-read-only MCP/custom tools) requires the user's approval through an approval card. You can keep working while waiting; the result of the approval arrives as the tool result.",
+    "auto": "Read-only actions run automatically. Mutating actions (shell commands, file writes/edits, non-read-only MCP/custom tools) require the user's approval.",
+    "yolo": "All tool calls are auto-approved (YOLO mode). Be extra careful: never run destructive commands you would not approve yourself.",
+}
+
+
+def build_system_prompt(
+    *,
+    agent: Agent,
+    settings: Settings,
+    workdir: Path,
+    standards_text: str,
+    memory_snapshot: dict[str, str],
+    skill_index: list[dict[str, str]],
+    approval_mode: str,
+    has_git: bool,
+    now: datetime | None = None,
+) -> str:
+    """Deterministic system prompt for one prompt epoch."""
+    now = now or datetime.now()
+    os_name = platform.system() or sys.platform
+    if os_name == "Windows":
+        shell = "PowerShell (Windows)"
+        shell_hint = "Use PowerShell syntax in shell commands (e.g. Get-ChildItem, Select-String, $env:VAR)."
+    elif os_name == "Darwin":
+        shell = "bash/zsh (macOS)"
+        shell_hint = "Use POSIX shell syntax in shell commands."
+    else:
+        shell = "bash (Linux)"
+        shell_hint = "Use POSIX shell syntax in shell commands."
+
+    sections: list[str] = []
+    sections.append(
+        "You are Salfa, an agentic assistant working directly inside a project on the user's machine. "
+        "You inspect the codebase, make changes with your tools, run commands to verify them, and report back concisely and accurately.\n\n"
+        "## Agent profile\n"
+        f"Name: {agent.name}\n"
+        + (f"Description: {agent.description}\n" if agent.description else "")
+        + "\n"
+        + agent.soul.strip()
+    )
+
+    cli_bits = [
+        "`salfa tool list` — every extra tool available (MCP servers + custom tools) with a one-line description",
+        "`salfa tool schema <name>` — JSON Schema for one tool",
+        "`salfa tool call <name> '<json args>'` — run it and print the result",
+    ]
+    skill_bits = []
+    if settings.skills.enabled:
+        skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
+    rules = [
+        "Work in the working directory below. Paths in file tools are relative to it.",
+        "Read before you edit. Use `edit_file` for targeted changes (exact string match) and `write_file` for new files or full rewrites. Prefer several small verified steps over one huge change.",
+        shell_hint,
+        "Large outputs are truncated automatically. Never assume a command succeeded — check exit codes and output.",
+        "When you are genuinely blocked or need a decision only the user can make, call `ask_user`. Otherwise proceed with sensible defaults.",
+        "Extra tools are available through the `salfa` CLI on PATH:\n  " + "\n  ".join(cli_bits),
+    ]
+    if skill_bits:
+        rules.append(
+            "Skills are reusable procedures. The skill index is below: before starting a task a skill covers, load it with `skill_view(name)` and follow it. "
+            "When the user asks to save a skill — or you just worked out a reusable procedure worth keeping — manage skills with the CLI: " + "; ".join(skill_bits) + "."
+        )
+    rules.append(
+        "Use the `memory` tool to persist durable facts across tasks: target `memory` for environment/conventions/lessons, `user` for the user's profile and preferences. "
+        "Keep entries short and declarative; replace or remove stale entries instead of piling up duplicates. Memory changes apply to new tasks."
+    )
+    rules.append(f"Approval policy for this task: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
+    rules.append("Never print secrets (API keys, tokens) from .env files or environment variables. Do not exfiltrate private data.")
+    rules.append("Do not claim something works unless you verified it (ran the test, the build or the command). Finish with a short summary of what changed and how you verified it.")
+    rule_lines: list[str] = []
+    for r in rules:
+        parts = r.split("\n")
+        rule_lines.append("- " + parts[0])
+        rule_lines.extend("  " + p for p in parts[1:])
+    sections.append("## Operating rules\n" + "\n".join(rule_lines))
+
+    env_lines = [
+        f"OS: {os_name}",
+        f"Shell: {shell}",
+        f"Working directory: {workdir}",
+        f"Git repository: {'yes' if has_git else 'no'}",
+        f"Date: {now.strftime('%Y-%m-%d')}",
+    ]
+    sections.append("## Environment\n" + "\n".join(f"- {l}" for l in env_lines))
+    sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
+    sections.append("# Memory snapshot (frozen at task start)\n" + format_memory(memory_snapshot))
+    if settings.skills.enabled:
+        sections.append("# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index))
+    return "\n\n".join(sections).strip() + "\n"
+
+
+def tools_spec_for(agent: Agent) -> tuple[list[dict[str, Any]], str]:
+    tools = tools_for_agent(agent)
+    return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
+
+
+def build_epoch_payload(
+    *,
+    agent: Agent,
+    settings: Settings,
+    paths: Paths,
+    skills: SkillStore,
+    memory_snapshot: dict[str, str],
+    workdir: Path,
+    approval_mode: str,
+    has_git: bool,
+) -> dict[str, Any]:
+    """Everything needed to stamp a new prompt epoch (system prompt + tools hash)."""
+    standards_text = load_standards(workdir, settings)
+    skill_index: list[dict[str, str]] = []
+    if settings.skills.enabled:
+        skill_index = skills.index(agent=agent, disabled=settings.skills.disabled, max_items=settings.skills.max_index_items, desc_limit=settings.skills.index_desc_limit)
+    prompt = build_system_prompt(
+        agent=agent,
+        settings=settings,
+        workdir=workdir,
+        standards_text=standards_text,
+        memory_snapshot=memory_snapshot,
+        skill_index=skill_index,
+        approval_mode=approval_mode,
+        has_git=has_git,
+    )
+    tools, tools_hash = tools_spec_for(agent)
+    return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}

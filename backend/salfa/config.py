@@ -1,0 +1,438 @@
+"""Salfa settings: typed schema, YAML persistence, secret handling.
+
+Settings live in ``<SALFA_HOME>/config.yaml`` (no secrets) and API keys live in
+``<SALFA_HOME>/.env`` referenced as ``${VAR}`` from the provider entry.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .paths import Paths
+from .util import (
+    atomic_write_text,
+    env_ref,
+    new_id,
+    parse_env_ref,
+    read_env_file,
+    remove_env_var,
+    write_env_var,
+)
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+
+# ---------------------------------------------------------------------------
+# Models & providers
+# ---------------------------------------------------------------------------
+
+class Pricing(_Model):
+    input_per_m: float = 0.0
+    cached_input_per_m: float = 0.0
+    output_per_m: float = 0.0
+
+
+class ModelSpec(_Model):
+    id: str
+    context_window: int = 128_000
+    max_tokens: int = 32_000
+    reasoning: Literal["auto", "deepseek", "openai", "none"] = "auto"
+    pricing: Pricing | None = None
+
+
+class ProviderSettings(_Model):
+    name: str = ""
+    type: Literal["openai_chat", "anthropic", "mock"] = "openai_chat"
+    base_url: str = ""
+    api_key: str = ""  # literal, "${ENV_VAR}", or empty
+    models: list[ModelSpec] = Field(default_factory=list)
+    extra_headers: dict[str, str] = Field(default_factory=dict)
+    extra_body: dict[str, Any] = Field(default_factory=dict)
+    timeout_s: float = 600.0
+    max_tokens_param: str = "max_tokens"
+    enabled: bool = True
+
+
+class AuxTask(_Model):
+    """Per-purpose model override. ``provider``/``model`` None = follow the task's model."""
+
+    enabled: bool = True
+    provider: str | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None  # None = provider default
+
+
+class AuxSettings(_Model):
+    title: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="off"))
+    compaction: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="low"))
+    reflection: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="low"))
+
+
+# ---------------------------------------------------------------------------
+# Agent defaults
+# ---------------------------------------------------------------------------
+
+class CompactionSettings(_Model):
+    enabled: bool = True
+    auto_threshold: float = 0.85
+    keep_recent_tokens: int = 100_000
+    summary_max_tokens: int = 4000
+
+
+class ShellSettings(_Model):
+    timeout_s: int = 120
+    max_output_chars: int = 60_000
+
+
+class AgentSettings(_Model):
+    max_steps: int = 100
+    reasoning_effort: str | None = None  # off|low|high|max|None(provider default)
+    approval_mode: Literal["ask", "auto", "yolo"] = "auto"
+    send_mode: Literal["queue", "steer"] = "queue"
+    compaction: CompactionSettings = Field(default_factory=CompactionSettings)
+    shell: ShellSettings = Field(default_factory=ShellSettings)
+
+
+class ApprovalRule(_Model):
+    tool: str
+    prefix: str | None = None  # e.g. shell command prefix "npm test"
+
+
+class ApprovalsSettings(_Model):
+    rules: list[ApprovalRule] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Learning, memory, skills, standards
+# ---------------------------------------------------------------------------
+
+class LearningSettings(_Model):
+    mode: Literal["auto", "suggest", "off"] = "auto"
+    trigger: Literal["turn_end", "task_end", "manual"] = "turn_end"
+    max_writes_per_task: int = 8
+
+
+class MemorySettings(_Model):
+    enabled: bool = True
+    memory_char_limit: int = 2200
+    user_char_limit: int = 1375
+    refresh: Literal["next_task", "new_epoch"] = "next_task"
+
+
+class SkillsSettings(_Model):
+    enabled: bool = True
+    disabled: list[str] = Field(default_factory=list)
+    max_index_items: int = 40
+    index_desc_limit: int = 160
+
+
+class StandardsSettings(_Model):
+    enabled: bool = True
+    files: list[str] = Field(default_factory=lambda: ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", "SOUL.md"])
+    max_chars_per_file: int = 12_000
+    max_total_chars: int = 30_000
+
+
+# ---------------------------------------------------------------------------
+# MCP servers
+# ---------------------------------------------------------------------------
+
+class MCPServerSettings(_Model):
+    name: str = ""
+    enabled: bool = True
+    transport: Literal["stdio", "http"] = "stdio"
+    command: str = ""
+    args: list[str] = Field(default_factory=list)
+    env: dict[str, str] = Field(default_factory=dict)
+    url: str = ""
+    headers: dict[str, str] = Field(default_factory=dict)
+    timeout_s: int = 60
+
+
+# ---------------------------------------------------------------------------
+# UI + server
+# ---------------------------------------------------------------------------
+
+DEFAULT_STATUS_ITEMS = ["status", "model", "context", "tokens", "cache", "cost", "latency", "backend"]
+
+
+class UISettings(_Model):
+    theme: Literal["dark", "light"] = "dark"
+    accent: str = "indigo"
+    density: Literal["comfortable", "compact"] = "comfortable"
+    status_bar: list[str] = Field(default_factory=lambda: list(DEFAULT_STATUS_ITEMS))
+
+
+class ServerSettings(_Model):
+    host: str = "127.0.0.1"
+    port: int = 8788
+
+
+class ModelDefaults(_Model):
+    provider: str | None = None
+    model: str | None = None
+
+
+class Settings(_Model):
+    server: ServerSettings = Field(default_factory=ServerSettings)
+    model: ModelDefaults = Field(default_factory=ModelDefaults)
+    auxiliary: AuxSettings = Field(default_factory=AuxSettings)
+    providers: dict[str, ProviderSettings] = Field(default_factory=dict)
+    agent: AgentSettings = Field(default_factory=AgentSettings)
+    approvals: ApprovalsSettings = Field(default_factory=ApprovalsSettings)
+    learning: LearningSettings = Field(default_factory=LearningSettings)
+    memory: MemorySettings = Field(default_factory=MemorySettings)
+    skills: SkillsSettings = Field(default_factory=SkillsSettings)
+    standards: StandardsSettings = Field(default_factory=StandardsSettings)
+    mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
+    ui: UISettings = Field(default_factory=UISettings)
+
+
+# ---------------------------------------------------------------------------
+# Deep merge
+# ---------------------------------------------------------------------------
+
+def deep_merge(base: Any, patch: Any) -> Any:
+    if isinstance(base, dict) and isinstance(patch, dict):
+        out = dict(base)
+        for k, v in patch.items():
+            out[k] = deep_merge(base.get(k), v) if k in base else v
+        return out
+    return copy.deepcopy(patch)
+
+
+# Keys whose values are collections of independent entities: replace wholesale.
+_REPLACE_KEYS = {"providers", "mcp_servers"}
+
+
+class SettingsError(Exception):
+    pass
+
+
+class SettingsManager:
+    def __init__(self, paths: Paths):
+        self.paths = paths
+        self.settings: Settings = Settings()
+        self._env_cache: dict[str, str] = {}
+
+    # --- lifecycle -------------------------------------------------------
+    def load(self) -> Settings:
+        paths = self.paths.ensure()
+        self._env_cache = read_env_file(paths.env_file)
+        for k, v in self._env_cache.items():
+            os.environ[k] = v
+        if paths.config.exists():
+            try:
+                raw = yaml.safe_load(paths.config.read_text(encoding="utf-8")) or {}
+            except yaml.YAMLError as exc:  # pragma: no cover - corrupted file path
+                raise SettingsError(f"config.yaml is not valid YAML: {exc}") from exc
+            try:
+                self.settings = Settings.model_validate(raw)
+            except ValidationError as exc:
+                raise SettingsError(f"config.yaml is invalid: {exc}") from exc
+        else:
+            self.settings = Settings()
+            self.save()
+        return self.settings
+
+    def save(self) -> None:
+        data = self.settings.model_dump(mode="json")
+        text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+        header = "# Salfa settings. Secrets belong in .env (referenced as ${VAR}).\n"
+        atomic_write_text(self.paths.config, header + text)
+
+    def reload(self) -> Settings:
+        return self.load()
+
+    # --- secrets ---------------------------------------------------------
+    def env(self) -> dict[str, str]:
+        return {**read_env_file(self.paths.env_file), **{k: v for k, v in os.environ.items() if k in self._env_cache}}
+
+    def resolve_secret(self, value: str | None) -> str:
+        """Resolve a config value that may be a literal or ``${VAR}`` reference."""
+        if not value:
+            return ""
+        var = parse_env_ref(value)
+        if not var:
+            return value
+        # re-read .env so keys saved through the GUI apply immediately
+        env_file = read_env_file(self.paths.env_file)
+        if var in env_file:
+            return env_file[var]
+        return os.environ.get(var, "")
+
+    def _store_secret(self, env_var: str, value: str) -> None:
+        write_env_var(self.paths.env_file, env_var, value)
+        os.environ[env_var] = value
+        self._env_cache[env_var] = value
+
+    # --- patching --------------------------------------------------------
+    def patch(self, patch: dict[str, Any]) -> Settings:
+        """Apply a partial update (as sent by the GUI) and persist it."""
+        patch = _prepare_patch(patch)
+        current = self.settings.model_dump(mode="json")
+        merged = dict(current)
+        for key, value in patch.items():
+            if key in _REPLACE_KEYS:
+                merged[key] = value
+            else:
+                merged[key] = deep_merge(current.get(key), value) if key in current else value
+        # Providers sent by the GUI omit the secret field when it is unchanged — carry it over.
+        if isinstance(merged.get("providers"), dict):
+            for pid, prov in merged["providers"].items():
+                if isinstance(prov, dict) and "api_key" not in prov:
+                    old = current.get("providers", {}).get(pid) or {}
+                    prov["api_key"] = old.get("api_key", "")
+        try:
+            new_settings = Settings.model_validate(merged)
+        except ValidationError as exc:
+            raise SettingsError(str(exc)) from exc
+
+        # Persist any new literal provider API keys into .env
+        for pid, prov in new_settings.providers.items():
+            raw_key = prov.api_key or ""
+            if raw_key and not parse_env_ref(raw_key):
+                env_var = f"SALFA_{_env_slug(pid)}_API_KEY"
+                self._store_secret(env_var, raw_key)
+                prov.api_key = env_ref(env_var)
+        self.settings = new_settings
+        self.save()
+        return self.settings
+
+    # --- export for the GUI ----------------------------------------------
+    def export(self) -> dict[str, Any]:
+        data = self.settings.model_dump(mode="json")
+        for pid, prov in data.get("providers", {}).items():
+            raw = prov.get("api_key") or ""
+            var = parse_env_ref(raw)
+            secret = self.resolve_secret(raw)
+            prov["api_key"] = ""
+            prov["api_key_set"] = bool(secret)
+            prov["api_key_env"] = var or ""
+            prov["api_key_hint"] = (secret[-4:] if secret and len(secret) >= 8 else "")
+        data["home"] = str(self.paths.home)
+        return data
+
+    # --- helpers ---------------------------------------------------------
+    def provider(self, provider_id: str) -> ProviderSettings | None:
+        return self.settings.providers.get(provider_id)
+
+    def get_provider_config(self, provider_id: str) -> "ProviderRuntime | None":
+        """Resolve a provider (with secrets) into a runtime config object."""
+        from .providers.base import ProviderConfig, resolve_reasoning_mode  # local import: avoid cycle
+
+        ps = self.settings.providers.get(provider_id)
+        if not ps:
+            return None
+        models = []
+        for m in ps.models:
+            models.append(
+                {
+                    **m.model_dump(mode="json"),
+                    "reasoning_mode": resolve_reasoning_mode(ps.type, m.id, m.reasoning),
+                }
+            )
+        cfg = ProviderConfig(
+            id=provider_id or "unknown",
+            name=ps.name or provider_id,
+            type=ps.type,
+            base_url=ps.base_url,
+            api_key=self.resolve_secret(ps.api_key),
+            models=models,
+            extra_headers=dict(ps.extra_headers),
+            extra_body=dict(ps.extra_body),
+            timeout_s=ps.timeout_s,
+            max_tokens_param=ps.max_tokens_param,
+            enabled=ps.enabled,
+        )
+        return cfg
+
+    def default_model(self) -> tuple[str | None, str | None]:
+        """Preferred default (provider, model): settings.model, else first usable."""
+        s = self.settings
+        if s.model.provider and s.model.model:
+            prov = s.providers.get(s.model.provider)
+            if prov and any(m.id == s.model.model for m in prov.models):
+                return s.model.provider, s.model.model
+        for pid, prov in s.providers.items():
+            if prov.enabled and prov.models:
+                return pid, prov.models[0].id
+        return s.model.provider, s.model.model
+
+    # --- auth token ------------------------------------------------------
+    def token(self) -> str:
+        import secrets
+
+        path = self.paths.token_file
+        try:
+            token = path.read_text(encoding="utf-8").strip()
+            if token:
+                return token
+        except OSError:
+            pass
+        token = secrets.token_urlsafe(32)
+        atomic_write_text(path, token + "\n")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        return token
+
+
+def _env_slug(provider_id: str) -> str:
+    import re
+
+    return re.sub(r"[^A-Za-z0-9]+", "_", provider_id).strip("_").upper() or "PROVIDER"
+
+
+def _prepare_patch(patch: dict[str, Any]) -> dict[str, Any]:
+    """Normalise a GUI patch: drop read-only export fields, keep secrets intact."""
+    patch = copy.deepcopy(patch or {})
+    for key in ("home",):
+        patch.pop(key, None)
+    providers = patch.get("providers")
+    if isinstance(providers, dict):
+        for pid, prov in providers.items():
+            if not isinstance(prov, dict):
+                raise SettingsError(f"provider {pid!r} must be an object")
+            hint_fields = ("api_key_set", "api_key_env", "api_key_hint")
+            for f in hint_fields:
+                prov.pop(f, None)
+            # Empty api_key from the GUI means "unchanged" (GET never returns secrets).
+            if prov.get("api_key") in ("", None) and "api_key" in prov:
+                prov.pop("api_key")
+            prov.setdefault("name", pid)
+    return patch
+
+
+__all__ = [
+    "AgentSettings",
+    "ApprovalRule",
+    "ApprovalsSettings",
+    "AuxSettings",
+    "AuxTask",
+    "CompactionSettings",
+    "LearningSettings",
+    "MCPServerSettings",
+    "MemorySettings",
+    "ModelSpec",
+    "Pricing",
+    "ProviderSettings",
+    "Settings",
+    "SettingsError",
+    "SettingsManager",
+    "ShellSettings",
+    "SkillsSettings",
+    "StandardsSettings",
+    "UISettings",
+    "deep_merge",
+    "new_id",
+]

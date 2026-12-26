@@ -1,0 +1,355 @@
+"""`salfa` command line: serve, doctor, and the agent-facing bridge (tool / skill / learn)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import webbrowser
+from pathlib import Path
+
+from . import __version__
+from .paths import get_salfa_home
+
+BANNER = "\n".join([
+    "",
+    "  ┌─────────────────────────────────────────────┐",
+    "  │   Salfa — cache-first agent framework       │",
+    "  └─────────────────────────────────────────────┘",
+    "",
+])
+
+
+def ensure_cli_shim(paths) -> None:
+    """Put a `salfa` launcher in <SALFA_HOME>/bin so agent shells can call the CLI."""
+    try:
+        paths.bin_dir.mkdir(parents=True, exist_ok=True)
+        py = sys.executable
+        sh = paths.bin_dir / "salfa"
+        sh.write_text(f'#!/bin/sh\nexec "{py}" -m salfa "$@"\n', encoding="utf-8")
+        try:
+            os.chmod(sh, 0o755)
+        except OSError:
+            pass
+        cmd = paths.bin_dir / "salfa.cmd"
+        cmd.write_text(f'@"{py}" -m salfa %*\r\n', encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# HTTP bridge (runs inside agent shells; talks to the Salfa server)
+# ---------------------------------------------------------------------------
+
+def _bridge_env() -> tuple[str, str, str]:
+    base = (os.environ.get("SALFA_SERVER_URL") or "").rstrip("/")
+    token = os.environ.get("SALFA_TOKEN") or ""
+    task_id = os.environ.get("SALFA_TASK_ID") or ""
+    if not base or not token:
+        print("salfa: this command needs a running Salfa server (SALFA_SERVER_URL / SALFA_TOKEN are not set).", file=sys.stderr)
+        raise SystemExit(2)
+    return base, token, task_id
+
+
+def _bridge_request(method: str, path: str, body: dict | None = None, *, timeout: float = 1800.0) -> dict:
+    import httpx
+
+    base, token, _ = _bridge_env()
+    try:
+        resp = httpx.request(method, base + path, headers={"x-salfa-token": token}, json=body, timeout=timeout)
+    except httpx.HTTPError as exc:
+        print(f"salfa: could not reach the Salfa server at {base}: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {"error": resp.text[:500]}
+    if resp.status_code >= 400:
+        detail = data.get("detail") if isinstance(data, dict) else str(data)
+        print(f"salfa: {detail or resp.status_code}", file=sys.stderr)
+        raise SystemExit(1)
+    return data
+
+
+def cmd_tool(args: argparse.Namespace) -> int:
+    base, token, task_id = _bridge_env()
+    if args.tool_cmd == "list":
+        data = _bridge_request("GET", f"/api/tools/catalog?task_id={task_id}")
+        tools = data.get("tools") or []
+        if not tools:
+            print("(no tools available)")
+            return 0
+        for t in tools:
+            flags = []
+            if t.get("source") != "builtin":
+                flags.append("read-only" if t.get("read_only") else "needs approval")
+            suffix = f" [{' · '.join(flags)}]" if flags else ""
+            print(f"{t['name']}{suffix}\n    {t.get('description', '').strip()}")
+        return 0
+    if args.tool_cmd == "schema":
+        data = _bridge_request("GET", f"/api/tools/catalog?task_id={task_id}")
+        for t in data.get("tools") or []:
+            if t["name"] == args.name:
+                print(json.dumps(t.get("input_schema") or {}, indent=2, ensure_ascii=False))
+                return 0
+        print(f"salfa: unknown tool: {args.name}", file=sys.stderr)
+        return 1
+    if args.tool_cmd == "call":
+        raw = args.json or "{}"
+        if raw == "-":
+            raw = sys.stdin.read()
+        try:
+            call_args = json.loads(raw) if raw.strip() else {}
+        except ValueError as exc:
+            print(f"salfa: arguments must be a JSON object: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(call_args, dict):
+            print("salfa: arguments must be a JSON object", file=sys.stderr)
+            return 2
+        data = _bridge_request("POST", "/api/tools/call", {"task_id": task_id, "tool": args.name, "args": call_args})
+        print(data.get("content") or "")
+        return 0 if data.get("ok") else 1
+    return 2
+
+
+def cmd_learn(args: argparse.Namespace) -> int:
+    base, token, task_id = _bridge_env()
+    if not task_id:
+        print("salfa: `salfa learn` needs SALFA_TASK_ID (run it inside a task shell).", file=sys.stderr)
+        return 2
+    data = _bridge_request("POST", f"/api/tasks/{task_id}/learn", {})
+    print(json.dumps(data, indent=2, ensure_ascii=False))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# local skill commands (read/write <SALFA_HOME>/skills directly)
+# ---------------------------------------------------------------------------
+
+def _skill_store():
+    from .config import SettingsManager
+    from .paths import Paths
+    from .skills.store import SkillStore
+
+    paths = Paths.from_env().ensure()
+    sm = SettingsManager(paths)
+    try:
+        sm.load()
+    except Exception:  # noqa: BLE001
+        pass
+    store = SkillStore(paths.skills_dir)
+    return store, sm
+
+
+def _read_text_arg(value: str | None) -> str:
+    if value is None:
+        return ""
+    if value == "-":
+        return sys.stdin.read()
+    if value.startswith("@"):
+        return Path(value[1:]).expanduser().read_text(encoding="utf-8")
+    return value
+
+
+def cmd_skill(args: argparse.Namespace) -> int:
+    store, sm = _skill_store()
+    disabled = sm.settings.skills.disabled
+    sub = args.skill_cmd
+    try:
+        if sub == "list":
+            skills = store.list(disabled)
+            if not skills:
+                print("(no skills installed)")
+                return 0
+            for s in skills:
+                state = "" if s.enabled else " (disabled)"
+                print(f"{s.name}  [{s.origin}{state}]  {s.description}")
+            return 0
+        if sub == "view":
+            data = store.view(args.name, args.file, disabled=disabled)
+            print(data.get("content") or "")
+            return 0
+        if sub == "create":
+            description = args.description or ""
+            body = _read_text_arg(args.body_file) if args.body_file else (args.body or "")
+            if not description and body:
+                # first non-heading line as description fallback
+                for line in body.splitlines():
+                    line = line.strip().lstrip("#").strip()
+                    if line:
+                        description = line[:140]
+                        break
+            sk = store.create(args.name, description, body, category=args.category, origin="user")
+            print(f"Created skill '{sk.name}' at {sk.path}")
+            return 0
+        if sub == "patch":
+            old = _read_text_arg(args.old_file) if args.old_file else (args.old or "")
+            new = _read_text_arg(args.new_file) if args.new_file else (args.new or "")
+            if not old or not new:
+                print("salfa: patch needs --old/--new or --old-file/--new-file (use '-' to read stdin)", file=sys.stderr)
+                return 2
+            store.patch(args.name, old, new)
+            print(f"Patched skill '{args.name}'")
+            return 0
+        if sub == "delete":
+            store.delete(args.name)
+            print(f"Deleted skill '{args.name}'")
+            return 0
+        if sub == "install":
+            if args.git:
+                installed = store.install("git", args.git)
+            elif args.zip:
+                installed = store.install("zip", args.zip)
+            elif args.path:
+                installed = store.install("path", args.path)
+            else:
+                print("salfa: give --git URL, --zip FILE or --path DIR", file=sys.stderr)
+                return 2
+            print("Installed: " + (", ".join(installed) if installed else "(none)"))
+            return 0
+    except Exception as exc:  # noqa: BLE001
+        print(f"salfa: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+# ---------------------------------------------------------------------------
+# serve / doctor / version
+# ---------------------------------------------------------------------------
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .cli_boot import build_runtime
+    from .server.app import create_app
+
+    rt, token = build_runtime(home=args.home, server_url=None, port_override=(args.host, args.port))
+    ensure_cli_shim(rt.paths)
+    app = create_app(rt)
+    host = args.host or rt.settings.server.host
+    port = args.port or rt.settings.server.port
+    rt.server_url = f"http://127.0.0.1:{port}"
+    local_url = f"http://127.0.0.1:{port}/"
+    print(BANNER)
+    print(f"  Salfa {__version__} — backend {rt.paths.home}")
+    print(f"  Open:  {local_url}")
+    print(f"  Token: {token}")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"  Listening on {host}:{port} (remote clients sign in with the token above)")
+    print()
+    if not args.no_open and not os.environ.get("SALFA_NO_OPEN"):
+        try:
+            webbrowser.open(local_url)
+        except Exception:  # noqa: BLE001
+            pass
+    uvicorn.run(app, host=host, port=int(port), log_level=args.log_level, access_log=False)
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from .config import SettingsManager
+    from .paths import Paths
+    from .providers.registry import fetch_models  # noqa: F401
+
+    paths = Paths.from_env().ensure()
+    sm = SettingsManager(paths)
+    print(f"Salfa {__version__}")
+    print(f"home:      {paths.home}")
+    print(f"python:    {sys.executable} ({sys.version.split()[0]})")
+    print(f"platform:  {sys.platform}")
+    print(f"git:       {shutil.which('git') or 'NOT FOUND'}")
+    dist = None
+    try:
+        from .server.app import find_frontend_dist
+
+        dist = find_frontend_dist()
+    except Exception:  # noqa: BLE001
+        pass
+    print(f"frontend:  {dist or 'not built (cd frontend && npm install && npm run build)'}")
+    try:
+        sm.load()
+        print(f"config:    {paths.config}")
+        print(f"token:     {'set' if paths.token_file.exists() else 'will be created on first serve'}")
+        if not sm.settings.providers:
+            print("providers: none configured yet — add one in Settings → Providers")
+        for pid, p in sm.settings.providers.items():
+            key = sm.resolve_secret(p.api_key)
+            print(f"provider:  {pid} ({p.type}) {p.base_url} — key {'set' if key else 'missing'} — {len(p.models)} model(s)")
+    except Exception as exc:  # noqa: BLE001
+        print(f"config error: {exc}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="salfa", description="Salfa — cache-first agent framework")
+    parser.add_argument("--version", action="version", version=f"salfa {__version__}")
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_serve = sub.add_parser("serve", help="start the backend + web UI")
+    p_serve.add_argument("--host", default=None)
+    p_serve.add_argument("--port", type=int, default=None)
+    p_serve.add_argument("--home", default=None, help="override SALFA_HOME")
+    p_serve.add_argument("--no-open", action="store_true")
+    p_serve.add_argument("--log-level", default="warning")
+    p_serve.set_defaults(func=cmd_serve)
+
+    sub.add_parser("version", help="print the version").set_defaults(func=lambda a: (print(__version__), 0)[1])
+    p_doc = sub.add_parser("doctor", help="check the local installation")
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_tool = sub.add_parser("tool", help="extra tools (MCP + custom) via the running server")
+    tsub = p_tool.add_subparsers(dest="tool_cmd", required=True)
+    tsub.add_parser("list", help="list available extra tools")
+    t_schema = tsub.add_parser("schema", help="print a tool's JSON Schema")
+    t_schema.add_argument("name")
+    t_call = tsub.add_parser("call", help="call a tool with JSON arguments")
+    t_call.add_argument("name")
+    t_call.add_argument("json", nargs="?", default="{}", help="JSON object, or '-' to read stdin")
+    p_tool.set_defaults(func=cmd_tool)
+
+    p_skill = sub.add_parser("skill", help="manage skills in SALFA_HOME/skills")
+    ssub = p_skill.add_subparsers(dest="skill_cmd", required=True)
+    ssub.add_parser("list")
+    s_view = ssub.add_parser("view")
+    s_view.add_argument("name")
+    s_view.add_argument("--file", default=None)
+    s_create = ssub.add_parser("create")
+    s_create.add_argument("--name", required=True)
+    s_create.add_argument("--description", default="")
+    s_create.add_argument("--body", default="")
+    s_create.add_argument("--body-file", default=None, help="path, '-' for stdin, or @path")
+    s_create.add_argument("--category", default=None)
+    s_patch = ssub.add_parser("patch")
+    s_patch.add_argument("name")
+    s_patch.add_argument("--old", default=None)
+    s_patch.add_argument("--new", default=None)
+    s_patch.add_argument("--old-file", default=None)
+    s_patch.add_argument("--new-file", default=None)
+    s_del = ssub.add_parser("delete")
+    s_del.add_argument("name")
+    s_install = ssub.add_parser("install")
+    s_install.add_argument("--git", default=None)
+    s_install.add_argument("--zip", default=None)
+    s_install.add_argument("--path", default=None)
+    p_skill.set_defaults(func=cmd_skill)
+
+    p_learn = sub.add_parser("learn", help="ask the server to run a reflection over this task now")
+    p_learn.set_defaults(func=cmd_learn)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "cmd", None):
+        parser.print_help()
+        return 0
+    os.environ.setdefault("SALFA_HOME", str(get_salfa_home()))
+    result = args.func(args)
+    return int(result or 0)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
