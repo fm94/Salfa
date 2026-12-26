@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "salfa"
 version = "0.1.0"
 description = "Salfa — a fast, token-efficient, cache-first agent framework with a beautiful web GUI"
-readme = "../README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
