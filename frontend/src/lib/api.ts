@@ -1,0 +1,168 @@
+/* Typed API client: token auth, base URL override for remote backends. */
+
+import type {
+  Agent, BrowseResult, BuiltinTool, ChangesData, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
+  ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
+} from './types';
+
+let TOKEN = '';
+let BASE = ''; // '' = same origin
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function configureApi(token: string, baseUrl: string): void {
+  TOKEN = token || '';
+  BASE = (baseUrl || '').replace(/\/+$/, '');
+}
+
+export function getApiBase(): string {
+  return BASE || window.location.origin;
+}
+
+export function getToken(): string {
+  return TOKEN;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let resp: Response;
+  try {
+    resp = await fetch(BASE + path, {
+      method,
+      headers: {
+        'x-salfa-token': TOKEN,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (err) {
+    throw new ApiError(0, 'Cannot reach the Salfa backend. Is `salfa serve` running?');
+  }
+  let data: any = null;
+  const text = await resp.text();
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { detail: text };
+  }
+  if (!resp.ok) {
+    let detail = data?.detail;
+    if (Array.isArray(detail)) detail = detail.map((d: any) => d.msg || JSON.stringify(d)).join('; ');
+    throw new ApiError(resp.status, detail || `Request failed (${resp.status})`);
+  }
+  return data as T;
+}
+
+const get = <T,>(path: string) => request<T>('GET', path);
+const post = <T,>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
+const put = <T,>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {});
+const patch = <T,>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {});
+const del = <T,>(path: string) => request<T>('DELETE', path);
+
+const qs = (params: Record<string, string | number | undefined | null>): string => {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) sp.set(k, String(v));
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+};
+
+export const api = {
+  // meta / auth
+  health: () => request<{ ok: boolean; version: string }>('GET', '/api/health'),
+  verify: () => get<{ ok: boolean; version: string; home: string }>('/api/auth/verify'),
+  meta: () => get<Meta>('/api/meta'),
+
+  // settings
+  getSettings: () => get<SettingsData>('/api/settings'),
+  patchSettings: (patchBody: Record<string, unknown>) => patch<SettingsData>('/api/settings', patchBody),
+  testProvider: (pid: string, model?: string) => post<{ ok: boolean; message: string; latency_ms: number; fetched_models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/test`, model ? { model } : {}),
+  fetchModels: (pid: string) => post<{ models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/fetch-models`),
+
+  // agents
+  agents: () => get<{ agents: Agent[] }>('/api/agents'),
+  createAgent: (body: Partial<Agent> & { name: string }) => post<{ agent: Agent }>('/api/agents', body),
+  updateAgent: (id: string, body: Partial<Agent>) => put<{ agent: Agent }>(`/api/agents/${encodeURIComponent(id)}`, body),
+  deleteAgent: (id: string) => del<{ ok: boolean }>(`/api/agents/${encodeURIComponent(id)}`),
+
+  // tools
+  tools: (taskId?: string) => get<{ builtin: BuiltinTool[]; custom: CustomTool[]; mcp_servers: McpServerView[] }>(`/api/tools${qs({ task_id: taskId })}`),
+  toolsCatalog: (taskId?: string) => get<{ tools: BuiltinTool[] }>(`/api/tools/catalog${qs({ task_id: taskId })}`),
+  saveCustomTool: (name: string, yaml: string) => put<{ tool: CustomTool }>(`/api/tools/custom/${encodeURIComponent(name)}`, { yaml }),
+  deleteCustomTool: (name: string) => del<{ ok: boolean }>(`/api/tools/custom/${encodeURIComponent(name)}`),
+  testTool: (name: string, args: Record<string, unknown>, workdir?: string) => post<{ ok: boolean; content: string; meta: Record<string, unknown> }>('/api/tools/test', { name, args, workdir }),
+
+  // MCP
+  mcp: () => get<{ servers: McpServerView[] }>('/api/mcp'),
+  saveMcp: (id: string, cfg: Record<string, unknown>) => put<{ ok: boolean; id: string }>(`/api/mcp/${encodeURIComponent(id)}`, cfg),
+  deleteMcp: (id: string) => del<{ ok: boolean }>(`/api/mcp/${encodeURIComponent(id)}`),
+  testMcp: (id: string) => post<{ ok: boolean; message: string; tools: { name: string; description: string; read_only: boolean }[]; latency_ms: number }>(`/api/mcp/${encodeURIComponent(id)}/test`),
+
+  // skills
+  skills: () => get<{ skills: SkillInfo[]; builtin_dir: string }>('/api/skills'),
+  skill: (name: string, file?: string) => get<SkillInfo & { content: string; files: string[]; meta?: Record<string, any> }>(`/api/skills/${encodeURIComponent(name)}${qs({ file })}`),
+  createSkill: (body: { name: string; description: string; body: string; category?: string }) => post<{ skill: SkillInfo }>('/api/skills', body),
+  updateSkill: (name: string, body: { description?: string; body?: string; enabled?: boolean }) => put<{ skill: SkillInfo }>(`/api/skills/${encodeURIComponent(name)}`, body),
+  deleteSkill: (name: string) => del<{ ok: boolean }>(`/api/skills/${encodeURIComponent(name)}`),
+  installSkill: (source_type: 'git' | 'zip' | 'path', value: string) => post<{ installed: string[] }>('/api/skills/install', { source_type, value }),
+
+  // memory
+  memory: () => get<MemoryData>('/api/memory'),
+  putMemory: (target: 'memory' | 'user', content: string) => put<MemoryData>(`/api/memory/${target}`, { content }),
+  restoreMemory: (hid: number) => post<MemoryData>(`/api/memory/history/${hid}/restore`),
+
+  // learnings
+  learnings: (status?: string) => get<{ learnings: Learning[] }>(`/api/learnings${qs({ status })}`),
+  acceptLearning: (id: number) => post<{ status: string; learning: Learning }>(`/api/learnings/${id}/accept`),
+  dismissLearning: (id: number) => post<{ status: string }>(`/api/learnings/${id}/dismiss`),
+  undoLearning: (id: number) => post<{ ok: boolean; learning: Learning }>(`/api/learnings/${id}/undo`),
+
+  // tasks
+  tasks: () => get<{ tasks: Task[] }>('/api/tasks'),
+  createTask: (body: Record<string, unknown>) => post<{ task: Task }>('/api/tasks', body),
+  taskDetail: (id: string) => get<TaskDetail>(`/api/tasks/${id}`),
+  patchTask: (id: string, body: Record<string, unknown>) => patch<{ task: Task }>(`/api/tasks/${id}`, body),
+  switchModel: (id: string, provider_id: string, model: string, reasoning_effort?: string | null) =>
+    post<{ task: Task }>(`/api/tasks/${id}/model`, { provider_id, model, ...(reasoning_effort !== undefined ? { reasoning_effort } : {}) }),
+  deleteTask: (id: string) => del<{ ok: boolean }>(`/api/tasks/${id}`),
+  messages: (id: string, afterSeq = 0) => get<{ messages: import('./types').Message[]; stream: TaskDetail['stream'] }>(`/api/tasks/${id}/messages${qs({ after_seq: afterSeq })}`),
+  sendMessage: (id: string, text: string, mode?: 'queue' | 'steer') => post<{ seq: number; mode: string }>(`/api/tasks/${id}/messages`, { text, ...(mode ? { mode } : {}) }),
+  stopTask: (id: string) => post<{ ok: boolean; status: string }>(`/api/tasks/${id}/stop`),
+  resumeTask: (id: string) => post<{ ok: boolean; error?: string }>(`/api/tasks/${id}/resume`),
+  compactTask: (id: string) => post<Record<string, unknown>>(`/api/tasks/${id}/compact`),
+  learnNow: (id: string) => post<Record<string, unknown>>(`/api/tasks/${id}/learn`),
+  reloadContext: (id: string) => post<{ ok: boolean; task: Task }>(`/api/tasks/${id}/reload-context`),
+  deleteQueued: (id: string, seq: number) => del<{ ok: boolean }>(`/api/tasks/${id}/queue/${seq}`),
+  promoteQueued: (id: string, seq: number) => post<{ ok: boolean }>(`/api/tasks/${id}/queue/${seq}/promote`),
+
+  // approvals + questions
+  resolveApproval: (id: string, decision: 'allow' | 'deny', reason?: string, remember?: boolean) =>
+    post<{ ok: boolean }>(`/api/approvals/${id}`, { decision, reason, remember: !!remember }),
+  resolveQuestion: (id: string, answer: string) => post<{ ok: boolean }>(`/api/questions/${id}`, { answer }),
+
+  // changes
+  changes: (taskId: string) => get<ChangesData>(`/api/tasks/${taskId}/changes`),
+  hunkAction: (taskId: string, path: string, hunk_hash: string, action: 'accept' | 'reject') =>
+    post<{ result: { ok: boolean; error?: string; reverted?: number; accepted?: number }; changes: ChangesData }>(`/api/tasks/${taskId}/changes/hunk`, { path, hunk_hash, action }),
+  fileAction: (taskId: string, path: string, action: 'accept' | 'reject') =>
+    post<{ result: { ok: boolean; error?: string }; changes: ChangesData }>(`/api/tasks/${taskId}/changes/file`, { path, action }),
+
+  // files
+  files: (taskId: string, path = '') => get<{ path: string; entries: { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }[] }>(`/api/tasks/${taskId}/files${qs({ path })}`),
+  file: (taskId: string, path: string) => get<{ path: string; content: string; size: number; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path })}`),
+
+  // review
+  reviewStatus: (path: string) => get<ReviewStatus>(`/api/review/status${qs({ path })}`),
+  reviewDiff: (path: string, mode: string, opts: { base?: string; head?: string; ref?: string } = {}) =>
+    get<ReviewDiff>(`/api/review/diff${qs({ path, mode, ...opts })}`),
+
+  // fs browser
+  browse: (path?: string) => get<BrowseResult>(`/api/fs/browse${qs({ path })}`),
+  recentDirs: () => get<{ recent: string[] }>('/api/fs/recent'),
+};
+
+export type { DiffFile, Preset };

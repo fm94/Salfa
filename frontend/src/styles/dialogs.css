@@ -1,0 +1,55 @@
+/* Dialogs & small widgets: dir browser, new-task summary, chip select, misc helpers. */
+
+.dirbrowser {
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel-2);
+  height: 300px; overflow-y: auto; display: flex; flex-direction: column;
+}
+.dirbrowser__loading { display: flex; align-items: center; gap: 8px; padding: 18px; color: var(--text-3); font-size: 12.5px; }
+.dirbrowser__empty { padding: 18px; color: var(--text-3); font-size: 12.5px; text-align: center; }
+.dirbrowser__row {
+  display: flex; align-items: center; gap: 9px; padding: 0 12px; height: 32px; font-size: 12.5px; text-align: left;
+  border-bottom: 1px solid var(--border); color: var(--text); transition: background var(--t-fast);
+}
+.dirbrowser__row:last-child { border-bottom: none; }
+.dirbrowser__row:hover { background: var(--panel-3); }
+.dirbrowser__row > svg { color: var(--amber); flex: none; }
+.dirbrowser__chev { color: var(--text-3); font-size: 15px; line-height: 1; }
+.dirbrowser__current {
+  display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: var(--r-xs);
+  background: var(--accent-softer); border: 1px solid var(--accent-line); font-size: 11.5px; color: var(--text-2);
+}
+.dirbrowser__current svg { color: var(--accent-strong); flex: none; }
+.dirbrowser__current .mono { flex: 1; min-width: 0; color: var(--text); }
+
+.newtask__summary {
+  display: flex; align-items: center; gap: 8px; padding: 8px 11px; border-radius: var(--r-xs);
+  background: var(--panel-2); border: 1px solid var(--border); font-size: 12px; color: var(--text-2);
+}
+.newtask__summary svg { color: var(--accent-strong); flex: none; }
+.newtask__summary b { color: var(--text); font-weight: 600; }
+
+.chipselect { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.chip {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel-2); font-size: 11.5px; color: var(--text-2);
+  transition: border-color var(--t-fast), background var(--t-fast), color var(--t-fast);
+}
+.chip:hover { border-color: var(--border-strong); color: var(--text); }
+.chip.is-on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+
+/* light theme small fixes */
+:root[data-theme='light'] .landing__title span { background: linear-gradient(100deg, #5b6cf0, #8b5cf6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+:root[data-theme='light'] .newtask-btn, :root[data-theme='light'] .btn--primary, :root[data-theme='light'] .composer__send { color: #fff; }
+:root[data-theme='light'] .landing__glow { opacity: 0.7; }
+
+@media (max-width: 1280px) {
+  .memory-grid { grid-template-columns: minmax(0, 1fr); }
+  .aux-row { flex-direction: column; gap: 8px; }
+  .aux-row__label { flex: none; }
+  .aux-row__controls { width: 100%; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr); }
+}
+@media (max-width: 1080px) {
+  .settings__layout { grid-template-columns: 200px minmax(0, 1fr); }
+  .review__body { grid-template-columns: 260px minmax(0, 1fr); }
+  .files { grid-template-columns: 220px minmax(0, 1fr); }
+}

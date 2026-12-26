@@ -1,0 +1,663 @@
+/* Global client state (zustand): connection, tasks, per-task detail, live events. */
+
+import { create } from 'zustand';
+import { api, configureApi, getApiBase, ApiError } from './api';
+import { connectWs, type WsHandle } from './ws';
+import { uid } from './format';
+import type {
+  Agent, Approval, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, WsEvent,
+} from './types';
+
+export type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
+
+export interface DetailState {
+  loaded: boolean;
+  messages: Message[];
+  pendingApprovals: Approval[];
+  pendingQuestions: Question[];
+  live: { streamId: string; text: string; reasoning: string } | null;
+  changes: ChangesData | null;
+  tab: TabId;
+  filePath: string | null;
+  fileMode: 'code' | 'diff';
+  focusChange: { path: string; nonce: number } | null;
+  fileRefresh: number;
+  unread: boolean;
+}
+
+export interface Toast {
+  id: string;
+  kind: 'info' | 'success' | 'error';
+  title: string;
+  detail?: string;
+}
+
+export function emptyDetail(): DetailState {
+  return {
+    loaded: false,
+    messages: [],
+    pendingApprovals: [],
+    pendingQuestions: [],
+    live: null,
+    changes: null,
+    tab: 'chat',
+    filePath: null,
+    fileMode: 'code',
+    focusChange: null,
+    fileRefresh: 0,
+    unread: false,
+  };
+}
+
+interface Store {
+  booted: boolean;
+  conn: 'booting' | 'need_connection' | 'connected';
+  connError: string | null;
+  wsOpen: boolean;
+  token: string;
+  baseUrl: string;
+  meta: Meta | null;
+  settings: SettingsData | null;
+  agents: Agent[];
+  tasks: Record<string, Task>;
+  taskOrder: string[];
+  active: ActiveView;
+  details: Record<string, DetailState>;
+  toasts: Toast[];
+  learningsVersion: number;
+  memoryVersion: number;
+  skillsVersion: number;
+  mcpVersion: number;
+
+  boot: () => Promise<void>;
+  connectTo: (baseUrl: string, token: string) => Promise<boolean>;
+  disconnect: () => void;
+  loadEverything: () => Promise<void>;
+  refreshTasks: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
+  refreshAgents: () => Promise<void>;
+  openTask: (id: string) => void;
+  openPage: (page: PageId, param?: string) => void;
+  refreshDetail: (id: string) => Promise<void>;
+  fetchChanges: (id: string) => Promise<void>;
+  patchDetail: (id: string, patch: Partial<DetailState>) => void;
+  toast: (kind: Toast['kind'], title: string, detail?: string) => void;
+  dismissToast: (id: string) => void;
+  handleEvent: (ev: WsEvent) => void;
+  sendMessage: (taskId: string, text: string, mode?: 'queue' | 'steer') => Promise<void>;
+  createTask: (body: Record<string, unknown>) => Promise<Task | null>;
+  deleteTask: (id: string) => Promise<void>;
+  resolveApproval: (approval: Approval, decision: 'allow' | 'deny', reason?: string, remember?: boolean) => Promise<void>;
+  answerQuestion: (q: Question, answer: string) => Promise<void>;
+  applyUi: (settings: SettingsData) => void;
+}
+
+let wsHandle: WsHandle | null = null;
+const LS_TOKEN = 'salfa.token';
+const LS_BASE = 'salfa.baseUrl';
+const LS_ACTIVE = 'salfa.activeTask';
+
+function applyUiToDom(settings: SettingsData | null) {
+  const ui = settings?.ui;
+  const el = document.documentElement;
+  el.dataset.theme = ui?.theme || 'dark';
+  el.dataset.accent = ui?.accent || 'indigo';
+  el.dataset.density = ui?.density || 'comfortable';
+}
+
+function sortTaskOrder(tasks: Record<string, Task>): string[] {
+  return Object.values(tasks)
+    .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))
+    .map((t) => t.id);
+}
+
+function insertMessage(messages: Message[], msg: Message): Message[] {
+  const idx = messages.findIndex((m) => m.seq === msg.seq);
+  let next: Message[];
+  if (idx >= 0) {
+    next = messages.slice();
+    next[idx] = msg;
+  } else {
+    next = [...messages, msg];
+  }
+  next.sort((a, b) => a.seq - b.seq);
+  return next;
+}
+
+export const useStore = create<Store>((set, get) => ({
+  booted: false,
+  conn: 'booting',
+  connError: null,
+  wsOpen: false,
+  token: '',
+  baseUrl: '',
+  meta: null,
+  settings: null,
+  agents: [],
+  tasks: {},
+  taskOrder: [],
+  active: null,
+  details: {},
+  toasts: [],
+  learningsVersion: 0,
+  memoryVersion: 0,
+  skillsVersion: 0,
+  mcpVersion: 0,
+
+  applyUi: (settings) => {
+    applyUiToDom(settings);
+  },
+
+  boot: async () => {
+    const injected = (window as unknown as { __SALFA_TOKEN__?: string }).__SALFA_TOKEN__ || '';
+    let hashToken = '';
+    if (window.location.hash.startsWith('#token=')) {
+      hashToken = decodeURIComponent(window.location.hash.slice(7));
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      try {
+        localStorage.setItem(LS_TOKEN, hashToken);
+      } catch { /* private mode */ }
+    }
+    let savedToken = '';
+    let savedBase = '';
+    try {
+      savedToken = localStorage.getItem(LS_TOKEN) || '';
+      savedBase = localStorage.getItem(LS_BASE) || '';
+    } catch { /* ignore */ }
+    const token = injected || hashToken || savedToken;
+    if (!token) {
+      set({ booted: true, conn: 'need_connection', token: '', baseUrl: savedBase });
+      return;
+    }
+    const base = injected && !savedBase ? '' : savedBase;
+    configureApi(token, base);
+    try {
+      await api.verify();
+    } catch (err) {
+      set({ booted: true, conn: 'need_connection', connError: err instanceof ApiError && err.status === 401 ? 'The saved token was rejected. Paste a fresh token from ~/.salfa/token.' : (err as Error).message, token: '', baseUrl: savedBase });
+      return;
+    }
+    set({ token, baseUrl: base });
+    await get().loadEverything();
+  },
+
+  connectTo: async (baseUrl, token) => {
+    const base = (baseUrl || '').trim().replace(/\/+$/, '');
+    configureApi(token.trim(), base === window.location.origin ? '' : base);
+    try {
+      await api.verify();
+    } catch (err) {
+      set({ connError: err instanceof ApiError ? err.message : (err as Error).message });
+      return false;
+    }
+    try {
+      localStorage.setItem(LS_TOKEN, token.trim());
+      localStorage.setItem(LS_BASE, base === window.location.origin ? '' : base);
+    } catch { /* ignore */ }
+    set({ token: token.trim(), baseUrl: base === window.location.origin ? '' : base, connError: null });
+    await get().loadEverything();
+    return true;
+  },
+
+  disconnect: () => {
+    wsHandle?.close();
+    wsHandle = null;
+    try {
+      localStorage.removeItem(LS_TOKEN);
+      localStorage.removeItem(LS_BASE);
+      localStorage.removeItem(LS_ACTIVE);
+    } catch { /* ignore */ }
+    set({ conn: 'need_connection', token: '', baseUrl: '', tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false });
+  },
+
+  loadEverything: async () => {
+    try {
+      const [meta, settings, agentsRes, tasksRes] = await Promise.all([api.meta(), api.getSettings(), api.agents(), api.tasks()]);
+      const tasks: Record<string, Task> = {};
+      for (const t of tasksRes.tasks) tasks[t.id] = t;
+      applyUiToDom(settings);
+      set({ meta, settings, agents: agentsRes.agents, tasks, taskOrder: sortTaskOrder(tasks), conn: 'connected', booted: true });
+      // websocket
+      wsHandle?.close();
+      wsHandle = connectWs(
+        (ev) => get().handleEvent(ev),
+        (open) => set({ wsOpen: open }),
+      );
+      // restore active view
+      let savedActive = '';
+      try {
+        savedActive = localStorage.getItem(LS_ACTIVE) || '';
+      } catch { /* ignore */ }
+      const active = get().active;
+      if (active && active.kind === 'task' && tasks[active.id]) {
+        get().openTask(active.id);
+      } else if (savedActive && tasks[savedActive]) {
+        get().openTask(savedActive);
+      } else if (tasksRes.tasks.length > 0) {
+        get().openTask(sortTaskOrder(tasks)[0]);
+      } else {
+        set({ active: { kind: 'home' } });
+      }
+    } catch (err) {
+      set({ booted: true, conn: 'need_connection', connError: (err as Error).message });
+    }
+  },
+
+  refreshTasks: async () => {
+    try {
+      const res = await api.tasks();
+      const tasks: Record<string, Task> = {};
+      for (const t of res.tasks) tasks[t.id] = t;
+      set({ tasks, taskOrder: sortTaskOrder(tasks) });
+    } catch { /* ignore */ }
+  },
+
+  refreshSettings: async () => {
+    try {
+      const settings = await api.getSettings();
+      applyUiToDom(settings);
+      set({ settings });
+    } catch { /* ignore */ }
+  },
+
+  refreshAgents: async () => {
+    try {
+      const res = await api.agents();
+      set({ agents: res.agents });
+    } catch { /* ignore */ }
+  },
+
+  openTask: (id) => {
+    set((s) => {
+      const prev = s.details[id];
+      return {
+        active: { kind: 'task', id },
+        details: { ...s.details, [id]: prev ? { ...prev, unread: false } : emptyDetail() },
+      };
+    });
+    try {
+      localStorage.setItem(LS_ACTIVE, id);
+    } catch { /* ignore */ }
+    void get().refreshDetail(id);
+  },
+
+  openPage: (page, param) => {
+    set({ active: { kind: 'page', page, param } });
+  },
+
+  refreshDetail: async (id) => {
+    try {
+      const detail = await api.taskDetail(id);
+      set((s) => {
+        const cur = s.details[id] || emptyDetail();
+        let live = cur.live;
+        if (detail.stream && (!live || detail.stream.content.length >= live.text.length)) {
+          live = { streamId: detail.stream.stream_id, text: detail.stream.content, reasoning: detail.stream.reasoning || '' };
+        }
+        if (!detail.running && detail.task.status !== 'running' && detail.task.status !== 'awaiting_approval' && detail.task.status !== 'awaiting_input') {
+          live = null;
+        }
+        const tasks = { ...s.tasks, [detail.task.id]: detail.task };
+        return {
+          tasks,
+          taskOrder: sortTaskOrder(tasks),
+          details: {
+            ...s.details,
+            [id]: {
+              ...cur,
+              loaded: true,
+              messages: detail.messages,
+              pendingApprovals: detail.pending_approvals,
+              pendingQuestions: detail.pending_questions,
+              live,
+              tab: cur.loaded ? cur.tab : 'chat',
+            },
+          },
+        };
+      });
+      void get().fetchChanges(id);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        void get().refreshTasks();
+      }
+    }
+  },
+
+  fetchChanges: async (id) => {
+    try {
+      const changes = await api.changes(id);
+      set((s) => {
+        const cur = s.details[id] || emptyDetail();
+        return { details: { ...s.details, [id]: { ...cur, changes } } };
+      });
+    } catch { /* ignore */ }
+  },
+
+  patchDetail: (id, patch) => {
+    set((s) => {
+      const cur = s.details[id] || emptyDetail();
+      return { details: { ...s.details, [id]: { ...cur, ...patch } } };
+    });
+  },
+
+  toast: (kind, title, detail) => {
+    const id = uid('toast');
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, title, detail }] }));
+    window.setTimeout(() => get().dismissToast(id), kind === 'error' ? 9000 : 4500);
+  },
+
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+  sendMessage: async (taskId, text, mode) => {
+    try {
+      await api.sendMessage(taskId, text, mode);
+    } catch (err) {
+      get().toast('error', 'Message not sent', (err as Error).message);
+    }
+  },
+
+  createTask: async (body) => {
+    try {
+      const res = await api.createTask(body);
+      const task = res.task;
+      set((s) => {
+        const tasks = { ...s.tasks, [task.id]: task };
+        return { tasks, taskOrder: sortTaskOrder(tasks) };
+      });
+      get().openTask(task.id);
+      return task;
+    } catch (err) {
+      get().toast('error', 'Could not create the task', (err as Error).message);
+      return null;
+    }
+  },
+
+  deleteTask: async (id) => {
+    try {
+      await api.deleteTask(id);
+    } catch (err) {
+      get().toast('error', 'Could not delete the task', (err as Error).message);
+    }
+  },
+
+  resolveApproval: async (approval, decision, reason, remember) => {
+    try {
+      await api.resolveApproval(approval.id, decision, reason, remember);
+      set((s) => {
+        const cur = s.details[approval.task_id];
+        if (!cur) return s;
+        return { details: { ...s.details, [approval.task_id]: { ...cur, pendingApprovals: cur.pendingApprovals.filter((a) => a.id !== approval.id) } } };
+      });
+    } catch (err) {
+      get().toast('error', 'Approval failed', (err as Error).message);
+      void get().refreshDetail(approval.task_id);
+    }
+  },
+
+  answerQuestion: async (q, answer) => {
+    try {
+      await api.resolveQuestion(q.id, answer);
+      set((s) => {
+        const cur = s.details[q.task_id];
+        if (!cur) return s;
+        return { details: { ...s.details, [q.task_id]: { ...cur, pendingQuestions: cur.pendingQuestions.filter((x) => x.id !== q.id) } } };
+      });
+    } catch (err) {
+      get().toast('error', 'Could not send the answer', (err as Error).message);
+      void get().refreshDetail(q.task_id);
+    }
+  },
+
+  handleEvent: (ev) => handleEvent(ev, set, get),
+}));
+
+/* ------------------------------------------------------------------------- */
+/* Event reducer                                                              */
+/* ------------------------------------------------------------------------- */
+
+type SetFn = (partial: Partial<Store> | ((s: Store) => Partial<Store>)) => void;
+type GetFn = () => Store;
+
+function updateDetail(set: SetFn, get: GetFn, taskId: string, fn: (d: DetailState) => DetailState) {
+  const s = get();
+  const cur = s.details[taskId] || emptyDetail();
+  set({ details: { ...s.details, [taskId]: fn(cur) } });
+}
+
+function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
+  const s = get();
+  const tid = ev.task_id;
+  const p = ev.payload || {};
+  switch (ev.type) {
+    case '__reconnected': {
+      void get().refreshTasks();
+      void get().refreshSettings();
+      void get().refreshAgents();
+      const act = get().active;
+      if (act && act.kind === 'task') {
+        void get().refreshDetail(act.id);
+      }
+      break;
+    }
+    case 'task.created':
+    case 'task.updated': {
+      const task = p.task as Task;
+      if (!task) break;
+      const tasks = { ...s.tasks, [task.id]: task };
+      set({ tasks, taskOrder: sortTaskOrder(tasks) });
+      if (task.status !== 'running' && task.status !== 'awaiting_approval' && task.status !== 'awaiting_input') {
+        const d = s.details[task.id];
+        if (d && d.live) updateDetail(set, get, task.id, (cur) => ({ ...cur, live: null }));
+      }
+      break;
+    }
+    case 'task.deleted': {
+      const tasks = { ...s.tasks };
+      delete tasks[tid || ''];
+      const details = { ...s.details };
+      delete details[tid || ''];
+      const active = s.active;
+      let nextActive = active;
+      if (active && active.kind === 'task' && active.id === tid) {
+        const first = sortTaskOrder(tasks)[0];
+        nextActive = first ? { kind: 'task', id: first } : { kind: 'home' };
+      }
+      set({ tasks, taskOrder: sortTaskOrder(tasks), details, active: nextActive });
+      if (nextActive && nextActive.kind === 'task' && (!active || active.kind !== 'task' || active.id !== nextActive.id)) {
+        void get().refreshDetail(nextActive.id);
+      }
+      break;
+    }
+    case 'message.created':
+    case 'message.updated': {
+      const msg = p.message as Message;
+      if (!msg || !tid) break;
+      updateDetail(set, get, tid, (cur) => ({ ...cur, messages: insertMessage(cur.messages, msg) }));
+      break;
+    }
+    case 'message.completed': {
+      const msg = p.message as Message;
+      if (!msg || !tid) break;
+      updateDetail(set, get, tid, (cur) => {
+        let live = cur.live;
+        if (msg.role === 'assistant' && live && p.stream_id && live.streamId === p.stream_id) live = null;
+        return { ...cur, messages: insertMessage(cur.messages, msg), live };
+      });
+      break;
+    }
+    case 'message.deleted': {
+      if (!tid) break;
+      updateDetail(set, get, tid, (cur) => ({ ...cur, messages: cur.messages.filter((m) => m.seq !== p.seq) }));
+      break;
+    }
+    case 'message.delta': {
+      if (!tid) break;
+      const d = get().details[tid];
+      if (!d || !d.loaded) break;
+      updateDetail(set, get, tid, (cur) => {
+        const streamId = String(p.stream_id || '');
+        let live = cur.live;
+        if (!live || live.streamId !== streamId) live = { streamId, text: '', reasoning: '' };
+        if (p.channel === 'reasoning') live = { ...live, reasoning: live.reasoning + String(p.delta || '') };
+        else live = { ...live, text: live.text + String(p.delta || '') };
+        return { ...cur, live };
+      });
+      break;
+    }
+    case 'run.started': {
+      if (!tid) break;
+      updateDetail(set, get, tid, (cur) => ({ ...cur, live: cur.live && cur.live.text === '' && cur.live.reasoning === '' ? cur.live : { streamId: String(p.stream_id || ''), text: '', reasoning: '' } }));
+      break;
+    }
+    case 'run.finished': {
+      if (!tid) break;
+      const d = s.details[tid];
+      if (d) {
+        updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
+        void get().fetchChanges(tid);
+      }
+      const task = s.tasks[tid];
+      const active = s.active;
+      if (task && !(active && active.kind === 'task' && active.id === tid) && p.status === 'idle') {
+        // finished in the background
+        updateDetail(set, get, tid, (cur) => ({ ...cur, unread: true }));
+        get().toast('info', 'Task finished', task.title);
+      }
+      break;
+    }
+    case 'run.error': {
+      if (!tid) break;
+      updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
+      get().toast('error', 'The run stopped with an error', String(p.message || 'Unknown error'));
+      break;
+    }
+    case 'run.retrying': {
+      // transient provider retry — surface quietly
+      break;
+    }
+    case 'usage.updated': {
+      const task = p.task as Task | undefined;
+      if (task) {
+        const tasks = { ...s.tasks, [task.id]: task };
+        set({ tasks, taskOrder: sortTaskOrder(tasks) });
+      }
+      break;
+    }
+    case 'approval.requested': {
+      const approval = p.approval as Approval;
+      if (!approval || !approval.task_id) break;
+      updateDetail(set, get, approval.task_id, (cur) => ({
+        ...cur,
+        pendingApprovals: cur.pendingApprovals.some((a) => a.id === approval.id) ? cur.pendingApprovals : [...cur.pendingApprovals, approval],
+      }));
+      break;
+    }
+    case 'approval.resolved': {
+      const approval = p.approval as Approval;
+      if (!approval || !approval.task_id) break;
+      updateDetail(set, get, approval.task_id, (cur) => ({ ...cur, pendingApprovals: cur.pendingApprovals.filter((a) => a.id !== approval.id) }));
+      break;
+    }
+    case 'question.requested': {
+      const q = p.question as Question;
+      if (!q || !q.task_id) break;
+      updateDetail(set, get, q.task_id, (cur) => ({
+        ...cur,
+        pendingQuestions: cur.pendingQuestions.some((x) => x.id === q.id) ? cur.pendingQuestions : [...cur.pendingQuestions, q],
+      }));
+      break;
+    }
+    case 'question.resolved': {
+      const q = p.question as Question;
+      if (!q || !q.task_id) break;
+      updateDetail(set, get, q.task_id, (cur) => ({ ...cur, pendingQuestions: cur.pendingQuestions.filter((x) => x.id !== q.id) }));
+      break;
+    }
+    case 'files.changed': {
+      if (!tid) break;
+      const d = get().details[tid];
+      if (d && d.loaded) {
+        // debounce bursts of edits
+        scheduleChanges(get, tid);
+      }
+      break;
+    }
+    case 'context.compacted': {
+      if (!tid) break;
+      updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
+      get().toast('info', 'Context compacted', `${p.removed || 0} earlier messages were summarized${p.fallback ? ' (fallback summary)' : ''}. The prompt cache restarts on the next turn.`);
+      void get().refreshDetail(tid);
+      break;
+    }
+    case 'learning.updated': {
+      const l = p.learning as Learning;
+      set({ learningsVersion: s.learningsVersion + 1 });
+      if (l) {
+        if (l.status === 'applied') get().toast('success', 'Learned something new', l.summary);
+        else if (l.status === 'pending') get().toast('info', 'Learning suggestion', l.summary);
+      }
+      break;
+    }
+    case 'learning.error': {
+      break;
+    }
+    case 'memory.updated': {
+      set({ memoryVersion: s.memoryVersion + 1 });
+      break;
+    }
+    case 'skills.updated': {
+      set({ skillsVersion: s.skillsVersion + 1 });
+      break;
+    }
+    case 'mcp.updated': {
+      set({ mcpVersion: s.mcpVersion + 1 });
+      break;
+    }
+    case 'agents.updated': {
+      void get().refreshAgents();
+      break;
+    }
+    case 'settings.updated': {
+      void get().refreshSettings();
+      break;
+    }
+    case 'tools.updated': {
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+const changeTimers = new Map<string, number>();
+function scheduleChanges(get: GetFn, taskId: string) {
+  const prev = changeTimers.get(taskId);
+  if (prev) window.clearTimeout(prev);
+  changeTimers.set(
+    taskId,
+    window.setTimeout(() => {
+      changeTimers.delete(taskId);
+      void get().fetchChanges(taskId);
+    }, 220),
+  );
+}
+
+export function useActiveTask(): Task | null {
+  return useStore((s) => {
+    const a = s.active;
+    if (a && a.kind === 'task') return s.tasks[a.id] || null;
+    return null;
+  });
+}
+
+export function useDetail(taskId: string | null): DetailState | null {
+  return useStore((s) => (taskId ? s.details[taskId] || null : null));
+}
+
+export function getStore() {
+  return useStore.getState();
+}
+
+export function apiOrigin(): string {
+  return getApiBase();
+}

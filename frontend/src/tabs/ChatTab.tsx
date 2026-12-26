@@ -1,0 +1,346 @@
+/* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
+import { api } from '../lib/api';
+import { cls, clockTime, fmtPercent, fmtTokens, shortModel } from '../lib/format';
+import { useStore, type DetailState } from '../lib/store';
+import type { Approval, Message, Question, Task, ToolCall } from '../lib/types';
+import { ApprovalCard } from './chat/ApprovalCard';
+import { Composer } from './chat/Composer';
+import { Markdown } from './chat/Markdown';
+import { QuestionCard } from './chat/QuestionCard';
+import { ToolCard } from './chat/ToolCard';
+
+type Item =
+  | { kind: 'user'; msg: Message }
+  | { kind: 'assistant'; msg: Message; calls: ToolCall[]; results: Map<string, Message>; approvals: Approval[]; questions: Question[] }
+  | { kind: 'summary'; msg: Message }
+  | { kind: 'live'; streamId: string; text: string; reasoning: string }
+  | { kind: 'error'; message: string }
+  | { kind: 'changes' };
+
+function AssistantOrb({ pulse }: { pulse?: boolean }) {
+  return (
+    <span className={cls('orb', pulse && 'orb--pulse')} aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="13" height="13"><path d="M22.6 10.4c-1.3-1.7-3.4-2.5-5.8-2.5-3.7 0-6.6 2.1-6.6 5.2 0 2.8 1.9 4.3 5.1 5.1l2.2.5c1.6.4 2.5 1 2.5 2.1 0 1.2-1.2 2-3 2-1.9 0-3.4-.8-4.4-2.3l-2.5 2.1c1.4 2.2 3.8 3.4 6.8 3.4 4 0 6.8-2.1 6.8-5.4 0-2.8-1.8-4.3-5.2-5.2l-2.2-.5c-1.5-.4-2.4-.9-2.4-2 0-1.1 1.1-1.8 2.6-1.8 1.5 0 2.7.6 3.6 1.7l2.3-1.4z" fill="#fff" /></svg>
+    </span>
+  );
+}
+
+export function ReasoningBlock({ text, live, defaultOpen }: { text: string; live?: boolean; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(!!defaultOpen);
+  const firstLine = text.trim().split('\n').find((l) => l.trim()) || 'Reasoning';
+  return (
+    <div className={cls('reasoning', live && 'is-live')}>
+      <button type="button" className="reasoning__head" onClick={() => setOpen((o) => !o)}>
+        <Brain size={13} />
+        <span className="reasoning__label">{live && !text ? 'Thinking…' : open ? 'Reasoning' : firstLine.slice(0, 110)}</span>
+        <span className="reasoning__meta">{fmtTokens(text.length / 4)} tok</span>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {open && (
+        <div className="reasoning__body">
+          {text ? <span>{text}</span> : <span className="muted">Waiting for the model…</span>}
+          {live && <span className="caret" />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserMessage({ msg }: { msg: Message }) {
+  const steer = !!(msg.meta && msg.meta.steer);
+  return (
+    <div className="msg msg--user" data-testid="msg-user">
+      <div className="msg__bubble">
+        <div className="msg__text">{msg.content}</div>
+        <div className="msg__meta">
+          {steer && <span className="badge badge--violet">steered</span>}
+          <span>{clockTime(msg.created_at)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AssistantMeta({ msg }: { msg: Message }) {
+  const u = msg.usage;
+  if (!u) return null;
+  const cache = u.input_tokens ? (u.cached_tokens || 0) / u.input_tokens : 0;
+  return (
+    <div className="msg__assistant-meta">
+      <span>{shortModel((msg.meta && msg.meta.model) || '')}</span>
+      <span>↑ {fmtTokens(u.input_tokens)}</span>
+      <span>↓ {fmtTokens(u.output_tokens)}</span>
+      {u.input_tokens > 0 && <span className={cls('meta-cache', cache >= 0.9 ? 'good' : cache >= 0.6 ? 'warn' : 'bad')}>cache {fmtPercent(cache, 0)}</span>}
+      {u.latency_ms ? <span>{(u.latency_ms / 1000).toFixed(1)}s</span> : null}
+    </div>
+  );
+}
+
+function SummaryBlock({ msg }: { msg: Message }) {
+  const [open, setOpen] = useState(false);
+  const removed = msg.meta?.removed || 0;
+  const fallback = !!msg.meta?.fallback;
+  return (
+    <div className="summary" data-testid="summary-block">
+      <button type="button" className="summary__head" onClick={() => setOpen((o) => !o)}>
+        <span className="summary__line" />
+        <span className="summary__chip"><Sparkles size={12} /> Context compacted{removed ? ` · ${removed} messages summarized` : ''}{fallback ? ' · fallback' : ''}</span>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="summary__line" />
+      </button>
+      {open && (
+        <div className="summary__body">
+          <Markdown text={msg.content.replace(/^## Context summary[^\n]*\n+/, '')} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChangesCard({ task, detail }: { task: Task; detail: DetailState }) {
+  const patchDetail = useStore((s) => s.patchDetail);
+  const changes = detail.changes;
+  if (!changes || changes.files.length === 0) return null;
+  const openReview = (path?: string) => {
+    patchDetail(task.id, { tab: 'changes', focusChange: path ? { path, nonce: Date.now() } : null });
+  };
+  return (
+    <div className="changes-card" data-testid="changes-card">
+      <div className="changes-card__head">
+        <span className="changes-card__icon"><FileDiff size={16} /></span>
+        <div className="grow">
+          <div className="changes-card__title">
+            {changes.summary.files} file{changes.summary.files === 1 ? '' : 's'} changed
+            {changes.summary.adds > 0 && <span className="add"> +{changes.summary.adds}</span>}
+            {changes.summary.dels > 0 && <span className="del"> −{changes.summary.dels}</span>}
+          </div>
+          <div className="changes-card__sub">Review and accept or reject individual hunks.</div>
+        </div>
+        <button className="btn btn--primary btn--sm" onClick={() => openReview()} data-testid="review-changes">
+          Review changes
+        </button>
+      </div>
+      <div className="changes-card__files">
+        {changes.files.map((f) => (
+          <button key={f.path} className="changes-chip" onClick={() => openReview(f.path)} title={f.path} data-testid="changed-file-chip" data-path={f.path}>
+            <span className={cls('dfile__status', `tone-${f.status === 'A' ? 'green' : f.status === 'D' ? 'red' : 'amber'}`)}>{f.status}</span>
+            <span className="mono truncate">{f.path}</span>
+            <span className="changes-chip__stats">
+              {f.adds > 0 && <span className="add">+{f.adds}</span>}
+              {f.dels > 0 && <span className="del">−{f.dels}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
+  const refreshDetail = useStore((s) => s.refreshDetail);
+  const toast = useStore((s) => s.toast);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
+
+  const { items, leftoverApprovals, leftoverQuestions } = useMemo(() => {
+    const msgs = detail.messages;
+    const toolResults = new Map<string, Message>();
+    for (const m of msgs) if (m.role === 'tool' && m.tool_call_id) toolResults.set(m.tool_call_id, m);
+    const out: Item[] = [];
+    const attachedApprovals = new Set<string>();
+    const attachedQuestions = new Set<string>();
+    let lastAssistantFinal = false;
+    for (const m of msgs) {
+      if (!m.active) continue;
+      if (m.role === 'user') {
+        if (m.meta && m.meta.kind === 'summary') out.push({ kind: 'summary', msg: m });
+        else out.push({ kind: 'user', msg: m });
+        lastAssistantFinal = false;
+      } else if (m.role === 'assistant') {
+        const calls = m.tool_calls || [];
+        const ids = new Set(calls.map((c) => c.id));
+        const approvals = detail.pendingApprovals.filter((a) => a.tool_call_id && ids.has(a.tool_call_id));
+        const questions = detail.pendingQuestions.filter((q) => q.tool_call_id && ids.has(q.tool_call_id));
+        approvals.forEach((a) => attachedApprovals.add(a.id));
+        questions.forEach((q) => attachedQuestions.add(q.id));
+        out.push({ kind: 'assistant', msg: m, calls, results: toolResults, approvals, questions });
+        lastAssistantFinal = calls.length === 0 && !(m.meta && m.meta.interrupted);
+      }
+    }
+    const live = detail.live;
+    if (live && (live.text || live.reasoning)) {
+      out.push({ kind: 'live', streamId: live.streamId, text: live.text, reasoning: live.reasoning });
+      lastAssistantFinal = false;
+    }
+    if (task.status === 'error' && task.error && dismissedError !== task.error) out.push({ kind: 'error', message: task.error });
+    const hasChanges = !!detail.changes && detail.changes.files.length > 0;
+    if (hasChanges && lastAssistantFinal && !live && !running) out.push({ kind: 'changes' });
+    return {
+      items: out,
+      leftoverApprovals: detail.pendingApprovals.filter((a) => !attachedApprovals.has(a.id)),
+      leftoverQuestions: detail.pendingQuestions.filter((q) => !attachedQuestions.has(q.id)),
+    };
+  }, [detail.messages, detail.live, detail.pendingApprovals, detail.pendingQuestions, detail.changes, task.status, task.error, dismissedError, running]);
+
+  const scrollToBottom = (smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    setAtBottom(true);
+  };
+
+  useEffect(() => {
+    setAtBottom(true);
+    setDismissedError(null);
+    requestAnimationFrame(() => scrollToBottom());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id]);
+
+  useLayoutEffect(() => {
+    if (atBottom) scrollToBottom();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length, detail.live?.text, detail.live?.reasoning, detail.pendingApprovals.length, detail.pendingQuestions.length, detail.changes?.summary.files]);
+
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      const res = await api.resumeTask(task.id);
+      if (!res.ok) toast('error', 'Retry failed', res.error || '');
+      setDismissedError(null);
+      await refreshDetail(task.id);
+    } catch (err) {
+      toast('error', 'Retry failed', (err as Error).message);
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const empty = items.length === 0 && !running;
+
+  return (
+    <div className="chat">
+      <div
+        className="chat__scroll" ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 90);
+        }}
+      >
+        <div className="chat__inner">
+          {empty && (
+            <div className="chat-empty">
+              <AssistantOrb />
+              <div className="chat-empty__title">Ready when you are</div>
+              <div className="chat-empty__sub">
+                You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.
+              </div>
+              <div className="chat-empty__tips">
+                <span><Check size={12} /> Files it edits show up for hunk-by-hunk review</span>
+                <span><Check size={12} /> Queue or steer while it works</span>
+                <span><Check size={12} /> Learning updates memory &amp; skills for next time</span>
+              </div>
+            </div>
+          )}
+
+          {items.map((it) => {
+            if (it.kind === 'user') return <UserMessage key={`u-${it.msg.seq}`} msg={it.msg} />;
+            if (it.kind === 'summary') return <SummaryBlock key={`s-${it.msg.seq}`} msg={it.msg} />;
+            if (it.kind === 'assistant') {
+              const m = it.msg;
+              const interrupted = !!(m.meta && m.meta.interrupted);
+              return (
+                <div key={`a-${m.seq}`} className="msg msg--assistant" data-testid="msg-assistant">
+                  <div className="msg__orb"><AssistantOrb /></div>
+                  <div className="msg__col">
+                    {m.reasoning ? <ReasoningBlock text={m.reasoning} /> : null}
+                    {m.content ? <Markdown text={m.content} /> : (!m.tool_calls?.length ? <div className="muted" style={{ fontSize: 12.5 }}>{interrupted ? '(interrupted)' : '(empty response)'}</div> : null)}
+                    {interrupted && <span className="badge badge--amber">interrupted</span>}
+                    {it.calls.map((c) => (
+                      <div key={c.id} className="msg__tool">
+                        <ToolCard call={c} result={it.results.get(c.id)} waitingApproval={it.approvals.some((a) => a.tool_call_id === c.id)} />
+                        {it.approvals.filter((a) => a.tool_call_id === c.id).map((a) => <ApprovalCard key={a.id} approval={a} />)}
+                        {it.questions.filter((q) => q.tool_call_id === c.id).map((q) => <QuestionCard key={q.id} question={q} />)}
+                      </div>
+                    ))}
+                    <AssistantMeta msg={m} />
+                  </div>
+                </div>
+              );
+            }
+            if (it.kind === 'live') {
+              return (
+                <div key={`live-${it.streamId}`} className="msg msg--assistant is-live" data-testid="live-message">
+                  <div className="msg__orb"><AssistantOrb pulse /></div>
+                  <div className="msg__col">
+                    {it.reasoning ? <ReasoningBlock text={it.reasoning} live /> : null}
+                    {it.text ? (
+                      <Markdown text={it.text} />
+                    ) : (
+                      <div className="thinking-line"><Brain size={14} className="spin-slow" /> Thinking<span className="dots"><i>.</i><i>.</i><i>.</i></span></div>
+                    )}
+                    {it.text && <span className="caret" />}
+                  </div>
+                </div>
+              );
+            }
+            if (it.kind === 'error') {
+              return (
+                <div key={`err-${it.message.slice(0, 24)}`} className="error-card" data-testid="error-card">
+                  <div className="error-card__icon"><AlertTriangle size={18} /></div>
+                  <div className="grow">
+                    <div className="error-card__title">The run stopped</div>
+                    <div className="error-card__msg">{it.message}</div>
+                    <div className="error-card__hint">Fix the cause (Settings → Providers / model) and retry, or send a new message.</div>
+                  </div>
+                  <div className="error-card__actions">
+                    <button className="btn btn--secondary btn--sm" onClick={retry} disabled={retrying} data-testid="retry-run">
+                      <RotateCcw size={13} className={retrying ? 'spin' : ''} /> Retry
+                    </button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => setDismissedError(it.message)}>Dismiss</button>
+                  </div>
+                </div>
+              );
+            }
+            if (it.kind === 'changes') return <ChangesCard key="changes" task={task} detail={detail} />;
+            return null;
+          })}
+
+          {leftoverApprovals.map((a) => <ApprovalCard key={a.id} approval={a} />)}
+          {leftoverQuestions.map((q) => <QuestionCard key={q.id} question={q} />)}
+
+          {task.status === 'interrupted' && (
+            <div className="error-card" data-testid="error-card">
+              <div className="error-card__icon"><AlertTriangle size={18} /></div>
+              <div className="grow">
+                <div className="error-card__title">Interrupted</div>
+                <div className="error-card__msg">{task.error || 'The server restarted while this task was running.'}</div>
+              </div>
+              <div className="error-card__actions">
+                <button className="btn btn--secondary btn--sm" onClick={retry}>
+                  <RotateCcw size={13} /> Continue
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {!atBottom && (
+        <button className="chat__tobottom" onClick={() => scrollToBottom(true)} title="Scroll to the latest message">
+          <ArrowDown size={15} />
+        </button>
+      )}
+
+      <Composer task={task} detail={detail} />
+    </div>
+  );
+}
+
+export default ChatTab;

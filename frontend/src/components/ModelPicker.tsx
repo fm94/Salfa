@@ -1,0 +1,65 @@
+/* Model picker popover for the task header — switching keeps the conversation. */
+
+import { useState } from 'react';
+import { Check, ChevronDown, Cpu } from 'lucide-react';
+import { api } from '../lib/api';
+import { cls, shortModel } from '../lib/format';
+import { useStore } from '../lib/store';
+import type { Task } from '../lib/types';
+import { useDismissable } from './ui';
+
+export function ModelPicker({ task }: { task: Task }) {
+  const settings = useStore((s) => s.settings);
+  const toast = useStore((s) => s.toast);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const ref = useDismissable<HTMLDivElement>(open, () => setOpen(false));
+  const providers = Object.entries(settings?.providers || {}).filter(([, p]) => p.enabled);
+
+  const pick = async (pid: string, mid: string) => {
+    setBusy(`${pid}/${mid}`);
+    try {
+      await api.switchModel(task.id, pid, mid);
+      toast('success', 'Model switched', `Next turn runs on ${shortModel(mid)}. The conversation prefix is unchanged.`);
+      setOpen(false);
+    } catch (err) {
+      toast('error', 'Could not switch the model', (err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="pop-anchor" ref={ref}>
+      <button className="modelchip" onClick={() => setOpen((o) => !o)} title="Switch model" data-testid="model-picker">
+        <Cpu size={13} />
+        <span className="modelchip__name">{shortModel(task.model)}</span>
+        <ChevronDown size={12} />
+      </button>
+      {open && (
+        <div className="popover modelpicker" style={{ top: 'calc(100% + 6px)', left: 0 }}>
+          {providers.length === 0 && <div className="menu__label">No providers configured</div>}
+          {providers.map(([pid, p]) => (
+            <div key={pid}>
+              <div className="menu__label">{p.name || pid}</div>
+              {p.models.length === 0 && <div className="menu__item" style={{ opacity: 0.5 }}>No models</div>}
+              {p.models.map((m) => {
+                const active = task.provider_id === pid && task.model === m.id;
+                return (
+                  <button key={m.id} className={cls('menu__item', active && 'is-active')} disabled={!!busy} onClick={() => pick(pid, m.id)}>
+                    <span className="truncate grow">{m.id}</span>
+                    {active ? <Check size={13} className="menu__check" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+          <div className="menu__sep" />
+          <div className="menu__label" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 450, lineHeight: 1.45, paddingBottom: 8 }}>
+            Switching keeps the whole conversation. Prefix caches stay valid per provider; a new provider starts a cold cache.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

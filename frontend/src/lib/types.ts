@@ -1,0 +1,367 @@
+/* Shared API types (mirror of the backend JSON shapes). */
+
+export type ApprovalMode = 'ask' | 'auto' | 'yolo';
+export type SendMode = 'queue' | 'steer';
+export type TaskStatus = 'idle' | 'running' | 'awaiting_approval' | 'awaiting_input' | 'error' | 'interrupted';
+export type TabId = 'chat' | 'files' | 'changes' | 'review';
+export type PageId = 'tools' | 'mcp' | 'agents' | 'skills' | 'memory' | 'settings';
+
+export interface Pricing { input_per_m: number; cached_input_per_m: number; output_per_m: number }
+
+export interface ModelSpec {
+  id: string;
+  context_window: number;
+  max_tokens: number;
+  reasoning: 'auto' | 'deepseek' | 'openai' | 'none';
+  pricing?: Pricing | null;
+}
+
+export interface ProviderSettings {
+  name: string;
+  type: 'openai_chat' | 'anthropic' | 'mock';
+  base_url: string;
+  api_key?: string;
+  api_key_set?: boolean;
+  api_key_env?: string;
+  api_key_hint?: string;
+  models: ModelSpec[];
+  extra_headers: Record<string, string>;
+  extra_body: Record<string, unknown>;
+  timeout_s: number;
+  max_tokens_param: string;
+  enabled: boolean;
+}
+
+export interface AuxTask {
+  enabled: boolean;
+  provider: string | null;
+  model: string | null;
+  reasoning_effort: string | null;
+}
+
+export interface CompactionSettings {
+  enabled: boolean;
+  auto_threshold: number;
+  keep_recent_tokens: number;
+  summary_max_tokens: number;
+}
+
+export interface McpServerConfig {
+  name: string;
+  enabled: boolean;
+  transport: 'stdio' | 'http';
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+  timeout_s: number;
+}
+
+export interface SettingsData {
+  server: { host: string; port: number };
+  model: { provider: string | null; model: string | null };
+  auxiliary: { title: AuxTask; compaction: AuxTask; reflection: AuxTask };
+  providers: Record<string, ProviderSettings>;
+  agent: {
+    max_steps: number;
+    reasoning_effort: string | null;
+    approval_mode: ApprovalMode;
+    send_mode: SendMode;
+    compaction: CompactionSettings;
+    shell: { timeout_s: number; max_output_chars: number };
+  };
+  approvals: { rules: { tool: string; prefix: string | null }[] };
+  learning: { mode: 'auto' | 'suggest' | 'off'; trigger: 'turn_end' | 'task_end' | 'manual'; max_writes_per_task: number };
+  memory: { enabled: boolean; memory_char_limit: number; user_char_limit: number; refresh: 'next_task' | 'new_epoch' };
+  skills: { enabled: boolean; disabled: string[]; max_index_items: number; index_desc_limit: number };
+  standards: { enabled: boolean; files: string[]; max_chars_per_file: number; max_total_chars: number };
+  mcp_servers: Record<string, McpServerConfig>;
+  ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[] };
+  home?: string;
+}
+
+export interface ToolCall { id: string; name: string; arguments: string }
+
+export interface Usage {
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  reasoning_tokens?: number;
+  latency_ms?: number;
+  cost_usd?: number;
+  cache_rate?: number;
+}
+
+export interface Message {
+  seq: number;
+  task_id: string;
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  reasoning: string | null;
+  tool_calls: ToolCall[] | null;
+  tool_call_id: string | null;
+  tool_name: string | null;
+  meta: Record<string, any> | null;
+  usage: Usage | null;
+  epoch: number | null;
+  active: number;
+  created_at: number;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  title_source: string;
+  agent_id: string;
+  workdir: string;
+  provider_id: string;
+  model: string;
+  reasoning_effort: string | null;
+  approval_mode: ApprovalMode;
+  send_mode: SendMode;
+  status: TaskStatus;
+  error: string | null;
+  prompt_epoch: number;
+  system_prompt: string | null;
+  tools_hash: string | null;
+  baseline: { kind?: string; root?: string; tree?: string } | null;
+  tokens_in: number;
+  tokens_cached: number;
+  tokens_out: number;
+  cost_usd: number;
+  context_tokens: number;
+  context_window: number;
+  last_usage: (Usage & { model?: string }) | null;
+  learned?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export type Preview =
+  | { kind: 'command'; command: string }
+  | { kind: 'diff'; path: string; files: DiffFile[]; created?: boolean }
+  | { kind: 'replace'; path: string; old_string: string; new_string: string; note?: string }
+  | { kind: 'memory'; operations: any[] }
+  | { kind: 'tool'; name: string; args: Record<string, unknown> }
+  | { kind: 'args'; args: Record<string, unknown>; note?: string }
+  | { kind: 'summary'; path: string; note: string; old_chars?: number; new_chars?: number };
+
+export interface Approval {
+  id: string;
+  task_id: string;
+  tool_call_id: string | null;
+  tool: string;
+  args: Record<string, any>;
+  preview: Preview | null;
+  status: 'pending' | 'allowed' | 'denied' | 'cancelled';
+  reason: string | null;
+  created_at: number;
+  decided_at: number | null;
+}
+
+export interface Question {
+  id: string;
+  task_id: string;
+  tool_call_id: string | null;
+  question: string;
+  options: string[] | null;
+  status: string;
+  answer: string | null;
+  created_at: number;
+}
+
+export interface DiffLine { t: ' ' | '+' | '-'; text: string }
+
+export interface Hunk {
+  hash: string;
+  old_start: number;
+  old_count: number;
+  new_start: number;
+  new_count: number;
+  section: string;
+  header: string;
+  lines: DiffLine[];
+  adds: number;
+  dels: number;
+}
+
+export interface DiffFile {
+  path: string;
+  old_path: string | null;
+  status: string;
+  binary: boolean;
+  adds: number;
+  dels: number;
+  hunks: Hunk[];
+}
+
+export interface ChangesData {
+  task_id: string;
+  files: DiffFile[];
+  summary: { files: number; adds: number; dels: number };
+  baseline_kind: string | null;
+}
+
+export interface TaskDetail {
+  task: Task;
+  messages: Message[];
+  pending_approvals: Approval[];
+  pending_questions: Question[];
+  stream: { stream_id: string; content: string; reasoning: string } | null;
+  running: boolean;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  description: string;
+  soul: string;
+  model: string | null;
+  approval: string | null;
+  reasoning_effort: string | null;
+  tools: string[] | 'all';
+  mcp_servers: string[] | 'all';
+  custom_tools: string[] | 'all';
+  skills: string[] | 'all';
+  memory: boolean;
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  origin: string;
+  category: string | null;
+  path: string;
+  enabled: boolean;
+  body?: string;
+  files?: string[];
+  chars?: number;
+  meta?: Record<string, any>;
+}
+
+export interface CustomTool {
+  name: string;
+  description: string;
+  read_only: boolean;
+  argv: string[] | null;
+  command: string | null;
+  params: Record<string, any>;
+  timeout_s: number;
+  env: Record<string, string>;
+  yaml?: string;
+  path?: string;
+}
+
+export interface McpTool {
+  name: string;
+  description: string;
+  input_schema: Record<string, any>;
+  read_only: boolean;
+}
+
+export interface McpServerView {
+  id: string;
+  config: McpServerConfig;
+  status: { ok: boolean; error: string | null; checked_at: number | null; tools: McpTool[] | number };
+}
+
+export interface BuiltinTool {
+  name: string;
+  description: string;
+  source: string;
+  read_only: boolean;
+  safe?: boolean;
+  input_schema: Record<string, any>;
+}
+
+export interface Learning {
+  id: number;
+  task_id: string | null;
+  kind: string;
+  summary: string;
+  payload: any;
+  status: 'pending' | 'applied' | 'dismissed' | 'undone' | 'failed';
+  result: any;
+  source: string;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+export interface MemoryHistory { id: number; target: string; content: string; source: string; task_id: string | null; created_at: number }
+
+export interface MemoryData {
+  memory: string;
+  user: string;
+  limits: { memory: number; user: number };
+  entries: { memory: string[]; user: string[] };
+  history: MemoryHistory[];
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  type: string;
+  base_url: string;
+  api_key_env: string;
+  description: string;
+  docs: string;
+  models: ModelSpec[];
+  max_tokens_param?: string;
+}
+
+export interface Meta {
+  version: string;
+  home: string;
+  platform: string;
+  presets: Preset[];
+  builtin_tools: { name: string; description: string; parameters: Record<string, any> }[];
+  safe_tools: string[];
+  custom_tool_template: string;
+  recent_dirs: string[];
+}
+
+export interface ReviewStatus {
+  path: string;
+  is_git: boolean;
+  repo_root: string | null;
+  error: string | null;
+  branch: string | null;
+  detached: boolean;
+  head: string | null;
+  head_subject: string | null;
+  dirty: boolean;
+  working_copy: { path: string; old_path: string | null; status: string; xy: string; staged: boolean; untracked: boolean }[];
+  branches: { name: string; sha: string; date: number; subject: string; current: boolean }[];
+  stashes: { ref: string; date: number; message: string }[];
+  commits: { sha: string; short: string; date: number; author: string; subject: string; refs: string[] }[];
+}
+
+export interface ReviewDiff {
+  ok: boolean;
+  error?: string;
+  label: string;
+  mode: string;
+  files: DiffFile[];
+  summary?: { files: number; adds: number; dels: number };
+  base?: string;
+  head?: string;
+  ref?: string;
+  commit?: { sha: string; short?: string; date?: number; author?: string; subject?: string; body?: string };
+}
+
+export interface BrowseResult {
+  path: string;
+  name: string;
+  parent: string | null;
+  dirs: { name: string; path: string; is_git: boolean }[];
+  is_git: boolean;
+}
+
+export interface WsEvent {
+  id: number | null;
+  task_id: string | null;
+  type: string;
+  payload: any;
+  ts: number;
+}
