@@ -156,6 +156,28 @@ class ChangeTracker:
 
     def _git_changes(self, baseline: dict[str, Any]) -> list[dict[str, Any]]:
         root, tree = baseline["root"], baseline["tree"]
+        # Diff the baseline tree against a fresh tree of the working directory. Using a
+        # throwaway index seeded from the baseline tree means untracked files, deletions and
+        # renames are all compared correctly (plain `git diff <tree>` treats files that were
+        # untracked at baseline time as deleted, because the real index does not know them).
+        tmp = tempfile.mkdtemp(prefix="salfa-cur-")
+        try:
+            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+            rc, _, _ = self._git(root, "read-tree", tree, env=env)
+            if rc == 0:
+                rc_add, _, _ = self._git(root, "add", "-A", env=env, timeout=120)
+                if rc_add == 0:
+                    rc, out, _err = self._git(
+                        root, "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M", tree, "--",
+                        env=env, timeout=120,
+                    )
+                    if rc == 0:
+                        return parse_unified_diff(out) if out else []
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return self._git_changes_fallback(root, tree)
+
+    def _git_changes_fallback(self, root: str, tree: str) -> list[dict[str, Any]]:
         rc, out, _err = self._git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M", tree, "--", timeout=120)
         files = parse_unified_diff(out) if rc == 0 and out else []
         known = {f["path"] for f in files} | {f.get("old_path") for f in files if f.get("old_path")}

@@ -60,6 +60,28 @@ def test_git_baseline_untracked_modified_deleted(home: Path, repo: Path):
     assert rt.tracker.changes(task)["files"] == []
 
 
+def test_untracked_file_in_baseline_does_not_show_as_deleted(home: Path, repo: Path):
+    """A file that was untracked when a task started belongs to its baseline.
+
+    Regression: `git diff <baseline-tree>` alone reported such files as deleted because the
+    real index never knew them; changes() now diffs through a throwaway index seeded from
+    the baseline tree.
+    """
+    rt = mock_runtime(home)
+    task1 = rt.create_task(workdir=str(repo))
+    (repo / "extra.txt").write_text("hello\n")
+    task2 = rt.create_task(workdir=str(repo))
+
+    assert rt.tracker.changes(task2)["files"] == []
+    files1 = _files(rt.tracker.changes(task1))
+    assert files1["extra.txt"]["status"] == "A" and files1["extra.txt"]["adds"] == 1
+
+    (repo / "extra.txt").write_text("hello\nworld\n")
+    files2 = _files(rt.tracker.changes(task2))
+    assert files2["extra.txt"]["status"] == "M" and files2["extra.txt"]["adds"] == 1
+    assert files2["extra.txt"]["dels"] == 0
+
+
 def test_reject_single_hunk_keeps_other_changes(home: Path, repo: Path):
     rt = mock_runtime(home)
     task = rt.create_task(workdir=str(repo))

@@ -235,6 +235,12 @@ def apply_learning(rt: Any, learning: dict[str, Any], task: dict[str, Any] | Non
         status, result = "failed", {"message": str(exc)}
     updated = rt.db.update_learning(lid, status=status, result=result, resolved_at=now())
     rt.emit(task_id, "learning.updated", {"learning": updated})
+    if status == "applied":
+        # Keep open Memory / Skills pages live: the stores changed outside their own endpoints.
+        if kind in ("memory", "user"):
+            rt.emit(task_id, "memory.updated", {"targets": ["user" if kind == "user" else "memory"], "learning_id": lid}, persist=False)
+        elif kind in ("skill_create", "skill_patch"):
+            rt.emit(task_id, "skills.updated", {"learning_id": lid}, persist=False)
     return {"status": status, "learning": updated}
 
 
@@ -263,6 +269,10 @@ def undo_learning(rt: Any, learning: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
     updated = rt.db.update_learning(learning["id"], status="undone", result={**result, "undone_at": now()})
     rt.emit(learning.get("task_id"), "learning.updated", {"learning": updated})
+    if utype == "memory_restore":
+        rt.emit(learning.get("task_id"), "memory.updated", {"targets": ["memory", "user"], "learning_id": learning["id"]}, persist=False)
+    elif utype in ("skill_delete", "skill_restore"):
+        rt.emit(learning.get("task_id"), "skills.updated", {"learning_id": learning["id"]}, persist=False)
     return {"ok": True, "learning": updated}
 
 
