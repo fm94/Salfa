@@ -1216,6 +1216,11 @@ class Runtime:
     def schedule_title(self, task_id: str, first_text: str) -> None:
         self._spawn(self._generate_title(task_id, first_text))
 
+    TITLE_SYSTEM = (
+        "You write short, specific titles for coding tasks. Reply with only the title: "
+        "at most 6 words, no quotes, no trailing period, no preamble, no explanation."
+    )
+
     async def _generate_title(self, task_id: str, text: str) -> None:
         try:
             task = self.db.get_task(task_id)
@@ -1225,21 +1230,34 @@ class Runtime:
             capture = self.debug_capture(task, "title")
             capture_done = False
             try:
-                out = await aux_complete(
-                    self.sm, "title", task,
-                    system="You write short, specific titles for coding tasks. Reply with a title of at most 6 words — no quotes, no trailing period, no explanation.",
-                    user_text=text[:1500],
-                    max_tokens=40,
-                    capture=capture,
-                )
+                # Reasoning gateways (e.g. CommandCode + DeepSeek) may spend tokens thinking even
+                # with thinking disabled, so the budget must leave room for the title itself.
+                # If a reply still ends as `length` without text, retry once with a larger budget.
+                max_tokens = 512
+                out: dict[str, Any] = {}
+                for _attempt in range(2):
+                    out = await aux_complete(
+                        self.sm, "title", task,
+                        system=self.TITLE_SYSTEM,
+                        user_text=text[:1500],
+                        max_tokens=max_tokens,
+                        capture=capture,
+                    )
+                    if out.get("usage"):
+                        self.db.log_usage(task_id, "title", out.get("provider_id") or "", out.get("model_id") or "", out["usage"], None, 0.0)
+                    raw = (out.get("text") or "").strip()
+                    if raw:
+                        first = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+                        raw = re.sub(r"^(title|name)\s*[:\-–]\s*", "", first, flags=re.I)
+                        raw = raw.strip(" \t\"'`#*-.\u201c\u201d\u2018\u2019").strip()
+                        title = raw[:60]
+                        if title:
+                            break
+                    if out.get("finish_reason") != "length":
+                        break
+                    max_tokens *= 3
                 self.finish_debug(capture)
                 capture_done = True
-                raw = (out.get("text") or "").strip()
-                raw = raw.splitlines()[0] if raw else ""
-                raw = raw.strip(" \"'`#*-").rstrip(".").strip()
-                title = raw[:60]
-                if out.get("usage"):
-                    self.db.log_usage(task_id, "title", out.get("provider_id") or "", out.get("model_id") or "", out["usage"], None, 0.0)
             except Exception as exc:  # noqa: BLE001
                 if not capture_done:
                     self.finish_debug(capture, status="error", error=str(exc))

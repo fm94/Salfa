@@ -10,6 +10,7 @@ import copy
 import os
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -227,6 +228,9 @@ class UISettings(_Model):
     accent: str = "indigo"
     density: Literal["comfortable", "compact"] = "comfortable"
     status_bar: list[str] = Field(default_factory=lambda: list(DEFAULT_STATUS_ITEMS))
+    # Chat transcript verbosity: everything (answers + thinking + tool calls), thinking
+    # (answers + collapsed thinking, tool calls hidden) or answer (final answers only).
+    chat_detail: Literal["everything", "thinking", "answer"] = "everything"
 
 
 class ServerSettings(_Model):
@@ -269,6 +273,27 @@ class Settings(_Model):
     mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
     ui: UISettings = Field(default_factory=UISettings)
     update: UpdateSettings = Field(default_factory=UpdateSettings)
+    migrations: list[str] = Field(default_factory=list)  # one-shot config migrations already applied
+
+
+# CommandCode's Provider API enforces zero data retention (no prompt/completion storage,
+# no training) when a request carries `x-cmd-zdr: 1`. Requests then route only to
+# ZDR-capable upstreams (or fail with 422 cmd_zdr_no_providers). The preset sets the header
+# by default and existing CommandCode providers receive it once via the migration below.
+ZDR_HEADER = "x-cmd-zdr"
+ZDR_HEADER_VALUE = "1"
+MIGRATION_COMMANDCODE_ZDR = "commandcode-zdr"
+
+
+def is_commandcode_provider(provider_id: str, base_url: str | None) -> bool:
+    """True for CommandCode's gateway: preset id ``commandcode`` or any *.commandcode.ai URL."""
+    if (provider_id or "").strip().lower() == "commandcode":
+        return True
+    try:
+        host = (urlparse(base_url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "commandcode.ai" or host.endswith(".commandcode.ai")
 
 
 # ---------------------------------------------------------------------------
@@ -317,9 +342,33 @@ class SettingsManager:
             self.settings = Settings()
             self.save()
         # Upgrade configs that still hold the pre-web-tools quick-chat prompt verbatim.
+        changed = False
         if str(self.settings.context.quick_chat_prompt or "").strip() == OLD_QUICK_CHAT_PROMPT:
             self.settings.context.quick_chat_prompt = QUICK_CHAT_PROMPT_DEFAULT
+            changed = True
+        if self._migrate():
+            changed = True
+        if changed:
+            self.save()
         return self.settings
+
+    def _migrate(self) -> bool:
+        """Apply one-shot migrations to an existing config. Returns True when it changed."""
+        done = set(self.settings.migrations or [])
+        changed = False
+        if MIGRATION_COMMANDCODE_ZDR not in done:
+            for pid, prov in self.settings.providers.items():
+                if not is_commandcode_provider(pid, prov.base_url):
+                    continue
+                headers = dict(prov.extra_headers or {})
+                if any(k.lower() == ZDR_HEADER for k in headers):
+                    continue
+                headers[ZDR_HEADER] = ZDR_HEADER_VALUE
+                prov.extra_headers = headers
+                changed = True
+            self.settings.migrations = [*self.settings.migrations, MIGRATION_COMMANDCODE_ZDR]
+            changed = True
+        return changed
 
     def save(self) -> None:
         data = self.settings.model_dump(mode="json")

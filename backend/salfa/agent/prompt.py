@@ -172,7 +172,7 @@ def build_system_prompt(
             skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
         rules = [
             "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, are listed under Location — use paths relative to the primary working directory or absolute paths for them.",
-            "Read before you edit. Use `edit_file` for targeted changes (exact string match) and `write_file` for new files or full rewrites. Prefer several small verified steps over one huge change.",
+            "Read before you edit. Use `edit_file` for targeted changes (exact string match) and `write_file` for new files or full rewrites. Batch independent work into a single step — issue several read_file/shell calls together, don't re-read files that haven't changed, and prefer one focused edit over many tiny ones.",
             shell_hint,
             "Large outputs are truncated automatically. Never assume a command succeeded — check exit codes and output.",
             "When you are genuinely blocked or need a decision only the user can make, call `ask_user`. Otherwise proceed with sensible defaults.",
@@ -195,6 +195,7 @@ def build_system_prompt(
                 "Do not dump raw search results to the user; synthesise the answer."
             )
         rules.append(f"Approval policy for this task: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
+        rules.append("Be efficient: reach a useful answer in as few steps as possible. Don't narrate what you are about to do — act, then report. Answer directly when no tool is needed.")
         rules.append("Never print secrets (API keys, tokens) from .env files or environment variables. Do not exfiltrate private data.")
         rules.append("Do not claim something works unless you verified it (ran the test, the build or the command). Finish with a short summary of what changed and how you verified it.")
         rule_lines: list[str] = []

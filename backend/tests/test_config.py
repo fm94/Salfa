@@ -11,6 +11,8 @@ from salfa.config import SettingsError, SettingsManager
 from salfa.paths import Paths
 from salfa.presets import PRESETS, PRESETS_BY_ID
 
+import yaml
+
 
 def test_defaults_and_roundtrip(home: Path):
     paths = Paths(home=home).ensure()
@@ -88,13 +90,63 @@ def test_default_model_prefers_settings_then_first_usable(home: Path):
     assert sm.default_model() == ("p", "m2")
 
 
-def test_presets_include_commandcode_and_deepseek():
+def test_presets_include_commandcode_with_zdr_and_no_deepseek_endpoint():
     ids = {p["id"] for p in PRESETS}
-    assert {"commandcode", "deepseek", "openrouter", "anthropic", "openai", "ollama", "custom"} <= ids
+    assert {"commandcode", "openrouter", "anthropic", "openai", "ollama", "custom"} <= ids
+    # The standalone DeepSeek endpoint preset was removed (DeepSeek models stay available
+    # through CommandCode or a Custom OpenAI-compatible provider).
+    assert "deepseek" not in ids
     cc = PRESETS_BY_ID["commandcode"]
     assert cc["base_url"] == "https://api.commandcode.ai/provider/v1"
     assert any(m["id"] == "deepseek/deepseek-v4.1-flash" for m in cc["models"])
-    assert PRESETS_BY_ID["deepseek"]["models"][0]["context_window"] == 1_000_000
+    # ZDR is on by default for CommandCode: the x-cmd-zdr: 1 header ships with the preset.
+    assert cc["extra_headers"] == {"x-cmd-zdr": "1"}
+
+
+def test_load_migrates_commandcode_zdr_header_once(home: Path):
+    paths = Paths(home=home).ensure()
+    paths.config.write_text(
+        "providers:\n"
+        "  commandcode:\n"
+        "    name: CommandCode\n"
+        "    type: openai_chat\n"
+        "    base_url: https://api.commandcode.ai/provider/v1\n"
+        "    models: [{id: deepseek/deepseek-v4.1-flash}]\n"
+        "  cc-alt:\n"
+        "    name: CC alt\n"
+        "    type: openai_chat\n"
+        "    base_url: https://gateway.commandcode.ai/v1\n"
+        "    models: [{id: m1}]\n"
+        "  cc-existing:\n"
+        "    name: CC existing\n"
+        "    type: openai_chat\n"
+        "    base_url: https://api.commandcode.ai/provider/v1\n"
+        "    extra_headers: {X-CMD-ZDR: '0'}\n"
+        "    models: [{id: m1}]\n"
+        "  other:\n"
+        "    name: Other\n"
+        "    type: openai_chat\n"
+        "    base_url: https://api.example.com/v1\n"
+        "    models: [{id: m1}]\n",
+        encoding="utf-8",
+    )
+    sm = SettingsManager(paths)
+    sm.load()
+    assert sm.settings.providers["commandcode"].extra_headers == {"x-cmd-zdr": "1"}
+    # any *.commandcode.ai URL counts, not only the preset id
+    assert sm.settings.providers["cc-alt"].extra_headers == {"x-cmd-zdr": "1"}
+    # an explicitly configured header (even a different case/value) is left untouched
+    assert sm.settings.providers["cc-existing"].extra_headers == {"X-CMD-ZDR": "0"}
+    assert sm.settings.providers["other"].extra_headers == {}
+    assert "commandcode-zdr" in sm.settings.migrations
+    raw = yaml.safe_load(paths.config.read_text(encoding="utf-8"))
+    assert raw["providers"]["commandcode"]["extra_headers"]["x-cmd-zdr"] == "1"
+    # one-shot: removing the header afterwards is respected on the next load
+    sm.settings.providers["commandcode"].extra_headers = {}
+    sm.save()
+    sm2 = SettingsManager(paths)
+    sm2.load()
+    assert "x-cmd-zdr" not in (sm2.settings.providers["commandcode"].extra_headers or {})
 
 
 def test_token_is_stable(home: Path):

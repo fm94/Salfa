@@ -11,28 +11,11 @@ PRESETS: list[dict[str, Any]] = [
         "type": "openai_chat",
         "base_url": "https://api.commandcode.ai/provider/v1",
         "api_key_env": "COMMANDCODE_API_KEY",
-        "description": "CommandCode gateway (OpenAI-compatible). DeepSeek V4.1 Flash lives here.",
+        "description": "CommandCode gateway (OpenAI-compatible). DeepSeek V4.1 Flash lives here. Zero data retention (ZDR) is on by default via the x-cmd-zdr: 1 request header.",
         "docs": "https://commandcode.ai",
+        "extra_headers": {"x-cmd-zdr": "1"},
         "models": [
             {"id": "deepseek/deepseek-v4.1-flash", "context_window": 1_000_000, "max_tokens": 65_536, "reasoning": "auto"},
-        ],
-    },
-    {
-        "id": "deepseek",
-        "name": "DeepSeek",
-        "type": "openai_chat",
-        "base_url": "https://api.deepseek.com",
-        "api_key_env": "DEEPSEEK_API_KEY",
-        "description": "DeepSeek platform API. `deepseek-flash` is V4.1-Flash: 1M context, automatic prefix cache.",
-        "docs": "https://platform.deepseek.com",
-        "models": [
-            {
-                "id": "deepseek-flash",
-                "context_window": 1_000_000,
-                "max_tokens": 65_536,
-                "reasoning": "deepseek",
-                "pricing": {"input_per_m": 0.3, "cached_input_per_m": 0.006, "output_per_m": 1.2},
-            },
         ],
     },
     {
