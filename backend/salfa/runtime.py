@@ -22,12 +22,12 @@ from .agent.compact import compact_task
 from .agent.context import build_chat_request, context_snapshot
 from .agent.learning import run_reflection
 from .agent.prompt import build_epoch_payload
-from .agent.refs import MAX_BLOCK_LINES, SKIP_DIRS as REF_SKIP_DIRS, extract_symbols, find_symbol_block, parse_refs
+from .agent.refs import extract_symbols, find_symbol_block, parse_refs
 from .agent.think import ThinkSplitter
 from .approval import add_rule, needs_approval, remember_rule_for
 from .aux import aux_complete
 from .changes import ChangeTracker
-from .config import SettingsError, SettingsManager
+from .config import SettingsManager
 from .db import Database
 from .diffutil import parse_unified_diff, public_file, unified_diff_text
 from .events import EventBus
@@ -42,7 +42,7 @@ from .skills.store import SkillStore
 from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin
 from .tools.repair import repair_tool_call
-from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES, tools_for_agent
+from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES
 from .util import dumps, ensure_within, new_id, now, sha256_text
 from .workflows import WorkflowStore, topological_order
 
@@ -70,10 +70,6 @@ def _read_git_branch(git_root: str | None) -> str:
     except OSError:
         pass
     return ""
-
-
-class StepLimitExceeded(Exception):
-    pass
 
 
 # --- agent-loop continuations / nudges (copied in spirit from OpenCode, Hermes Agent and
@@ -572,7 +568,7 @@ class TaskSession:
     def _normalize_tool_calls(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
         seen: set[str] = set()
-        for i, tc in enumerate(raw):
+        for tc in raw:
             if not isinstance(tc, dict) or not tc.get("name"):
                 continue
             tid = str(tc.get("id") or "")
@@ -676,7 +672,7 @@ class TaskSession:
 
         if runnable:
             results = await asyncio.gather(*[_exec(p) for p in runnable], return_exceptions=False)
-            for p, res in zip(runnable, results):
+            for p, res in zip(runnable, results, strict=True):
                 p["res"] = res
 
         for p in prepared:
@@ -932,9 +928,6 @@ class Runtime:
         self.events.publish(task_id, type_, payload, persist=persist)
 
     # --- lookups ---------------------------------------------------------
-    def task(self, task_id: str) -> dict[str, Any] | None:
-        return self.db.get_task(task_id)
-
     def resolve_agent(self, agent_id: str | None) -> Agent | None:
         if agent_id:
             a = self.agents.get(agent_id)
@@ -1793,12 +1786,6 @@ class Runtime:
                 )
         return out
 
-    async def lookup_tool(self, agent: Agent | None, name: str) -> dict[str, Any] | None:
-        for t in await self.tool_catalog(agent):
-            if t["name"] == name:
-                return t
-        return None
-
     async def call_extra_tool(self, task: dict[str, Any], tool: str, args: dict[str, Any]) -> dict[str, Any]:
         """Execute a custom or MCP tool on behalf of the task (used by the `salfa` CLI bridge)."""
         agent = self.agent_for(task)
@@ -1864,9 +1851,6 @@ class Runtime:
         }
 
     # --- workspace files (Files tab, search, quick open, symbol refs) ----
-    def _wd(self, task: dict[str, Any]) -> Path:
-        return Path(task["workdir"]).resolve()
-
     def list_dir(self, task: dict[str, Any], rel: str = "", root: str = "") -> dict[str, Any]:
         info, wd = self._root_for(task, root)
         is_primary = bool(info.get("primary"))

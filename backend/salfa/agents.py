@@ -19,8 +19,7 @@ One file per agent in ``<SALFA_HOME>/agents/<id>.md``::
 from __future__ import annotations
 
 import re
-import shutil
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 

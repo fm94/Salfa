@@ -51,22 +51,6 @@ def atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
-def atomic_write_bytes(path: Path, data: bytes) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 # --- token estimation --------------------------------------------------------
 
 def estimate_tokens(text: str | None) -> int:
@@ -155,16 +139,6 @@ def write_env_var(path: Path, key: str, value: str) -> None:
     if not replaced:
         lines.append(rendered)
     atomic_write_text(path, "\n".join(lines) + "\n")
-
-
-def remove_env_var(path: Path, key: str) -> None:
-    path = Path(path)
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return
-    kept = [l for l in lines if not ((m := _ENV_LINE.match(l)) and m.group(1) == key and not l.lstrip().startswith("#"))]
-    atomic_write_text(path, "\n".join(kept) + ("\n" if kept else ""))
 
 
 # --- misc --------------------------------------------------------------------

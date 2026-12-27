@@ -12,7 +12,6 @@ from .util import truncate_text
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MAX_DIFF_CHARS = 3_000_000
-_MISSING = object()
 
 
 def _git(root: str, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:

@@ -365,11 +365,5 @@ class SkillStore:
                 break
         return items
 
-    def validate_name(self, name: str) -> str:
-        n = slugify(name, max_len=64)
-        if not _SKILL_NAME.match(n):
-            raise SkillError("invalid skill name")
-        return n
-
 
 __all__ = ["Skill", "SkillStore", "SkillError", "parse_frontmatter", "render_skill_md", "PACKAGE_BUILTIN_DIR", "estimate_tokens"]

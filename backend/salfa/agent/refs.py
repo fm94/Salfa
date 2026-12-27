@@ -5,14 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Directories always skipped when scanning for symbols
-SKIP_DIRS = {
-    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "out", "target",
-    ".next", ".nuxt", ".cache", ".pytest_cache", ".mypy_cache", ".idea", ".vs", "coverage",
-    ".hermes", ".salfa", ".turbo", ".parcel-cache",
-}
-MAX_FILE_BYTES = 800_000
-MAX_SCAN_FILES = 4000
 MAX_BLOCK_LINES = 220
 
 # `@path` or `@path#symbol` — must not be preceded by a word char, @, / or . (emails, decorators)
@@ -33,23 +25,11 @@ _SYMBOL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 _BRACE_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".rs", ".go", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift", ".scala", ".php", ".dart", ".sol", ".vue", ".svelte"}
 _PY_LANGS = {".py", ".pyi"}
-_HASH_COMMENT_LANGS = {".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".yaml", ".yml", ".toml", ".r", ".pl", ".ps1", ".fish"}
 
 
 def _ext(path: str) -> str:
     i = path.rfind(".")
     return path[i:].lower() if i >= 0 else ""
-
-
-def comment_prefix(path: str) -> str:
-    ext = _ext(path)
-    if ext in _HASH_COMMENT_LANGS:
-        return "#"
-    if ext in {".sql", ".lua", ".hs"}:
-        return "--"
-    if ext == ".html" or ext == ".xml":
-        return "<!--"
-    return "//"
 
 
 def extract_symbols(text: str, path: str, *, limit: int = 200) -> list[dict[str, Any]]:
@@ -158,15 +138,3 @@ def strip_refs(text: str) -> str:
     out = re.sub(r"[ \t]{2,}", " ", out)
     out = re.sub(r"[ \t]+([,.;:!?])", r"\1", out)
     return out.strip()
-
-
-def symbol_line_matches(text: str, query: str, path: str, *, limit: int = 40) -> list[dict[str, Any]]:
-    """Symbols whose name contains the query (case-insensitive), with line numbers."""
-    q = (query or "").lower()
-    out = []
-    for d in extract_symbols(text, path, limit=1000):
-        if not q or q in d["name"].lower():
-            out.append(d)
-            if len(out) >= limit:
-                break
-    return out

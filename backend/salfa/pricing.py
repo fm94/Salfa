@@ -117,11 +117,6 @@ class PricingCatalog:
         except Exception as exc:  # noqa: BLE001
             logger.debug("pricing catalog cache unreadable: %s", exc)
 
-    @property
-    def fetched_at(self) -> float:
-        self.load()
-        return self._fetched_at
-
     def stale(self, now: float | None = None) -> bool:
         self.load()
         if self._providers is None:

@@ -104,8 +104,6 @@ def limit_output(
         tail = "\n".join(lines[-tail_lines:])
         head = _cut_at_newline(head, head_budget, from_end=False)
         tail = _cut_at_newline(tail, tail_budget, from_end=True)
-        first_cut = lines.index(lines[head_lines]) if head_lines < orig_lines else orig_lines
-        cut_lines = orig_lines - (head.count("\n") + 1 if head else 0) - (tail.count("\n") + 1 if tail else 0)
         first_elided = (head.count("\n") + 1 if head else 1)
         last_elided = orig_lines - (tail.count("\n") + 1 if tail else 0)
         cut_info = f"lines {first_elided}-{last_elided} of {orig_lines} cut"

@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from conftest import mock_runtime, wait_idle, wait_until
+from conftest import mock_runtime, wait_idle
 from salfa.agent.context import build_chat_request
 from salfa.agent.prompt import QUICK_WEB_NOTE, build_quick_prompt
 from salfa.config import OLD_QUICK_CHAT_PROMPT, QUICK_CHAT_PROMPT_DEFAULT, SettingsManager

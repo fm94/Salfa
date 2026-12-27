@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from salfa.db import Database
-from salfa.memory.store import MemoryError_, MemoryStore
+from salfa.memory.store import MemoryStore
 
 
 def make_store(tmp_path: Path, memory: int = 300, user: int = 200) -> MemoryStore:

@@ -23,9 +23,6 @@ from .base import (
     normalize_openai_usage,
 )
 
-# Reasoning effort values accepted across providers.
-EFFORTS = ("off", "low", "medium", "high", "max")
-
 
 def effort_for(provider_mode: str, effort: str | None) -> dict[str, Any]:
     """Translate a Salfa reasoning effort into wire parameters.

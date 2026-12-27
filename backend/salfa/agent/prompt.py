@@ -280,7 +280,7 @@ def build_system_prompt(
         ]
         if has_git and git_branch:
             env_lines.append(f"Git branch: {git_branch}")
-        sections.append("## Environment\n" + "\n".join(f"- {l}" for l in env_lines))
+        sections.append("## Environment\n" + "\n".join(f"- {line}" for line in env_lines))
 
     if ctx.location:
         loc_lines = [f"Host: {_hostname()}"]
@@ -292,7 +292,7 @@ def build_system_prompt(
             for w in extras:
                 note = f" — {w['description']}" if w.get("description") else ""
                 loc_lines.append(f"  - {w.get('name')}: {w.get('path')}{note}")
-        sections.append("## Location\n" + "\n".join(f"- {l}" if not l.startswith("  ") else l for l in loc_lines))
+        sections.append("## Location\n" + "\n".join(f"- {line}" if not line.startswith("  ") else line for line in loc_lines))
 
     return "\n\n".join(sections).strip() + "\n"
 

@@ -99,7 +99,7 @@ def test_tool_schemas_are_small_and_complete():
 
 
 def test_custom_tool_store_validation_and_run(tmp_path: Path):
-    from salfa.tools.custom import CustomToolStore, _validate
+    from salfa.tools.custom import CustomToolStore
 
     store = CustomToolStore(tmp_path / "tools")
     tool = store.save_yaml(TEMPLATE_YAML, name="word_count")

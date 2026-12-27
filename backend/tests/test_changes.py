@@ -89,7 +89,6 @@ def test_reject_single_hunk_keeps_other_changes(home: Path, repo: Path):
     (repo / "app.py").write_text("\n".join(base_lines) + "\n")
     subprocess.run(["git", "commit", "-qam", "longer file"], cwd=repo, check=True)
     # new baseline after the extra commit
-    rt.tracker_rebaseline = None  # noqa: attribute only documents intent
     task = rt.create_task(workdir=str(repo))
     changed = list(base_lines)
     changed[1] = "line 2 changed"
@@ -123,7 +122,6 @@ def test_changes_after_tool_edits_via_runtime(home: Path, repo: Path):
 
 
 def test_snapshot_fallback_for_non_git_dir(home: Path):
-    import asyncio
 
     rt = mock_runtime(home)
     proj = home.parent / "plain"

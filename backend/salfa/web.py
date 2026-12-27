@@ -27,7 +27,7 @@ import socket
 import sys
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterable
-from urllib.parse import parse_qsl, quote, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -767,7 +767,7 @@ async def web_extract(
     budget = _clamp_chars(char_limit, cfg.extract_max_chars)
     results: list[dict[str, Any]] = []
     used = 0
-    for i, u in enumerate(wanted):
+    for u in wanted:
         remaining = MAX_TOTAL_CHARS - used
         if remaining < 300:
             results.append({"url": u, "error": "output budget reached — extract fewer URLs or smaller pages"})

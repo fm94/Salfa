@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from conftest import mock_runtime, wait_until
 from salfa.server.app import create_app
@@ -286,7 +286,7 @@ def test_ws_rejects_bad_token_and_says_hello(home: Path):
     rt = mock_runtime(home)
     app = create_app(rt, dist_dir=None)
     client = TestClient(app)
-    with pytest.raises(Exception):
+    with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws") as ws:
             ws.receive_json()
     with client.websocket_connect("/ws?token=test-token") as ws:

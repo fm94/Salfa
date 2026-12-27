@@ -191,10 +191,6 @@ def capture_response(capture: dict[str, Any] | None, payload: dict[str, Any]) ->
     capture["response"] = payload
 
 
-def add_usage(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
-    return {k: int(a.get(k, 0)) + int(b.get(k, 0)) for k in ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens")}
-
-
 def compute_cost(model: dict[str, Any] | None, usage: dict[str, int]) -> float:
     """USD cost from optional per-million pricing on the model spec."""
     pricing = (model or {}).get("pricing") or {}

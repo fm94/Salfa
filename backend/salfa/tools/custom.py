@@ -113,7 +113,7 @@ class CustomToolStore:
         if name and doc_name and doc_name != name:
             raise CustomToolError(f"`name: {doc_name}` in the YAML must match the tool's file name ({name}) or be omitted")
         doc["name"] = tool_name
-        tool = _validate(doc)
+        _validate(doc)
         atomic_write_text(self._path(tool_name), yaml_text.rstrip() + "\n")
         return self.get(tool_name)  # type: ignore[return-value]
 

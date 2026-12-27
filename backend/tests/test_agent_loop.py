@@ -6,7 +6,6 @@ import asyncio
 import time
 from pathlib import Path
 
-import pytest
 
 from conftest import active_contents, mock_runtime, wait_idle, wait_until
 from salfa.agent.compact import compact_task

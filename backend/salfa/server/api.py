@@ -25,7 +25,7 @@ from ..tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS
 from ..config import _env_slug
 from ..providers import copilot
 from ..skills.assist import skill_assist
-from ..util import ensure_within, env_ref, new_id, now, slugify
+from ..util import env_ref, now, slugify
 
 router = APIRouter(prefix="/api")
 
@@ -112,7 +112,7 @@ async def patch_settings(request: Request, body: dict = Body(...)) -> dict[str, 
     try:
         rt.sm.patch(body)
     except Exception as exc:  # noqa: BLE001 - SettingsError / ValidationError
-        raise _bad(f"Could not save settings: {exc}")
+        raise _bad(f"Could not save settings: {exc}") from exc
     rt.on_settings_changed()
     rt.emit(None, "settings.updated", {}, persist=False)
     return rt.sm.export()
@@ -136,7 +136,7 @@ async def provider_fetch_models(request: Request, pid: str) -> dict[str, Any]:
     try:
         ids = await fetch_models(cfg)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(getattr(exc, "message", exc)))
+        raise _bad(str(getattr(exc, "message", exc))) from exc
     return {"models": ids}
 
 
@@ -179,9 +179,9 @@ async def provider_discover(request: Request, body: dict = Body(...)) -> dict[st
     try:
         models = await discover_models(cfg, existing=existing)
     except ProviderError as exc:
-        raise _bad(exc.message)
+        raise _bad(exc.message) from exc
     except Exception as exc:  # noqa: BLE001
-        raise _bad(f"Could not discover models: {exc}")
+        raise _bad(f"Could not discover models: {exc}") from exc
     return {"models": models, "count": len(models), "provider": pid}
 
 
@@ -355,7 +355,7 @@ async def save_custom_tool(request: Request, name: str, body: dict = Body(...)) 
     try:
         tool = rt.custom_tools.save_yaml(yaml_text, name=name)
     except CustomToolError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "tools.updated", {}, persist=False)
     return {"tool": tool}
 
@@ -436,7 +436,7 @@ async def install_skill(request: Request, body: dict = Body(...)) -> dict[str, A
     try:
         installed = await asyncio.to_thread(rt.skills.install, source_type, value)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "skills.updated", {}, persist=False)
     return {"installed": installed}
 
@@ -447,7 +447,7 @@ async def create_skill(request: Request, body: dict = Body(...)) -> dict[str, An
     try:
         sk = rt.skills.create(str(body.get("name") or ""), str(body.get("description") or ""), str(body.get("body") or ""), category=body.get("category") or None, origin="user")
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "skills.updated", {}, persist=False)
     return {"skill": sk.to_dict(include_body=True)}
 
@@ -458,7 +458,7 @@ async def get_skill(request: Request, name: str, file: str | None = None) -> dic
     try:
         data = rt.skills.view(name, file, disabled=rt.settings.skills.disabled)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc), 404)
+        raise _bad(str(exc), 404) from exc
     sk = rt.skills.get(name, rt.settings.skills.disabled)
     out = {**data, "category": sk.category if sk else None, "path": str(sk.path) if sk else None}
     if not file:
@@ -470,9 +470,9 @@ async def get_skill(request: Request, name: str, file: str | None = None) -> dic
 async def update_skill(request: Request, name: str, body: dict = Body(...)) -> dict[str, Any]:
     rt = rt_of(request)
     try:
-        sk = rt.skills.update(name, description=body.get("description"), body=body.get("body"))
+        rt.skills.update(name, description=body.get("description"), body=body.get("body"))
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     if "enabled" in body:
         disabled = [d for d in rt.settings.skills.disabled if d != name]
         if not body["enabled"]:
@@ -490,7 +490,7 @@ async def delete_skill(request: Request, name: str) -> dict[str, Any]:
     try:
         rt.skills.delete(name)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "skills.updated", {}, persist=False)
     return {"ok": True}
 
@@ -522,7 +522,7 @@ async def put_memory(request: Request, target: str, body: dict = Body(...)) -> d
     try:
         rt.memory.write_raw(target, str(body.get("content") or ""), source="manual")
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "memory.updated", {"targets": [target]}, persist=False)
     return _memory_payload(rt)
 
@@ -533,7 +533,7 @@ async def restore_memory(request: Request, hid: int) -> dict[str, Any]:
     try:
         rt.memory.restore_history(hid)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "memory.updated", {"targets": ["memory", "user"]}, persist=False)
     return _memory_payload(rt)
 
@@ -615,7 +615,7 @@ async def save_mcp(request: Request, sid: str, body: dict = Body(...)) -> dict[s
     try:
         rt.sm.patch({"mcp_servers": servers})
     except Exception as exc:  # noqa: BLE001
-        raise _bad(f"invalid server settings: {exc}")
+        raise _bad(f"invalid server settings: {exc}") from exc
     rt.on_settings_changed()
     rt.emit(None, "mcp.updated", {"server_id": sid}, persist=False)
     return {"ok": True, "id": sid}
@@ -674,7 +674,7 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             workflow_id=body.get("workflow_id") or None,
         )
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     if task.get("workdir"):
         rt.touch_recent_dir(task["workdir"])
     return {"task": task}
@@ -698,7 +698,7 @@ async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict
             **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort", "workflow_id", "extra_dirs") if k in body},
         )
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     return {"task": task}
 
 
@@ -708,7 +708,7 @@ async def switch_model(request: Request, tid: str, body: dict = Body(...)) -> di
     try:
         task = rt.switch_model(tid, str(body.get("provider_id") or ""), str(body.get("model") or ""), body.get("reasoning_effort", "__keep__"))
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     return {"task": task}
 
 
@@ -734,7 +734,7 @@ async def send_message(request: Request, tid: str, body: dict = Body(...)) -> di
     try:
         result = await rt.send_message(tid, str(body.get("text") or ""), body.get("mode") or None)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     return result
 
 
@@ -751,7 +751,7 @@ async def resume_task(request: Request, tid: str) -> dict[str, Any]:
     try:
         return await rt.resume_task(tid)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 @router.post("/tasks/{tid}/compact", dependencies=[Depends(require_auth)])
@@ -770,7 +770,7 @@ async def learn_now(request: Request, tid: str) -> dict[str, Any]:
     try:
         return await rt.learn_now(tid)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 @router.post("/tasks/{tid}/reload-context", dependencies=[Depends(require_auth)])
@@ -793,7 +793,7 @@ async def promote_queue_item(request: Request, tid: str, seq: int) -> dict[str, 
     try:
         return await rt.promote_queued(tid, seq)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -837,7 +837,7 @@ async def resolve_approval(request: Request, aid: str, body: dict = Body(...)) -
     try:
         return rt.resolve_approval(aid, str(body.get("decision") or ""), body.get("reason"), bool(body.get("remember")))
     except ValueError as exc:
-        raise _bad(str(exc), 409)
+        raise _bad(str(exc), 409) from exc
 
 
 @router.post("/questions/{qid}", dependencies=[Depends(require_auth)])
@@ -846,7 +846,7 @@ async def resolve_question(request: Request, qid: str, body: dict = Body(...)) -
     try:
         return rt.resolve_question(qid, str(body.get("answer") or ""))
     except ValueError as exc:
-        raise _bad(str(exc), 409)
+        raise _bad(str(exc), 409) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -860,7 +860,7 @@ async def task_changes(request: Request, tid: str) -> dict[str, Any]:
     try:
         return rt.tracker.changes(task)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(f"could not compute changes: {exc}")
+        raise _bad(f"could not compute changes: {exc}") from exc
 
 
 @router.post("/tasks/{tid}/changes/hunk", dependencies=[Depends(require_auth)])
@@ -878,7 +878,7 @@ async def change_hunk_action(request: Request, tid: str, body: dict = Body(...))
         else:
             result = await asyncio.to_thread(rt.tracker.reject, task, path, [hunk_hash])
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     await asyncio.to_thread(rt.emit_files_changed, tid)
     return {"result": result, "changes": rt.tracker.changes(task)}
 
@@ -897,7 +897,7 @@ async def change_file_action(request: Request, tid: str, body: dict = Body(...))
         else:
             result = await asyncio.to_thread(rt.tracker.reject_file, task, path)
     except Exception as exc:  # noqa: BLE001
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     await asyncio.to_thread(rt.emit_files_changed, tid)
     return {"result": result, "changes": rt.tracker.changes(task)}
 
@@ -913,7 +913,7 @@ async def task_files(request: Request, tid: str, path: str = "", root: str = "")
     try:
         return rt.list_dir(task, path, root=root)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 @router.get("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
@@ -923,7 +923,7 @@ async def task_file(request: Request, tid: str, path: str, root: str = "") -> di
     try:
         return rt.read_workfile(task, path, root=root)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 @router.put("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
@@ -939,7 +939,7 @@ async def task_file_write(request: Request, tid: str, body: dict = Body(...)) ->
     try:
         res = await asyncio.to_thread(rt.write_workfile, task, path, content, root)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     return {"ok": True, **res}
 
 
@@ -955,7 +955,7 @@ async def task_search(
             max_results=max(1, min(int(limit or 200), 500)),
         )
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 @router.get("/tasks/{tid}/file-index", dependencies=[Depends(require_auth)])
@@ -974,7 +974,7 @@ async def task_symbols(request: Request, tid: str, q: str = "", file: str = "", 
     try:
         return await asyncio.to_thread(rt.symbols, task, q=q, file=file, limit=max(1, min(int(limit or 60), 200)))
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -1002,12 +1002,11 @@ async def review_diff(request: Request, path: str, mode: str = "working", base: 
 
 @router.get("/fs/browse", dependencies=[Depends(require_auth)])
 async def fs_browse(request: Request, path: str | None = None) -> dict[str, Any]:
-    rt = rt_of(request)
     target = Path(path).expanduser() if path else Path.home()
     try:
         target = target.resolve()
     except OSError:
-        raise _bad("invalid path")
+        raise _bad("invalid path") from None
     if not target.is_dir():
         raise _bad(f"not a directory: {target}")
     dirs = []
@@ -1056,7 +1055,7 @@ async def copilot_device(request: Request) -> dict[str, Any]:
     try:
         return await copilot.start_device_flow()
     except ProviderError as exc:
-        raise _bad(exc.message)
+        raise _bad(exc.message) from exc
 
 
 @router.post("/providers/copilot/poll", dependencies=[Depends(require_auth)])
@@ -1070,14 +1069,14 @@ async def copilot_poll(request: Request, body: dict = Body(...)) -> dict[str, An
     try:
         res = await copilot.poll_device_flow(device_code)
     except ProviderError as exc:
-        raise _bad(exc.message)
+        raise _bad(exc.message) from exc
     if res.get("status") != "ok":
         return res
     token = str(res["access_token"])
     try:
         await copilot.fetch_copilot_token(token, force=True)
     except ProviderError as exc:
-        raise _bad(exc.message)
+        raise _bad(exc.message) from exc
     login = ""
     try:
         user = await copilot.copilot_user(token)
@@ -1162,7 +1161,7 @@ async def create_workflow(request: Request, body: dict = Body(default={})) -> di
         else:
             wf = rt.workflows.new_workflow()
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "workflows.updated", {"workflow_id": wf["id"]}, persist=False)
     return {"workflow": wf, **_workflows_payload(rt)}
 
@@ -1173,7 +1172,7 @@ async def save_workflow_stage(request: Request, sid: str, body: dict = Body(...)
     try:
         stage = rt.workflows.save_stage(sid, body)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "workflows.updated", {}, persist=False)
     return {"stage": stage, **_workflows_payload(rt)}
 
@@ -1193,7 +1192,7 @@ async def save_workflow(request: Request, wid: str, body: dict = Body(...)) -> d
     try:
         wf = rt.workflows.save_workflow(wid, body)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     rt.emit(None, "workflows.updated", {"workflow_id": wf["id"]}, persist=False)
     # Bound tasks pick up the edited plan immediately (their prompt epoch is rebuilt).
     for t in rt.db.list_tasks():
@@ -1228,6 +1227,6 @@ async def skills_assist(request: Request, body: dict = Body(...)) -> dict[str, A
     try:
         return await skill_assist(rt, messages, task_id=str(task_id) if task_id else None)
     except ValueError as exc:
-        raise _bad(str(exc))
+        raise _bad(str(exc)) from exc
     except ProviderError as exc:
-        raise _bad(exc.message)
+        raise _bad(exc.message) from exc

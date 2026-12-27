@@ -51,7 +51,6 @@ def test_reasoning_mode_resolution():
 
 
 def test_wire_messages_echo_reasoning_only_with_tools():
-    cfg_model = {"id": "deepseek-flash", "reasoning_mode": "deepseek"}
     msgs = to_wire_messages(req(), reasoning_passthrough=True)
     assert msgs[0] == {"role": "system", "content": "SYS"}
     asst = msgs[2]
@@ -182,7 +181,6 @@ async def test_openai_compat_error_statuses():
 
 
 def test_anthropic_message_conversion_and_cache_markers():
-    cfg = ProviderConfig(id="a", name="Anthropic", type="anthropic", base_url="https://api.anthropic.com", api_key="k", models=[{"id": "claude", "max_tokens": 8192}])
     body = anthropic_body({"id": "claude", "max_tokens": 8192}, req())
     assert body["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert body["tools"][-1]["cache_control"] == {"type": "ephemeral"}

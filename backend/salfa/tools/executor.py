@@ -822,7 +822,7 @@ def glob_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     allow_hidden = pattern.startswith(".") or "/." in pattern
     found: list[str] = []
     truncated = False
-    for path, rel in _iter_files(root, ctx):
+    for _path, rel in _iter_files(root, ctx):
         if not allow_hidden and any(part.startswith(".") for part in PurePosixPath(rel).parts):
             continue
         if _glob_match(rel, pattern):
@@ -871,12 +871,3 @@ async def execute_builtin(ctx: ToolContext, name: str, args: dict[str, Any]) -> 
     if name == "ask_user":
         return _err("ask_user is handled by the task runtime")
     return _err(f"unknown tool: {name}", duration_ms=int((time.time() - started) * 1000))
-
-
-def args_preview(args: dict[str, Any], limit: int = 300) -> str:
-    """Compact one-line args preview for logs and events."""
-    try:
-        text = json.dumps(args, ensure_ascii=False)
-    except (TypeError, ValueError):
-        text = str(args)
-    return text if len(text) <= limit else text[: limit - 1] + "…"

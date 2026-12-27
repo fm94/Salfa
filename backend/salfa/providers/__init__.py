@@ -8,4 +8,15 @@ from .base import (
     normalize_openai_usage,
     resolve_reasoning_mode,
 )
-from .registry import get_client, test_provider  # noqa: F401
+from .registry import get_client, test_provider
+
+__all__ = [
+    "ChatRequest",
+    "ProviderConfig",
+    "ProviderError",
+    "compute_cost",
+    "get_client",
+    "normalize_openai_usage",
+    "resolve_reasoning_mode",
+    "test_provider",
+]

@@ -121,7 +121,7 @@ def _node(nid: str, stage_id: str, x: float, y: float, label: str = "") -> dict[
 
 
 def _chain(nodes: list[dict[str, Any]]) -> list[dict[str, str]]:
-    return [{"from": a["id"], "to": b["id"]} for a, b in zip(nodes, nodes[1:])]
+    return [{"from": a["id"], "to": b["id"]} for a, b in zip(nodes, nodes[1:], strict=False)]
 
 
 def _premade_workflows() -> list[dict[str, Any]]:
@@ -500,5 +500,5 @@ class WorkflowStore:
         stages = self.stage_map()
         done = set(completed or [])
         marks = ["✓" if n["id"] in done else "○" for n in nodes]
-        names = [f"{m} {self.node_label(wf, n, stages)}" for m, n in zip(marks, nodes)]
+        names = [f"{m} {self.node_label(wf, n, stages)}" for m, n in zip(marks, nodes, strict=True)]
         return f"<workflow-status>\nWorkflow: {wf.get('name') or wf.get('id')} — " + " · ".join(names) + "\n</workflow-status>"

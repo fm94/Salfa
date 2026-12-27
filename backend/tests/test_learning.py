@@ -22,7 +22,7 @@ async def test_reflection_auto_applies_memory_user_and_skill(home: Path, repo: P
         lambda: (rt.db.list_learnings(status="applied") if len(rt.db.list_learnings(status="applied")) >= 3 else None),
         message="reflection did not apply proposals",
     )
-    kinds = sorted(l["kind"] for l in learnings)
+    kinds = sorted(item["kind"] for item in learnings)
     assert kinds == ["memory", "skill_create", "user"]
     assert "Build with npm run build" in rt.memory.read("memory")
     assert "Prefers short answers" in rt.memory.read("user")

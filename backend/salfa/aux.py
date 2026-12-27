@@ -9,8 +9,6 @@ from .config import SettingsManager
 from .providers.base import ChatRequest, ProviderConfig, ProviderError
 from .providers.registry import get_client
 
-AUX_PURPOSES = ("title", "compaction", "reflection")
-
 
 @dataclass
 class AuxTarget:

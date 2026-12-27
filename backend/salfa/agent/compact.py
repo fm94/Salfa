@@ -202,7 +202,7 @@ async def compact_task(rt: Any, task: dict[str, Any], *, manual: bool = False) -
         # One retry with a nudge when the model ignores the template (OpenCode's validation).
         out: dict[str, Any] = {}
         text_in = user_text
-        for attempt in range(2):
+        for _ in range(2):
             capture = rt.debug_capture(task, "compaction")
             try:
                 out = await aux_complete(rt.sm, "compaction", task, system=COMPACT_SYSTEM, user_text=text_in, max_tokens=int(cfg.summary_max_tokens or 4000), capture=capture)

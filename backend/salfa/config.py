@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import copy
 import os
-from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 import yaml
@@ -22,9 +21,11 @@ from .util import (
     new_id,
     parse_env_ref,
     read_env_file,
-    remove_env_var,
     write_env_var,
 )
+
+if TYPE_CHECKING:
+    from .providers.base import ProviderConfig
 
 
 class _Model(BaseModel):
@@ -388,9 +389,6 @@ class SettingsManager:
         header = "# Salfa settings. Secrets belong in .env (referenced as ${VAR}).\n"
         atomic_write_text(self.paths.config, header + text)
 
-    def reload(self) -> Settings:
-        return self.load()
-
     # --- secrets ---------------------------------------------------------
     def env(self) -> dict[str, str]:
         return {**read_env_file(self.paths.env_file), **{k: v for k, v in os.environ.items() if k in self._env_cache}}
@@ -449,7 +447,7 @@ class SettingsManager:
     # --- export for the GUI ----------------------------------------------
     def export(self) -> dict[str, Any]:
         data = self.settings.model_dump(mode="json")
-        for pid, prov in data.get("providers", {}).items():
+        for _pid, prov in data.get("providers", {}).items():
             raw = prov.get("api_key") or ""
             var = parse_env_ref(raw)
             secret = self.resolve_secret(raw)
@@ -464,7 +462,7 @@ class SettingsManager:
     def provider(self, provider_id: str) -> ProviderSettings | None:
         return self.settings.providers.get(provider_id)
 
-    def get_provider_config(self, provider_id: str) -> "ProviderRuntime | None":
+    def get_provider_config(self, provider_id: str) -> ProviderConfig | None:
         """Resolve a provider (with secrets) into a runtime config object."""
         from .providers.base import ProviderConfig, resolve_reasoning_mode  # local import: avoid cycle
 

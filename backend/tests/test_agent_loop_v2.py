@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import active_contents, mock_runtime, wait_idle, wait_until
+from conftest import active_contents, mock_runtime, wait_idle
 
 
 def _events(rt, task_id: str) -> list[str]:
