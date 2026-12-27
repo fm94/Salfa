@@ -36,6 +36,10 @@ cat > "$HOME_DIR/config.yaml" <<'YAML'
 model:
   provider: mock
   model: mock
+agent:
+  # deterministic mock turn shapes: the post-edit verification reminder is covered by backend
+  # tests; e2e specs keep every turn to its scripted reply
+  verify_nudge: false
 providers:
   mock:
     name: Mock (E2E)

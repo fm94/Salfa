@@ -667,7 +667,10 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   // Tools page lists the two free web tools as read-only, never-gated built-ins
   await page.locator('.navitem', { hasText: 'Tools' }).click();
   const tiles = page.getByTestId('builtin-tool');
-  await expect(tiles).toHaveCount(9);
+  await expect(tiles).toHaveCount(11);
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="grep"]')).toContainText('read-only');
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="grep"]')).toContainText('Search file contents');
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="glob"]')).toContainText('Find files by glob pattern');
   const searchTile = page.locator('[data-testid="builtin-tool"][data-tool="web_search"]');
   await expect(searchTile).toContainText('read-only');
   await expect(searchTile).toContainText('never gated');
@@ -1017,4 +1020,40 @@ test('provider presets: CommandCode carries the ZDR header; DeepSeek endpoint pr
   expect(heads.some((v) => v.includes('"x-cmd-zdr"') && v.includes('"1"'))).toBe(true);
   await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByTestId('provider-base-url')).toHaveCount(0);
+});
+
+test('agent loop: parallel read-only tool calls in one step render two cards in call order', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E loop parallel reads');
+  await send(page, 'mock:reads README.md|src/math.js');
+  await expect(page.locator('.chat__inner')).toContainText('Done — read_file');
+  const cards = page.locator('[data-testid="tool-card"][data-tool="read_file"]');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText('README.md');
+  await expect(cards.nth(1)).toContainText('src/math.js');
+  // expanding each card shows its own file result (persisted in the original call order)
+  await cards.nth(0).locator('.toolcard__head').click();
+  await expect(cards.nth(0)).toContainText('Hello world');
+  await cards.nth(1).locator('.toolcard__head').click();
+  await expect(cards.nth(1)).toContainText('add(a, b)');
+  // one assistant step carried both calls
+  await expect(page.locator('.chat__inner')).not.toContainText('run error');
+});
+
+test('agent loop: verified edit flow completes with a passing check and no verification nudge', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E loop verify flow');
+  await send(page, 'mock:verifyflow e2e-flow.js');
+  await allowWrite(page);
+  // the verification shell command asks for approval too (auto mode gates every shell call)
+  const shellApproval = page.locator('[data-testid="approval-card"][data-tool="shell"]');
+  await expect(shellApproval).toContainText('Run a shell command');
+  await shellApproval.getByTestId('approval-allow').click();
+  await expect(page.locator('.chat__inner')).toContainText('Implemented and verified.');
+  // shell verification card rendered with exit 0
+  const shellCard = page.locator('[data-testid="tool-card"][data-tool="shell"]');
+  await expect(shellCard).toHaveCount(1);
+  await expect(shellCard).toContainText('exit 0');
+  await expect(shellCard).toContainText('compileall');
+  await expect(page.locator('.chat__inner')).not.toContainText('fresh passing test');
 });
