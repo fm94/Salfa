@@ -38,7 +38,7 @@ const PlainMarkdown = memo(function PlainMarkdown({ text }: { text: string }) {
 interface Block { kind: 'md' | 'code'; text: string; lang: string; closed: boolean }
 
 /** Split markdown source into paragraph / fenced-code blocks (append-friendly). */
-export function splitStreamBlocks(src: string): Block[] {
+function splitStreamBlocks(src: string): Block[] {
   const lines = src.split('\n');
   const blocks: Block[] = [];
   let buf: string[] = [];

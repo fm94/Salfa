@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
 import { cls } from '../lib/format';
 import type { DiffFile, Hunk } from '../lib/types';
 
-export interface DiffActions {
+interface DiffActions {
   onHunk?: (file: DiffFile, hunk: Hunk, action: 'accept' | 'reject') => void;
   onFile?: (file: DiffFile, action: 'accept' | 'reject') => void;
   busy?: string | null;
@@ -21,7 +21,7 @@ export function statusLetter(status: string): { letter: string; tone: string } {
   }
 }
 
-export function HunkLines({ hunk }: { hunk: Hunk }) {
+function HunkLines({ hunk }: { hunk: Hunk }) {
   let oldNo = hunk.old_start;
   let newNo = hunk.new_start;
   const rows = hunk.lines.map((ln, i) => {
@@ -50,7 +50,7 @@ export function HunkLines({ hunk }: { hunk: Hunk }) {
   );
 }
 
-export function HunkBlock({ file, hunk, actions }: { file: DiffFile; hunk: Hunk; actions?: DiffActions }) {
+function HunkBlock({ file, hunk, actions }: { file: DiffFile; hunk: Hunk; actions?: DiffActions }) {
   const busyKey = `${file.path}:${hunk.hash}`;
   return (
     <div className="hunk" data-testid="hunk" data-hunk-hash={hunk.hash}>
@@ -79,7 +79,7 @@ export function HunkBlock({ file, hunk, actions }: { file: DiffFile; hunk: Hunk;
   );
 }
 
-export function FileDiffBlock({ file, actions, defaultOpen = true }: { file: DiffFile; actions?: DiffActions; defaultOpen?: boolean }) {
+function FileDiffBlock({ file, actions, defaultOpen = true }: { file: DiffFile; actions?: DiffActions; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const st = statusLetter(file.status);
   const busyKey = `file:${file.path}`;

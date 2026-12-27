@@ -7,7 +7,7 @@ export interface WsHandle {
   close(): void;
 }
 
-export function wsUrl(): string {
+function wsUrl(): string {
   const base = getApiBase();
   const u = new URL(base);
   const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';

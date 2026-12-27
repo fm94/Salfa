@@ -1,6 +1,6 @@
 /* Small UI primitives: buttons, inputs, modal, toasts, badges, segmented control. */
 
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, type LucideIcon } from 'lucide-react';
 import { cls } from '../lib/format';
@@ -9,7 +9,7 @@ import { useStore } from '../lib/store';
 /* ---------------------------------------------------------------- buttons */
 
 type BtnVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle' | 'outline';
-type BtnSize = 'xs' | 'sm' | 'md' | 'lg';
+type BtnSize = 'xs' | 'sm' | 'lg';
 
 export function Button({
   variant = 'secondary', size = 'sm', loading, icon: Icon, children, className, disabled, ...rest
@@ -18,16 +18,6 @@ export function Button({
     <button className={cls('btn', `btn--${variant}`, `btn--${size}`, className)} disabled={disabled || loading} {...rest}>
       {loading ? <Loader2 size={14} className="spin" /> : Icon ? <Icon size={size === 'lg' ? 16 : 14} /> : null}
       {children != null && <span>{children}</span>}
-    </button>
-  );
-}
-
-export function IconButton({
-  icon: Icon, label, active, tone, size = 16, className, ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string; active?: boolean; tone?: 'danger' | 'accent'; size?: number }) {
-  return (
-    <button className={cls('iconbtn', active && 'is-active', tone && `iconbtn--${tone}`, className)} title={label} aria-label={label} {...rest}>
-      <Icon size={size} />
     </button>
   );
 }
@@ -92,10 +82,6 @@ export function Segmented<T extends string>({ options, value, onChange, size = '
 
 export function Badge({ tone = 'neutral', children, className, title }: { tone?: 'neutral' | 'accent' | 'green' | 'red' | 'amber' | 'blue' | 'violet'; children: ReactNode; className?: string; title?: string }) {
   return <span className={cls('badge', `badge--${tone}`, className)} title={title}>{children}</span>;
-}
-
-export function Spinner({ size = 14, className }: { size?: number; className?: string }) {
-  return <Loader2 size={size} className={cls('spin', className)} />;
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
@@ -225,27 +211,4 @@ export function useDismissable<T extends HTMLElement>(open: boolean, onClose: ()
 export function InlineError({ children }: { children: ReactNode }) {
   if (!children) return null;
   return <div className="inline-error"><AlertTriangle size={14} /><span>{children}</span></div>;
-}
-
-export function InlineOk({ children }: { children: ReactNode }) {
-  return <div className="inline-ok"><CheckCircle2 size={14} /><span>{children}</span></div>;
-}
-
-/* copy helper */
-export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      type="button" className="btn btn--ghost btn--xs"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        } catch { /* clipboard unavailable */ }
-      }}
-    >
-      {done ? 'Copied' : label}
-    </button>
-  );
 }

@@ -63,10 +63,6 @@
 .search .input { padding-left: 29px; height: 32px; font-size: 12.5px; background: var(--panel); }
 
 .tasklist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 8px 10px; }
-.tasklist__label {
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--text-3); padding: 8px 8px 6px;
-}
 .tasklist__empty { color: var(--text-3); font-size: 12.5px; padding: 18px 10px; text-align: center; }
 
 .task-item {
@@ -178,7 +174,6 @@
 .btn:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
 .btn--xs { height: 24px; padding: 0 8px; font-size: 11.5px; }
 .btn--sm { height: 30px; padding: 0 11px; font-size: 12.5px; }
-.btn--md { height: 34px; padding: 0 14px; font-size: 13px; }
 .btn--lg { height: 38px; padding: 0 18px; font-size: 13.5px; }
 .btn--primary { background: linear-gradient(180deg, var(--accent-strong), var(--accent)); color: var(--accent-ink); box-shadow: 0 4px 14px -6px var(--accent-line), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
 .btn--primary:hover { filter: brightness(1.08); }
@@ -219,7 +214,7 @@
 .input:hover, .textarea:hover, .select:hover { border-color: var(--border-strong); }
 .input:focus, .textarea:focus, .select:focus { border-color: var(--accent-line); box-shadow: var(--ring); background: var(--panel-2); }
 .input::placeholder, .textarea::placeholder { color: var(--text-3); }
-.input--mono, .textarea--mono { font-family: var(--font-mono); font-size: 12.5px; }
+.textarea--mono { font-family: var(--font-mono); font-size: 12.5px; }
 .select-wrap { position: relative; display: inline-block; width: 100%; }
 .select-wrap::after {
   content: ''; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px;
@@ -304,7 +299,6 @@
 .card__desc { font-size: 12px; color: var(--text-3); margin-top: 2px; line-height: 1.5; }
 .card__actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .card__body { padding: 14px 16px 16px; }
-.card--flat { box-shadow: none; background: var(--panel-2); }
 
 .inline-error {
   display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: var(--r-xs);
@@ -376,8 +370,6 @@
 .menu__item:disabled { opacity: 0.45; pointer-events: none; }
 .menu__item small { display: block; color: var(--text-3); font-size: 11px; font-weight: 400; }
 .menu__sep { height: 1px; background: var(--border); margin: 5px 4px; }
-.menu__item--danger { color: var(--red); }
-.menu__item--danger:hover { background: var(--red-soft); }
 .menu__check { margin-left: auto; color: var(--accent-strong); }
 
 /* ---------------------------------------------------- connect / boot screens */
@@ -426,10 +418,3 @@
 .mono { font-family: var(--font-mono); font-size: 12px; }
 .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .scroll-y { overflow-y: auto; min-height: 0; }
-.selectable { user-select: text; }
-
-.glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-.stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
-.stat__label { font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
-.stat__value { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.stat__sub { font-size: 11.5px; color: var(--text-3); }

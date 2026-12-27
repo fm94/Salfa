@@ -18,7 +18,6 @@
 }
 .task-item--quick .task-item__title { display: inline-flex; align-items: center; gap: 5px; }
 .task-item__quickicon { color: var(--amber); flex: none; }
-.tv__meta-chip--quick { color: var(--amber); border-color: var(--amber-line); background: var(--amber-soft); }
 .tv__meta-plus { margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-size: 10px; }
 
 .sidebar__close { display: none; position: absolute; top: 12px; right: 10px; z-index: 5; }
@@ -213,11 +212,6 @@
   background: var(--amber-soft); border: 1px solid var(--amber-line); color: var(--amber);
 }
 .wf__linking-hint button { color: var(--amber); text-decoration: underline; font-size: 12px; }
-.wf__inspector { border-top: 1px solid var(--border); background: var(--chrome); padding: 9px 12px; flex: none; }
-.wf__inspector-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.wf__inspector-id { font-size: 11px; color: var(--accent-strong); padding-bottom: 8px; }
-.wf__inspector-row .field { flex: 1; min-width: 200px; margin: 0; }
-.wf__inspector-desc { flex: 2; min-width: 200px; font-size: 11.5px; color: var(--text-3); padding-bottom: 8px; max-height: 44px; overflow: hidden; }
 .wf-color { width: 34px; height: 30px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }
 
 /* ------------------------------------------------------------ phone / tablet layout */

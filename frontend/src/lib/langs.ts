@@ -1,7 +1,7 @@
 /* Language detection for file previews (CodeMirror 6 languages). */
 
 import type { Extension } from '@codemirror/state';
-import { StreamLanguage, type LanguageSupport } from '@codemirror/language';
+import { StreamLanguage } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { python } from '@codemirror/lang-python';
 import { json } from '@codemirror/lang-json';
@@ -89,7 +89,7 @@ const LABELS: Record<string, string> = {
   txt: 'Text',
 };
 
-export function extOf(path: string): string {
+function extOf(path: string): string {
   const base = (path.split('/').pop() || '').toLowerCase();
   if (base.startsWith('.') && !base.slice(1).includes('.')) return base.slice(1);
   const i = base.lastIndexOf('.');
@@ -112,18 +112,3 @@ export function languageLabel(path: string): string {
   if (BY_NAME[base]) return LABELS[BY_NAME[base]] || 'Text';
   return LABELS[extOf(path)] || 'Text';
 }
-
-/** Accent colour token used for file badges in the tree. */
-export function fileTone(path: string): string {
-  const ext = extOf(path);
-  if (['ts', 'tsx'].includes(ext)) return 'blue';
-  if (['js', 'jsx', 'mjs', 'cjs'].includes(ext)) return 'amber';
-  if (['py'].includes(ext)) return 'green';
-  if (['json', 'yaml', 'yml', 'toml', 'ini', 'env', 'cfg', 'conf'].includes(ext)) return 'violet';
-  if (['md', 'markdown', 'txt'].includes(ext)) return 'neutral';
-  if (['css', 'scss', 'less', 'html', 'htm'].includes(ext)) return 'rose';
-  if (['sh', 'bash', 'zsh', 'ps1'].includes(ext)) return 'green';
-  return 'neutral';
-}
-
-export type { LanguageSupport };

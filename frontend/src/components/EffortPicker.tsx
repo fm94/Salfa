@@ -16,7 +16,7 @@ const EFFORTS: { value: string | null; label: string; desc: string }[] = [
   { value: 'max', label: 'Max', desc: 'Maximum reasoning effort (thinking models).' },
 ];
 
-export function effortLabel(value: string | null | undefined): string {
+function effortLabel(value: string | null | undefined): string {
   if (!value) return 'default';
   const found = EFFORTS.find((e) => e.value === value.toLowerCase());
   return found && found.value ? found.label : value;

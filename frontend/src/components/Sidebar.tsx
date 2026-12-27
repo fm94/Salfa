@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   BookOpen, Bot, Brain, Plug, Plus, Search, Settings, Trash2, Wrench, X, Zap,
 } from 'lucide-react';
-import { useStore, type ActiveView } from '../lib/store';
+import { useStore } from '../lib/store';
 import { basename, cls, relativeTime, shortModel } from '../lib/format';
 import type { PageId, Task } from '../lib/types';
 import { SalfaMark } from './SalfaMark';
@@ -19,7 +19,7 @@ const NAV: { page: PageId; label: string; icon: typeof Wrench }[] = [
   { page: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export function taskGlyphClass(task: Task, unread: boolean): string {
+function taskGlyphClass(task: Task, unread: boolean): string {
   if (task.status === 'running') return 'tg tg--running';
   if (task.status === 'awaiting_approval' || task.status === 'awaiting_input') return 'tg tg--awaiting';
   if (task.status === 'error') return 'tg tg--error';
@@ -219,8 +219,4 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
       </Modal>
     </aside>
   );
-}
-
-export function isTaskActive(active: ActiveView, id: string): boolean {
-  return !!active && active.kind === 'task' && active.id === id;
 }

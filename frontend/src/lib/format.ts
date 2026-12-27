@@ -50,12 +50,6 @@ export function basename(path: string): string {
   return i >= 0 ? p.slice(i + 1) : p;
 }
 
-export function dirname(path: string): string {
-  const p = (path || '').replace(/[\\/]+$/, '');
-  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
-  return i > 0 ? p.slice(0, i) : p;
-}
-
 export function shortModel(model: string): string {
   const m = model || '';
   const parts = m.split('/');
@@ -85,11 +79,6 @@ export function statusLabel(status: string): string {
 
 export function approvalLabel(mode: string): string {
   return mode === 'ask' ? 'Manual' : mode === 'auto' ? 'Auto' : 'YOLO';
-}
-
-export function effortLabel(effort: string | null | undefined): string {
-  if (!effort) return 'Provider default';
-  return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
 export function uid(prefix = 'x'): string {

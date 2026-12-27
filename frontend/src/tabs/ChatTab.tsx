@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
+import { statusLetter } from '../components/DiffView';
 import { useStore, type DetailState } from '../lib/store';
 import type { Approval, Message, Question, Task, ToolCall } from '../lib/types';
 import { ApprovalCard } from './chat/ApprovalCard';
@@ -32,7 +33,7 @@ function AssistantOrb({ pulse }: { pulse?: boolean }) {
   );
 }
 
-export function ReasoningBlock({ text, live, defaultOpen }: { text: string; live?: boolean; defaultOpen?: boolean }) {
+function ReasoningBlock({ text, live, defaultOpen }: { text: string; live?: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(!!defaultOpen);
   const firstLine = text.trim().split('\n').find((l) => l.trim()) || '';
   const tokens = Math.round(text.length / 4);
@@ -216,7 +217,7 @@ function ChangesCard({ task, detail }: { task: Task; detail: DetailState }) {
       <div className="changes-card__files">
         {changes.files.map((f) => (
           <button key={f.path} className="changes-chip" onClick={() => openReview(f.path)} title={f.path} data-testid="changed-file-chip" data-path={f.path}>
-            <span className={cls('dfile__status', `tone-${f.status === 'A' ? 'green' : f.status === 'D' ? 'red' : 'amber'}`)}>{f.status}</span>
+            <span className={cls('dfile__status', `tone-${statusLetter(f.status).tone}`)}>{f.status}</span>
             <span className="mono truncate">{f.path}</span>
             <span className="changes-chip__stats">
               {f.adds > 0 && <span className="add">+{f.adds}</span>}

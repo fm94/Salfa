@@ -20,12 +20,12 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   skill_view: FileText,
 };
 
-export function toolIcon(name: string): LucideIcon {
+function toolIcon(name: string): LucideIcon {
   if (name.startsWith('mcp.')) return ListTree;
   return TOOL_ICONS[name] || SquareTerminal;
 }
 
-export function toolSummary(name: string, args: Record<string, any>): string {
+function toolSummary(name: string, args: Record<string, any>): string {
   if (name === 'shell') return String(args.command || '').replace(/\s+/g, ' ').slice(0, 180);
   if (name === 'write_file' || name === 'edit_file' || name === 'read_file') return String(args.path || '');
   if (name === 'grep') return [String(args.pattern || ''), args.include ? `in ${args.include}` : '', args.path ? `@ ${args.path}` : ''].filter(Boolean).join(' ').slice(0, 180);
@@ -43,7 +43,7 @@ export function toolSummary(name: string, args: Record<string, any>): string {
   }
 }
 
-export function parseToolArgs(raw: string): Record<string, any> {
+function parseToolArgs(raw: string): Record<string, any> {
   try {
     const v = JSON.parse(raw || '{}');
     return v && typeof v === 'object' ? v : {};

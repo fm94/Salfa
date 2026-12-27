@@ -1,7 +1,7 @@
 /* Global client state (zustand): connection, tasks, per-task detail, live events. */
 
 import { create } from 'zustand';
-import { api, configureApi, getApiBase, ApiError } from './api';
+import { api, configureApi, ApiError } from './api';
 import { connectWs, type WsHandle } from './ws';
 import { uid } from './format';
 import type {
@@ -33,7 +33,7 @@ export interface DetailState {
   unread: boolean;
 }
 
-export interface Toast {
+interface Toast {
   id: string;
   kind: 'info' | 'success' | 'error';
   title: string;
@@ -756,16 +756,4 @@ export function useActiveTask(): Task | null {
     if (a && a.kind === 'task') return s.tasks[a.id] || null;
     return null;
   });
-}
-
-export function useDetail(taskId: string | null): DetailState | null {
-  return useStore((s) => (taskId ? s.details[taskId] || null : null));
-}
-
-export function getStore() {
-  return useStore.getState();
-}
-
-export function apiOrigin(): string {
-  return getApiBase();
 }
