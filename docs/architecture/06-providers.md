@@ -10,6 +10,22 @@ Files: `providers/base.py` (types, usage, errors, cost), `providers/openai_compa
 (auxiliary routing), `presets.py` (provider presets + heuristics), `config.py`
 (`ProviderSettings`, `ModelSpec`).
 
+```mermaid
+flowchart LR
+    A["task/agent model spec"] --> B["registry.py<br/>resolve provider + model"]
+    B --> C{"provider type"}
+    C --> D["openai_compat.py<br/>SSE, reasoning dialects"]
+    C --> E["anthropic.py<br/>Messages API"]
+    C --> F["copilot.py<br/>token exchange"]
+    C --> G["mock.py<br/>deterministic tests"]
+    D --> H["normalise usage<br/>input · cached · output · reasoning"]
+    E --> H
+    F --> H
+    G --> H
+    H --> I["ProviderError classification<br/>retryable · context_length · rate_limit"]
+    H --> J["cost: provider-reported → model pricing<br/>→ models.dev catalog"]
+```
+
 ## 1. Core types (`providers/base.py`)
 
 ```python

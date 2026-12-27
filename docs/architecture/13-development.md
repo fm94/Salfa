@@ -241,8 +241,15 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `.cmd` shims need `shell=True`; paths use `Path`.
 - **Copilot tests**: registry calls `copilot_models(api_key)` without a transport — set
   `copilot._transport_override` (or pass `transport=`) so unit tests never reach GitHub.
-- **Vite bundle** is large (CodeMirror + highlight.js); `chunkSizeWarningLimit` is raised in
-  `vite.config.ts` — fine for a local tool, code-split before public hosting.
+- **Vite bundle and code-splitting**: the entry chunk holds the app shell + Chat/Markdown
+  (~700 kB, ~217 kB gzip); heavy tabs load on demand via `React.lazy` — `FilesTab` (CodeMirror 6
+  + all language modes, ~936 kB), `Pages` (settings/tools/agents/…, ~118 kB), `WorkflowTab`,
+  `ReviewTab`, `DebugTab`, `ChangesTab`. Keep new heavy imports inside lazy modules; Chat must
+  stay in the entry chunk. `chunkSizeWarningLimit` is raised in `vite.config.ts`, so judge
+  bundle changes by the printed chunk sizes, not the absence of a warning.
+- **Backend lint**: `ruff` is configured in `backend/pyproject.toml` (`select = ["E4","E7","E9","F","B"]`,
+  `ignore = ["B008"]` for FastAPI `Body(...)` defaults, line-length 200). Run
+  `uvx ruff check backend` — the tree must stay clean (correctness rules only; no formatter).
 - **Don't run blanket cleanup scripts on a live home**: scratch QA homes live under the
   session scratch dir; the e2e harness only wipes `e2e/.home` and `e2e/.repo`.
 

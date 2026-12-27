@@ -9,6 +9,23 @@ that the user can inspect, edit, back up and version.
 | Skills | `skills/store.py` | `skills/**/SKILL.md` (+ bundled `salfa/builtin_skills/`) | system prompt *Skill index*; bodies via `skill_view` / `salfa skill view` |
 | Learnings | `agent/learning.py` | `learnings` table | inbox only — applied changes go to memory/skills |
 
+```mermaid
+flowchart TD
+    A["turn ends → after_worker"] --> B{"learning mode + trigger allow?"}
+    B -- no --> Z["idle"]
+    B -- yes --> C["run_reflection(rt, task, scope)"]
+    C --> D["aux model [reflection]<br/>memory_ops · user_ops · skill proposals"]
+    C --> E["aux model [skill-creator]<br/>new skill drafts"]
+    D --> F["learnings rows (status=proposed)"]
+    E --> F
+    F --> G{"mode"}
+    G -- auto --> H["apply_learning<br/>writes MEMORY.md / USER.md / SKILL.md"]
+    G -- suggest --> I["inbox on Memory page"]
+    I -->|accept| H
+    H --> J["learning.applied + memory.updated / skills.updated"]
+    H -.->|undo| K["learning.undo<br/>previous content restored"]
+```
+
 ## 1. Memory store
 
 ```python
@@ -95,7 +112,7 @@ metadata`; `files()` lists linked files relative to the skill folder. `parse_fro
   used in the prompt: `{name, description (trimmed to desc_limit + …), category}` for enabled
   skills, filtered by `agent.allows_skill(name)` when an agent is given.
 - `create(name, description, body, category=None, origin="user")` → validates the slug
-  (`validate_name`: lowercase, `[a-z0-9-_]`, ≤ 64), writes `skills/<category or name>/<name>/
+  (`slugify`, lowercase, `[a-z0-9][a-z0-9_-]{0,63}`), writes `skills/<category or name>/<name>/
   SKILL.md`; refuses a name colliding with a builtin.
 - `update(name, description=None, body=None)`, `patch(name, old_text, new_text)` (exact text
   replacement in the body, fails on missing/ambiguous text), `delete(name)` — **only non-builtin**

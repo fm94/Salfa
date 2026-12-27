@@ -4,7 +4,7 @@
 
 | Goal | How the architecture serves it |
 | --- | --- |
-| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`) are appended to the *new* user message, never inserted into the history; the tool schema set is tiny and fixed (7 builtins + conditional `workflow_complete`); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
+| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (11 builtins + conditional `workflow_complete`); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
 | **Own agent loop, no framework** | `runtime.py` implements the loop directly on top of provider clients (`providers/*`). This gives control over the exact wire bytes (prefix stability), reasoning passthrough (`reasoning_content` echo), approvals, steering, streaming, usage/cache accounting and error retries — things third-party loops abstract away or fight against. |
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
@@ -66,7 +66,7 @@ backend/salfa/
 │   ├── copilot.py             GitHub device flow, Copilot token exchange, CopilotClient
 │   ├── mock.py                deterministic test provider (mock:… directives)
 │   └── registry.py            get_client, model resolution, discovery
-├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), custom.py (YAML tools)
+├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), output.py (head+tail cap + spill), repair.py (call repair), custom.py (YAML tools)
 ├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
 ├── server/                    app.py (FastAPI app, WS, SPA), api.py (all REST handlers)
 ├── builtin_skills/            6 read-only SKILL.md packages
@@ -78,7 +78,7 @@ frontend/src/
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
 ├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/ProvidersSettings
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (33 specs)
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (35 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1
 ```
 
@@ -124,6 +124,34 @@ scripts/                       install.sh, run.sh, install.ps1, run.ps1
 - **No daemons**: nothing runs when `salfa serve` is not running (no cron, no watcher).
 
 ## End-to-end flow: one user message
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser (store.ts)
+    participant S as FastAPI api.py
+    participant R as Runtime
+    participant W as TaskSession worker
+    participant P as Provider client
+    participant T as Tool executor
+    participant D as SQLite + files
+    B->>S: POST /api/tasks/{id}/messages {text}
+    S->>R: send_message()
+    R->>D: insert active user message, status=running
+    R-->>B: WS task.updated, message.created
+    R->>W: start() worker task
+    W->>D: load frozen epoch + active messages
+    W->>P: stream_chat(request)
+    P-->>W: reasoning/text deltas + done(usage)
+    W-->>B: WS message.delta (throttled)
+    W->>D: assistant message + usage_log
+    W->>T: tool calls (parallel reads / serial barriers)
+    T-->>W: tool results
+    W->>D: tool messages (+ files.changed)
+    W->>P: next step with tool results
+    W-->>B: WS message.completed, run.finished (idle)
+    W->>R: after_worker (schedule reflection)
+```
 
 ```
 1. GUI composer → POST /api/tasks/{id}/messages {text}

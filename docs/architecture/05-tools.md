@@ -6,6 +6,21 @@ implementations), `web.py` + `web_worker.py` (free web search & page extraction)
 `tools/custom.py` (YAML tools), `mcp/manager.py` (MCP), `approval.py` (policy), `runtime.py`
 (orchestration, CLI bridge, previews, catalog).
 
+```mermaid
+flowchart LR
+    A["assistant message: tool_calls[]"] --> B{"_run_tool_batch"}
+    B -->|"consecutive read-only calls<br/>read_file · grep · glob · skill_view · web_*"| C["_handle_parallel_reads<br/>asyncio.gather — rows persisted in call order"]
+    B -->|"shell · write/edit · memory<br/>ask_user · workflow_complete · MCP/custom"| D["_handle_tool_call<br/>sequential barrier"]
+    C --> P["_prepare_call: JSON parse<br/>+ repair_tool_call (+ note)"]
+    D --> P
+    P --> Q{"guardrail: identical call<br/>already returned same result 3×?"}
+    Q -- blocked --> R["tool message ok=false, guardrail=true"]
+    Q -- ok --> S["approval gate (approval.py)<br/>auto mode: read-only pass"]
+    S --> T["execute_builtin → tools/executor.py"]
+    T --> U["limit_output: head+tail cap<br/>full text spilled to file"]
+    U --> V["tool message + WS message.completed"]
+```
+
 ## 1. The tool schema list
 
 `tools/schemas.py` defines `BUILTIN_TOOLS` in a fixed order (`BUILTIN_TOOL_NAMES`):

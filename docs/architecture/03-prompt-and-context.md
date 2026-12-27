@@ -12,6 +12,28 @@ two layers:
 Files: `agent/prompt.py` (system prompt), `agent/context.py` (request building, token
 estimates), `agent/refs.py` (mentions), `runtime.py: build_epoch / _epoch_drifted`.
 
+```mermaid
+flowchart TB
+    subgraph Epoch["Prompt epoch — frozen, rebuilt only on explicit changes"]
+        SYS["system_prompt<br/>identity · rules · standards · memory snapshot<br/>skill index · workflow · custom · environment/location"]
+        TOOLS["tool schemas (fixed order)<br/>tools_hash"]
+    end
+    subgraph Conv["Append-only conversation (active=1 rows in seq order)"]
+        M1["user message (+ @refs, workflow-status)"]
+        M2["assistant + tool_calls"]
+        M3["tool results"]
+        M4["new tail (user / tool result)"]
+    end
+    SYS --> REQ["build_chat_request()"]
+    TOOLS --> REQ
+    M1 --> REQ
+    M2 --> REQ
+    M3 --> REQ
+    M4 --> REQ
+    REQ -->|to_wire_messages| WIRE["provider request bytes"]
+    WIRE --> HIT["prompt cache: identical prefix<br/>reused on the next step"]
+```
+
 ## 1. The prompt epoch
 
 A task has `prompt_epoch` (int, starts at 1), `system_prompt` (text), `tools_hash` (hash of the

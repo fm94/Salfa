@@ -5,6 +5,25 @@ This set explains how Salfa is put together: the components, how they talk to ea
 LangChain, LlamaIndex, the OpenAI Agents SDK or any other framework) and everything that is
 injected into a model call.
 
+## How it fits together
+
+```mermaid
+flowchart LR
+    UI["Browser GUI<br/>React 19 + zustand"] -->|"REST /api"| API["FastAPI server<br/>server/api.py"]
+    API --> RT["Runtime<br/>runtime.py"]
+    RT --> TS["TaskSession worker<br/>one asyncio task per run"]
+    TS --> PROV["Provider clients<br/>OpenAI-compatible · Anthropic · Copilot · mock"]
+    TS --> TOOLS["Tool executor<br/>shell · read/write/edit · grep/glob · web · memory"]
+    TS --> DB[("SQLite state.db<br/>tasks · messages · events · usage")]
+    RT --> STORES["File stores<br/>agents · memory · skills · workflows · custom tools"]
+    TS -->|events| WS["EventBus → WebSocket"]
+    WS -->|"live deltas · tool cards · approvals"| UI
+    PROV -->|LLM API| LLM[("Model provider")]
+    RT --> AUX["Auxiliary calls<br/>title · compaction · reflection"]
+```
+
+Each chapter below adds a focused diagram of its own mechanism.
+
 | # | Document | What it covers |
 | - | --- | --- |
 | 1 | [System overview](01-overview.md) | Goals, design constraints, tech stack, component map, process model, end-to-end request flow |

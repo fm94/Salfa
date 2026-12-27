@@ -4,6 +4,47 @@ Everything Salfa knows lives under **`SALFA_HOME`** (default `~/.salfa`, overrid
 `SALFA_HOME` env var or `--home`). There is no external database or cloud storage. Backing up
 that directory backs up the whole installation (except the code itself).
 
+```mermaid
+erDiagram
+    tasks ||--o{ messages : "task_id (seq order, active flag)"
+    tasks ||--o{ events : "task_id"
+    tasks ||--o{ usage_log : "task_id"
+    tasks ||--o{ approvals : "task_id"
+    tasks ||--o{ questions : "task_id"
+    tasks ||--o{ accepted_hunks : "task_id + path + hunk_hash"
+    tasks ||--o{ learnings : "task_id (nullable)"
+    tasks ||--o{ debug_log : "task_id"
+    tasks ||--o{ memory_history : "task_id (nullable)"
+    tasks {
+        text id PK
+        text status
+        int prompt_epoch
+        text system_prompt
+        text baseline
+        real cost_usd
+    }
+    messages {
+        int id PK
+        text task_id
+        int seq
+        text role
+        int active
+    }
+    learnings {
+        int id PK
+        text kind
+        text status
+    }
+    debug_log {
+        text id PK
+        text purpose
+        text status
+    }
+```
+
+Logical links only — the schema has no `FOREIGN KEY` constraints; rows are keyed by `task_id`
+text and reads always scope by it.
+
 ## 1. Directory layout (`paths.py: Paths`)
 
 ```

@@ -5,6 +5,22 @@ static SPA) and `server/api.py` (~70 REST handlers on one `APIRouter`). Everythi
 synchronous Python calling into the `Runtime`; long operations are pushed to threads where
 needed (`asyncio.to_thread`).
 
+```mermaid
+flowchart LR
+    subgraph Clients
+        GUI["Browser GUI<br/>fetch + WebSocket"]
+        CLI["salfa CLI<br/>tool · skill · learn"]
+    end
+    GUI -->|"/api/* + token"| API["FastAPI api.py<br/>REST handlers"]
+    GUI <-->|"/ws?token="| WS["app.py WebSocket"]
+    CLI -->|HTTP + token| API
+    API --> RT["Runtime"]
+    RT --> BUS["EventBus"]
+    BUS --> WS
+    BUS --> DB[("events table")]
+    WS --> GUI
+```
+
 ## 1. Creating the app and booting
 
 `cli.py: cmd_serve` → `cli_boot.build_runtime(home, server_url, port_override)` →

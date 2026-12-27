@@ -5,6 +5,38 @@ CrewAI, OpenAI Agents SDK or similar under the hood. It lives in `runtime.py` (`
 `TaskSession`) and is built directly on `asyncio`, the provider clients in `providers/`, and the
 SQLite message store. This chapter walks through it from start to finish.
 
+```mermaid
+stateDiagram-v2
+    [*] --> idle
+    idle --> running: send_message / resume
+    running --> awaiting_approval: mutating tool needs approval
+    awaiting_approval --> running: allow / deny
+    running --> awaiting_input: ask_user
+    awaiting_input --> running: answer / dismiss
+    running --> idle: final answer, nothing queued
+    running --> error: ProviderError / internal
+    error --> running: resume
+    running --> interrupted: server restart
+    interrupted --> running: resume
+```
+
+```mermaid
+flowchart TD
+    A["_main loop iteration"] --> B["_promote_steers()"]
+    B --> C{"last active msg is<br/>assistant without tool_calls?"}
+    C -- yes --> D{"verify nudge due?<br/>(edit without passing test)"}
+    D -- yes --> S["_step_once()"]
+    D -- no --> E{"queued message?"}
+    E -- yes --> S
+    E -- no --> F["status = idle → run.finished"]
+    C -- no --> G["_begin_turn() on first step"]
+    G --> S
+    S --> H["steps_since_turn += 1<br/>budget checkpoint at 80%?"]
+    H --> I{"steps_since_turn ≥ max_steps?"}
+    I -- yes --> J["tool-free wrap-up step (no_tools)<br/>then idle"]
+    I -- no --> A
+```
+
 ```
 Runtime (one per server process)
  ├─ sessions: dict[task_id → TaskSession]      one per task that has ever run in this process
@@ -100,7 +132,7 @@ Key points:
   At ~80 % of the budget (only when `max_steps ≥ 4`) a **checkpoint notice** is appended to the
   latest tool message (``[SYSTEM NOTICE — iteration budget checkpoint]``; persisted with
   `db.append_message_content`, `message.updated` emitted) telling the agent to save progress.
-  The old `StepLimitExceeded` → `run.error(step_limit)` path is gone.
+  The earlier step-limit error path (`code="step_limit"`) is gone.
 - **Verify nudge** (`agent.verify_nudge`, default `true`): a small in-memory ledger records
   successful `write_file`/`edit_file` calls that touch non-documentation paths
   (`_edited_paths`, `_last_edit_step`) and successful verification-looking shell commands

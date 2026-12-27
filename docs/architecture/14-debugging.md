@@ -9,6 +9,15 @@ client (`capture=` kwarg), `aux.py`, `runtime.py` (`debug_capture` / `finish_deb
 `_generate_title`), `agent/compact.py`, `agent/learning.py`, `db.py` (`debug_log`),
 `server/api.py` (debug routes), `frontend/src/tabs/DebugTab.tsx`.
 
+```mermaid
+flowchart LR
+    A["provider stream_chat(capture=…)<br/>capture_request / capture_response"] --> B["capture dict<br/>request · response · events · usage · error"]
+    B --> C["finish_debug() → db.add_debug_log"]
+    C --> D[("debug_log table")]
+    D --> E["GET /api/tasks/{tid}/debug"]
+    E --> F["DebugTab — Request · Response · Stream events"]
+```
+
 ## 1. Settings
 
 ```python

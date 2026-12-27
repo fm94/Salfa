@@ -5,6 +5,17 @@ served by FastAPI. No router library: `App.tsx` switches between the task view a
 based on the store's `active` view. No UI kit: components in `components/ui.tsx` + plain CSS
 with design tokens.
 
+```mermaid
+flowchart LR
+    WS["ws.ts<br/>auto-reconnect"] -->|WsEvent| ST["store.ts (zustand)<br/>tasks · details · live buffers · toasts"]
+    API["api.ts<br/>typed fetch"] --> ST
+    ST --> APP["App.tsx shell"]
+    APP --> CHAT["ChatTab + Markdown<br/>(entry chunk)"]
+    APP -.->|React.lazy| FILES["FilesTab + CodeMirror<br/>~936 kB on demand"]
+    APP -.->|React.lazy| PAGES["Pages: Settings · Tools · Agents …<br/>~118 kB on demand"]
+    APP -.->|React.lazy| OTHER["ReviewTab · WorkflowTab<br/>ChangesTab · DebugTab"]
+```
+
 ```
 frontend/src/
 ├── main.tsx              createRoot, imports styles (tokens, base, shell, chat, tabs, pages, dialogs, features)
@@ -18,8 +29,8 @@ frontend/src/
 │   ├── format.ts         fmtTokens, fmtCost, fmtDuration, timeAgo, cls…
 │   └── langs.ts          CodeMirror language map by extension
 ├── components/
-│   ├── ui.tsx            Button, IconButton, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
-│   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, Spinner…
+│   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
+│   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
 │   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot (desktop only; hidden ≤ 860 px)
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats + Tasks list, New task / Quick chat, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
 │   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, model, context, tokens, cache, cache_state, cost, latency, backend); `sb-cache-state` = cold/hot/unknown from last_usage

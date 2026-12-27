@@ -210,6 +210,7 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ```bash
 # Backend tests (210)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
+cd backend && uvx ruff check .            # lint (pyflakes + pycodestyle errors + bugbear)
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build

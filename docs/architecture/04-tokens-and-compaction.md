@@ -82,6 +82,24 @@ because it rewrites the message prefix and therefore costs one prompt-cache miss
   was compacted.
 - **Manual**: `POST /api/tasks/{tid}/compact` → `Runtime.compact_task_now` → `compact_task(..., manual=True)` (keeps `min(keep_tokens, 40_000)` so something always happens).
 
+```mermaid
+flowchart TD
+    A["_step_once start"] --> B{"context_snapshot().auto_compact ?"}
+    B -- no --> Z["build request normally"]
+    B -- yes --> C["compact_task(rt, task)"]
+    C --> D["plan_compaction(messages, keep_tokens)<br/>keep ≤ 25% of context window"]
+    D -->|idx ≤ 0| Z
+    D --> E["render head transcript<br/>clip at 160 000 chars"]
+    E --> F["aux model writes checkpoint summary"]
+    F --> G{"valid_summary()?<br/>template headings present"}
+    G -- no --> H["retry once with a Response check nudge"]
+    H --> G
+    G -- still no / error --> I["fallback_summary outline"]
+    G -- yes --> J["deactivate head rows<br/>insert summary user message"]
+    I --> J
+    J --> Z
+```
+
 ### The algorithm
 
 ```

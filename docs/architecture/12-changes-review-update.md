@@ -4,6 +4,18 @@ Three features that touch git and the filesystem directly: per-task **change tra
 (`changes.py`, `diffutil.py`), the **Review tab** service (`review.py`) and **self-update**
 (`update.py`).
 
+```mermaid
+flowchart TD
+    A["task created"] --> B["init_baseline<br/>git tree via throwaway index OR snapshot manifest"]
+    B --> C["agent edits: write_file · edit_file · shell"]
+    C --> D["emit_files_changed → tracker.changes(task)"]
+    D --> E["diff baseline → worktree<br/>untracked · deletions · renames"]
+    E --> F["accepted_hunks filtered out"]
+    F --> G["WS files.changed → Changes tab"]
+    G -->|accept hunk / file| H["accepted_hunks row<br/>(hidden from pending review)"]
+    G -->|reject hunk / file| I["reverse-apply hunk / restore file on disk"]
+```
+
 ## 1. Per-task baselines and change tracking (`changes.py`)
 
 Every normal task takes a **baseline** of its main working directory when it is created

@@ -5,6 +5,19 @@ A workflow is a small DAG of **stages** bound to a task. The engine lives in `wo
 (`active_workflow`, `workflow_state`, `_handle_workflow_complete`, `update_task`) and REST
 handlers in `server/api.py`. The GUI editor is `frontend/src/tabs/WorkflowTab.tsx`.
 
+```mermaid
+flowchart LR
+    A["Workflow bound to task<br/>stages DAG + nodes"] --> B["topological_order()"]
+    B --> C["system prompt: Workflow plan<br/>[ ] / [x] node list"]
+    C --> D["agent finishes a node<br/>calls workflow_complete(node_id, summary)"]
+    D --> E["_handle_workflow_complete<br/>workflow_state.completed += node"]
+    E --> F["workflow.updated → WorkflowTab<br/>node turns green, badge updates"]
+    E --> G{"all nodes done?"}
+    G -- no --> H["status text marks next node"]
+    G -- yes --> I["workflow finished"]
+    H --> C
+```
+
 ## 1. Data model and storage
 
 `<home>/workflows.json`:
