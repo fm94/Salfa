@@ -7,9 +7,11 @@ own asyncio worker (``TaskSession``), so many tasks stream and call tools in par
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import random
 import re
 import time
 from pathlib import Path
@@ -39,6 +41,7 @@ from .review import ReviewService
 from .skills.store import SkillStore
 from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin
+from .tools.repair import repair_tool_call
 from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES, tools_for_agent
 from .util import dumps, ensure_within, new_id, now, sha256_text
 from .workflows import WorkflowStore, topological_order
@@ -73,6 +76,52 @@ class StepLimitExceeded(Exception):
     pass
 
 
+# --- agent-loop continuations / nudges (copied in spirit from OpenCode, Hermes Agent and
+# mini-swe-agent: recoverable stops get a synthetic user message instead of a failed run).
+LENGTH_CONTINUATION_TEXT = (
+    "[System: Your previous response was truncated by the output token limit (finish_reason=length). "
+    "Do not apologize, recap or repeat yourself — continue exactly where you left off, or break the remaining work into smaller steps.]"
+)
+EMPTY_CONTINUATION_TEXT = (
+    "[System: Your previous response had no visible output. Continue and produce a visible response or call a tool.]"
+)
+BUDGET_CHECKPOINT_TEXT = (
+    "\n\n[SYSTEM NOTICE — iteration budget checkpoint] You have used {used} of {maximum} steps for this turn. "
+    "Checkpoint durable progress now (save files, note what is verified), then continue the task; "
+    "do not stop solely because of this warning."
+)
+FINAL_SUMMARY_TEXT = (
+    "[System: You reached the step limit for this turn ({maximum} steps). Tools are disabled now — do not call any tools. "
+    "Reply with a concise final summary: what you accomplished, what is still left, and the next concrete step.]"
+)
+VERIFY_NUDGE_TEXT = (
+    "[System: You edited code in this turn ({files}), but there is no fresh passing test, lint or build run after your last edit. "
+    "Run the relevant verification command now (tests / build / linter), read any failure, repair the code, and then summarize what passed. "
+    "If verification is genuinely not possible here, say so explicitly instead of claiming the work is verified.]"
+)
+VERIFY_CMD_RE = re.compile(
+    r"(?i)(^|[\s;&|(])(pytest|py\.test|python\d?(\.\d+)?\s+-m\s+(pytest|unittest|compileall)|uv\s+run\s+pytest|"
+    r"npm\s+(run\s+)?(test|build|lint|typecheck)|pnpm\s+(run\s+)?(test|build|lint|typecheck)|yarn\s+(run\s+)?(test|build|lint)|"
+    r"bun\s+(test|run\s+build)|cargo\s+(test|build|check|clippy)|go\s+(test|build|vet)|make\b|mvn\b|gradle\b|"
+    r"dotnet\s+(test|build)|jest\b|vitest\b|mocha\b|node\s+--test|tsc\b|eslint\b|ruff\b|flake8\b|mypy\b|pyright\b|"
+    r"shellcheck\b|golangci-lint\b|rspec\b|phpunit\b|unittest\b)"
+)
+DOC_SUFFIXES = {".md", ".txt", ".rst", ".csv", ".adoc"}
+DOC_NAMES = {"LICENSE", "CHANGELOG", "NOTICE", "AUTHORS"}
+
+
+def _is_doc_path(rel: str) -> bool:
+    name = Path(rel).name
+    return Path(name).suffix.lower() in DOC_SUFFIXES or name in DOC_NAMES
+
+
+def _looks_like_verify_command(cmd: str) -> bool:
+    if not cmd or not cmd.strip():
+        return False
+    # stripping a pipe/filter tail usually means the exit code belongs to the filter, not the check
+    return bool(VERIFY_CMD_RE.search(cmd))
+
+
 class TaskSession:
     """Runtime state + worker for one task."""
 
@@ -83,6 +132,19 @@ class TaskSession:
         self.stop_requested = False
         self.live: dict[str, Any] | None = None
         self.steps_since_turn = 0
+        # --- agent-loop state (all reset per turn unless noted) ---
+        self.no_tools = False            # final wrap-up step: request built without tools
+        self._summary_started = False
+        self._turn_started = False
+        self._budget_warned = False
+        self._length_streak = 0
+        self._empty_streak = 0
+        self._tool_stats: dict[str, dict[str, Any]] = {}  # signature → {calls, same, hash}
+        self._web_calls = 0
+        self._edited_paths: set[str] = set()
+        self._last_edit_step = -1
+        self._verify_ok_step = -1
+        self._verify_nudges = 0
 
     def is_running(self) -> bool:
         return self.worker is not None and not self.worker.done()
@@ -92,6 +154,18 @@ class TaskSession:
             return
         self.stop_requested = False
         self.steps_since_turn = 0
+        self.no_tools = False
+        self._summary_started = False
+        self._turn_started = False
+        self._budget_warned = False
+        self._length_streak = 0
+        self._empty_streak = 0
+        self._tool_stats.clear()
+        self._web_calls = 0
+        self._edited_paths.clear()
+        self._last_edit_step = -1
+        self._verify_ok_step = -1
+        self._verify_nudges = 0
         self.worker = asyncio.create_task(self._main(), name=f"salfa-worker-{self.task_id}")
 
     async def stop(self) -> None:
@@ -103,6 +177,20 @@ class TaskSession:
                 await worker
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
+
+    def _begin_turn(self) -> None:
+        """Reset per-turn guardrails/ledgers when a fresh (non-nudge) user turn starts."""
+        self._turn_started = True
+        self._budget_warned = False
+        self._length_streak = 0
+        self._empty_streak = 0
+        self._tool_stats.clear()
+        self._web_calls = 0
+        self._edited_paths.clear()
+        self._last_edit_step = -1
+        self._verify_ok_step = -1
+        self._verify_nudges = 0
+        self._summary_started = False
 
     # ------------------------------------------------------------------
     # worker main loop
@@ -117,21 +205,35 @@ class TaskSession:
                 self._promote_steers()
                 last = db.last_active_message(task_id)
                 if last is None or (last["role"] == "assistant" and not last.get("tool_calls")):
+                    # finishes/trailing text: maybe remind to verify an unverified edit, then
+                    # take a queued message or end the turn (idle — never a failed run)
+                    if self._maybe_verify_nudge(task_id, last):
+                        continue
                     if not self._promote_queued():
                         break
+                    self._turn_started = False
                     self.steps_since_turn = 0
                     continue
+                if not self._turn_started:
+                    self._begin_turn()
                 await self._step_once()
                 self.steps_since_turn += 1
+                if self.no_tools:
+                    # the tool-free wrap-up step ran; keep the loop going so a queued message
+                    # can still start its own turn
+                    self.no_tools = False
                 max_steps = int(rt.settings.agent.max_steps or 100)
                 if self.steps_since_turn >= max_steps:
-                    raise StepLimitExceeded(f"Reached the step limit ({max_steps}) for this turn. Send a message to continue.")
+                    if not self._start_final_summary(task_id, max_steps):
+                        break
+                    continue
+                if max_steps >= 4 and not self._budget_warned and self.steps_since_turn >= int(max_steps * 0.8):
+                    self._budget_warned = True
+                    self._append_budget_checkpoint(task_id, self.steps_since_turn, max_steps)
             if not self.stop_requested:
                 rt.set_status(task_id, "idle")
         except asyncio.CancelledError:
             rt.on_worker_cancelled(task_id)
-        except StepLimitExceeded as exc:
-            rt.fail_run(task_id, str(exc), "step_limit")
         except ProviderError as exc:
             rt.fail_run(task_id, exc.message, exc.code, retryable=exc.retryable, detail=exc.detail)
         except Exception as exc:  # noqa: BLE001
@@ -139,6 +241,120 @@ class TaskSession:
             rt.fail_run(task_id, f"Unexpected error: {exc}", "internal")
         finally:
             rt.after_worker(task_id, self)
+
+    # ------------------------------------------------------------------
+    # loop recoveries: nudges, step budget, verification gate
+    # ------------------------------------------------------------------
+    def _add_nudge(self, task_id: str, task: dict[str, Any], kind: str, text: str) -> dict[str, Any]:
+        msg = self.rt.db.add_message(task_id, "user", text, meta={"kind": "nudge", "nudge": kind}, epoch=task.get("prompt_epoch"))
+        self.rt.emit(task_id, "message.created", {"message": msg})
+        return msg
+
+    def _start_final_summary(self, task_id: str, max_steps: int) -> bool:
+        """At the step limit: one tool-free call asking for a wrap-up summary (no failed run)."""
+        if self._summary_started or self.no_tools:
+            return False
+        task = self.rt.db.get_task(task_id)
+        if task is None:
+            return False
+        self._summary_started = True
+        self.no_tools = True
+        self._verify_nudges = 1  # never follow the summary with a verification nudge
+        self.steps_since_turn = 0
+        self._add_nudge(task_id, task, "step_limit", FINAL_SUMMARY_TEXT.format(maximum=max_steps))
+        return True
+
+    def _append_budget_checkpoint(self, task_id: str, used: int, maximum: int) -> None:
+        """At ~80% of the step budget, append a checkpoint notice to the latest tool result."""
+        db = self.rt.db
+        msgs = db.list_messages(task_id, active_only=True)
+        if not msgs:
+            return
+        last = msgs[-1]
+        notice = BUDGET_CHECKPOINT_TEXT.format(used=used, maximum=maximum)
+        if last.get("role") == "tool":
+            db.append_message_content(task_id, last["seq"], notice)
+            updated = db.get_message(task_id, last["seq"])
+            self.rt.emit(task_id, "message.updated", {"message": updated})
+
+    def _maybe_verify_nudge(self, task_id: str, last: dict[str, Any] | None) -> bool:
+        """After the model ends a turn that edited code without a fresh passing verification
+        run, append one reminder (Hermes's verify-on-stop, simplified to an in-memory ledger)."""
+        rt = self.rt
+        if last is None or last.get("role") != "assistant":
+            return False
+        if self.stop_requested or self.no_tools or not rt.settings.agent.verify_nudge:
+            return False
+        if self._verify_nudges >= 1 or not self._edited_paths or self._last_edit_step < 0:
+            return False
+        if self._verify_ok_step > self._last_edit_step:
+            return False
+        task = rt.db.get_task(task_id)
+        if task is None:
+            return False
+        self._verify_nudges += 1
+        files = ", ".join(sorted(self._edited_paths)[:8])
+        self._add_nudge(task_id, task, "verify", VERIFY_NUDGE_TEXT.format(files=files))
+        return True
+
+    def _verification_ledger(self, name: str, args: dict[str, Any], ok: bool, meta: dict[str, Any]) -> None:
+        if meta.get("guardrail"):
+            return
+        if name in ("write_file", "edit_file") and ok:
+            rel = str(meta.get("path") or "")
+            if rel and not _is_doc_path(rel):
+                self._edited_paths.add(rel)
+                self._last_edit_step = self.steps_since_turn
+        elif name == "shell" and ok:
+            cmd = str(args.get("command") or "")
+            if _looks_like_verify_command(cmd) and meta.get("exit_code") == 0:
+                self._verify_ok_step = self.steps_since_turn
+
+    # ------------------------------------------------------------------
+    # repeated-call guardrail (Hermes-style, in tool results)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _tool_sig(name: str, args: dict[str, Any]) -> str:
+        try:
+            canon = json.dumps(args, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError):
+            canon = str(args)
+        return f"{name}:{canon[:600]}"
+
+    def _guardrail_block(self, name: str, sig: str) -> str | None:
+        st = self._tool_stats.get(sig)
+        if st and st.get("same", 0) >= 3:
+            attempt = st.get("calls", 0) + 1
+            return (
+                f"Not run again: this is attempt {attempt} of the exact same `{name}` call with identical arguments, "
+                f"and it returned the same result {st['same']} times in a row. Repeating it will not change the outcome. "
+                "Change your approach (different arguments or a different tool) or continue with what you already have."
+            )
+        if name in WEB_TOOL_NAMES and self._web_calls >= 50:
+            return f"Tool budget reached: at most 50 {name} calls per turn. Work with what you gathered or ask the user."
+        return None
+
+    def _count_blocked(self, sig: str) -> None:
+        st = self._tool_stats.setdefault(sig, {"same": 0, "calls": 0, "hash": None})
+        st["calls"] = st.get("calls", 0) + 1
+
+    def _note_tool_result(self, name: str, sig: str, content: str, ok: bool, meta: dict[str, Any]) -> None:
+        if name in WEB_TOOL_NAMES:
+            self._web_calls += 1
+        st = self._tool_stats.setdefault(sig, {"same": 0, "calls": 0, "hash": None})
+        st["calls"] = st.get("calls", 0) + 1
+        digest = hashlib.sha256(content[:4000].encode("utf-8", errors="replace")).hexdigest()[:16]
+        if st.get("hash") == digest:
+            st["same"] = st.get("same", 0) + 1
+        else:
+            st["hash"] = digest
+            st["same"] = 1
+        if ok and name in ("write_file", "edit_file", "shell"):
+            # a successful mutation/command proves progress: reset the other streaks
+            for key, other in self._tool_stats.items():
+                if key != sig:
+                    other["same"] = 0
+                    other["hash"] = None
 
     def _promote(self, msg: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any] | None:
         """Activate an inactive (queued/steer) message and move it to the end of the transcript."""
@@ -198,7 +414,10 @@ class TaskSession:
                 f"Provider '{task['provider_id']}' or model '{task['model']}' is not configured. Pick another model in the task header or fix Settings → Providers.",
                 code="model_missing",
             )
-        req = build_chat_request(task=task, agent=agent, messages=msgs, settings=settings)
+        req = build_chat_request(
+            task=task, agent=agent, messages=msgs, settings=settings,
+            tools=[] if self.no_tools else None,  # wrap-up step: no tools offered
+        )
         rt.ensure_pricing_catalog(task)
         client = get_client(provider_cfg)
 
@@ -264,7 +483,9 @@ class TaskSession:
                         continue
                 if exc.retryable and attempt < 3 and not text_parts and not reasoning_parts and not self.stop_requested:
                     rt.emit(task_id, "run.retrying", {"attempt": attempt, "message": exc.message}, persist=False)
-                    await asyncio.sleep(min(8.0, 1.5 * attempt))
+                    # exponential backoff with jitter (mini-swe / Hermes style): 2s, 4s, … capped
+                    delay = min(30.0, 2.0 * (2 ** (attempt - 1))) + random.uniform(0.0, 0.5)
+                    await asyncio.sleep(delay)
                     continue
                 self.live = None
                 raise
@@ -303,11 +524,49 @@ class TaskSession:
         rt.emit(task_id, "message.completed", {"message": msg, "stream_id": stream_id})
         rt.record_usage(task, usage, purpose="main", latency_ms=latency_ms, model=model)
 
+        # --- recoverable stops: truncated replies get "continue", empty replies get a nudge
+        # (OpenCode's output-limit / empty-response continuations, max two each per turn).
+        finish = str(done.get("finish_reason") or "stop")
+        if not tool_calls and not self.no_tools and not self.stop_requested:
+            if finish == "length":
+                self._length_streak += 1
+                self._empty_streak = 0
+                if self._length_streak <= 2:
+                    self._add_nudge(task_id, task, "length", LENGTH_CONTINUATION_TEXT)
+                    return
+                raise ProviderError(
+                    "The model response stayed truncated by the output token limit after two continuations. "
+                    "Ask for smaller pieces or reduce the scope of the request.",
+                    code="output_limit",
+                )
+            self._length_streak = 0
+            if not content.strip() and not reasoning and finish in ("stop", "tool_calls"):
+                self._empty_streak += 1
+                if self._empty_streak <= 2:
+                    # drop the empty assistant row so the replayed history stays valid
+                    db.delete_message(task_id, msg["seq"])
+                    rt.emit(task_id, "message.deleted", {"seq": msg["seq"]})
+                    self._add_nudge(task_id, task, "empty", EMPTY_CONTINUATION_TEXT)
+                    return
+                raise ProviderError(
+                    "The model kept returning empty responses (no text, no tool calls) after two continuations.",
+                    code="empty_response",
+                )
+            self._empty_streak = 0
+
         if tool_calls:
-            for tc in tool_calls:
-                if self.stop_requested:
-                    break
-                await self._handle_tool_call(task, agent, tc)
+            if self.no_tools:
+                # the wrap-up step must not run tools: answer each call with a refusal so the
+                # transcript stays valid, then the loop ends the turn
+                for tc in tool_calls:
+                    m = db.add_message(
+                        task_id, "tool", "Tools are disabled on the last step. Reply with your summary in text.",
+                        tool_call_id=tc["id"], tool_name=tc["name"], meta={"ok": False, "tools_disabled": True},
+                        epoch=task.get("prompt_epoch"),
+                    )
+                    rt.emit(task_id, "message.completed", {"message": m})
+            else:
+                await self._run_tool_batch(task, agent, tool_calls)
 
     @staticmethod
     def _normalize_tool_calls(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -325,6 +584,131 @@ class TaskSession:
                 args = dumps(args if args is not None else {})
             out.append({"id": tid, "name": str(tc["name"]), "arguments": args})
         return out
+
+    # ------------------------------------------------------------------
+    # tool batch: parallel read-only runs + serial barriers (writes, approvals, ask_user…)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _with_notes(content: str, notes: list[str]) -> str:
+        if not notes:
+            return content
+        return "<tool-repair>\n" + "\n".join(notes) + "\n</tool-repair>\n\n" + content
+
+    def _prepare_call(self, tc: dict[str, str]) -> tuple[str, dict[str, Any], str | None, list[str]]:
+        """Parse arguments, apply unambiguous repairs/aliases → (name, args, parse_error, notes)."""
+        raw_args = tc.get("arguments") or "{}"
+        notes: list[str] = []
+        try:
+            parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            if not isinstance(parsed, dict):
+                raise ValueError("arguments must be a JSON object")
+        except Exception as exc:  # noqa: BLE001
+            return str(tc["name"]), {}, f"invalid JSON arguments: {exc}", notes
+        name, args, notes = repair_tool_call(str(tc["name"]), parsed)
+        return name, args, None, notes
+
+    def _is_parallel_read(self, tc: dict[str, str]) -> bool:
+        return str(tc.get("name") or "") in READ_ONLY_TOOLS
+
+    async def _run_tool_batch(self, task: dict[str, Any], agent: Agent, tool_calls: list[dict[str, str]]) -> None:
+        """Run one assistant message's tool calls. Consecutive read-only calls (read_file, grep,
+        glob, skill_view, web_search, web_extract) execute concurrently; everything else
+        (writes, shell, approvals, ask_user, workflow) is a sequential barrier. Results are
+        persisted in the original call order so the replayed transcript is deterministic."""
+        i = 0
+        while i < len(tool_calls):
+            if self.stop_requested:
+                break
+            if self._is_parallel_read(tool_calls[i]):
+                j = i
+                run: list[dict[str, str]] = []
+                while j < len(tool_calls) and self._is_parallel_read(tool_calls[j]):
+                    run.append(tool_calls[j])
+                    j += 1
+                if len(run) >= 2:
+                    await self._handle_parallel_reads(task, agent, run)
+                else:
+                    await self._handle_tool_call(task, agent, run[0])
+                i = j
+                continue
+            await self._handle_tool_call(task, agent, tool_calls[i])
+            i += 1
+
+    async def _handle_parallel_reads(self, task: dict[str, Any], agent: Agent, calls: list[dict[str, str]]) -> None:
+        rt = self.rt
+        db = rt.db
+        task_id = self.task_id
+        settings = rt.settings
+        ctx = rt.tool_context(task)
+        prepared: list[dict[str, Any]] = []
+        for tc in calls:
+            name, args, parse_err, notes = self._prepare_call(tc)
+            rt.emit(task_id, "tool.started", {"tool_call_id": tc["id"], "name": name, "args": {} if parse_err else args}, persist=False)
+            prepared.append({"tc": tc, "name": name, "args": args, "parse_err": parse_err, "notes": notes, "pre": None, "res": None, "sig": ""})
+        runnable: list[dict[str, Any]] = []
+        for p in prepared:
+            name = p["name"]
+            args = p["args"]
+            if p["parse_err"]:
+                p["pre"] = (False, f"Tool call rejected: {p['parse_err']}. Provide a JSON object matching the tool schema.", {})
+            elif name not in BUILTIN_TOOL_NAMES:
+                p["pre"] = (False, f"Unknown tool `{name}`. Only the tools in your tool definitions can be called directly. "
+                                   "For MCP servers and custom tools use the `salfa` CLI: `salfa tool list` then `salfa tool call <name> '<json>'`.", {})
+            elif name in WEB_TOOL_NAMES and not settings.web.enabled:
+                p["pre"] = (False, "Web access is disabled — enable it in Settings → Agent & compaction → Web access (web.enabled).", {})
+            elif not agent.allows_tool(name):
+                p["pre"] = (False, f"Tool `{name}` is not enabled for agent '{agent.name}'.", {})
+            else:
+                sig = self._tool_sig(name, args)
+                p["sig"] = sig
+                blocked = self._guardrail_block(name, sig)
+                if blocked:
+                    self._count_blocked(sig)
+                    p["pre"] = (False, blocked, {"guardrail": True})
+                else:
+                    runnable.append(p)
+
+        async def _exec(p: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return await execute_builtin(ctx, p["name"], p["args"])
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "content": f"Tool `{p['name']}` failed unexpectedly: {exc}", "meta": {}}
+
+        if runnable:
+            results = await asyncio.gather(*[_exec(p) for p in runnable], return_exceptions=False)
+            for p, res in zip(runnable, results):
+                p["res"] = res
+
+        for p in prepared:
+            tc = p["tc"]
+            name = p["name"]
+            if p["pre"] is not None:
+                ok, content, meta = p["pre"]
+            else:
+                res = p["res"] or {"ok": False, "content": "Tool did not run.", "meta": {}}
+                ok = bool(res.get("ok"))
+                content_base = res.get("content") or ""
+                content = content_base
+                meta = dict(res.get("meta") or {})
+                sig = p["sig"]
+                st = self._tool_stats.get(sig)
+                if st and st.get("same", 0) >= 2:
+                    content += (
+                        f"\n\n[Note: identical call repeated {st['same'] + 1} times with the same result. "
+                        "If you are stuck in a loop, change your approach.]"
+                    )
+                m = db.add_message(
+                    task_id, "tool", self._with_notes(content, p["notes"]), tool_call_id=tc["id"], tool_name=name,
+                    meta={"ok": ok, **meta}, epoch=task.get("prompt_epoch"),
+                )
+                rt.emit(task_id, "message.completed", {"message": m})
+                self._note_tool_result(name, sig, content_base, ok, meta)
+                continue
+            m = db.add_message(
+                task_id, "tool", self._with_notes(content, p["notes"]), tool_call_id=tc["id"], tool_name=name,
+                meta={"ok": ok, **meta}, epoch=task.get("prompt_epoch"),
+            )
+            rt.emit(task_id, "message.completed", {"message": m})
 
     # ------------------------------------------------------------------
     # workflow progress (workflow_complete tool)
@@ -381,25 +765,17 @@ class TaskSession:
         db = rt.db
         task_id = self.task_id
         settings = rt.settings
-        name = tc["name"]
+        name, args, parse_err, notes = self._prepare_call(tc)
         tool_call_id = tc["id"]
-        raw_args = tc.get("arguments") or "{}"
-        args: dict[str, Any] = {}
-        parse_err: str | None = None
-        try:
-            parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-            if not isinstance(parsed, dict):
-                raise ValueError("arguments must be a JSON object")
-            args = parsed
-        except Exception as exc:  # noqa: BLE001
-            parse_err = f"invalid JSON arguments: {exc}"
 
         rt.emit(task_id, "tool.started", {"tool_call_id": tool_call_id, "name": name, "args": args if not parse_err else {}}, persist=False)
 
         async def finish(ok: bool, content: str, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+            meta_dict = dict(meta or {})
+            self._verification_ledger(name, args, ok, meta_dict)
             m = db.add_message(
-                task_id, "tool", content, tool_call_id=tool_call_id, tool_name=name,
-                meta={"ok": ok, **(meta or {})}, epoch=task.get("prompt_epoch"),
+                task_id, "tool", self._with_notes(content, notes), tool_call_id=tool_call_id, tool_name=name,
+                meta={"ok": ok, **meta_dict}, epoch=task.get("prompt_epoch"),
             )
             rt.emit(task_id, "message.completed", {"message": m})
             return m
@@ -472,10 +848,27 @@ class TaskSession:
                     except Exception:  # noqa: BLE001
                         logger.warning("could not persist approval rule")
 
+        sig = self._tool_sig(name, args)
+        blocked = self._guardrail_block(name, sig)
+        if blocked:
+            self._count_blocked(sig)
+            await finish(False, blocked, {"guardrail": True})
+            return
+
         ctx = rt.tool_context(task)
         result = await execute_builtin(ctx, name, args)
         meta = dict(result.get("meta") or {})
-        await finish(bool(result.get("ok")), result.get("content") or "", meta)
+        ok = bool(result.get("ok"))
+        content_base = result.get("content") or ""
+        content_out = content_base
+        st = self._tool_stats.get(sig)
+        if st and st.get("same", 0) >= 2:
+            content_out += (
+                f"\n\n[Note: identical call repeated {st['same'] + 1} times with the same result. "
+                "If you are stuck in a loop, change your approach.]"
+            )
+        await finish(ok, content_out, meta)
+        self._note_tool_result(name, sig, content_base, ok, meta)
         if name in ("write_file", "edit_file", "shell"):
             await asyncio.to_thread(rt.emit_files_changed, task_id)
         elif name == "memory":
@@ -1365,6 +1758,7 @@ class Runtime:
             token=self.token,
             bin_dir=self.paths.bin_dir,
             salfa_home=self.paths.home,
+            spill_dir=self.paths.home / "cache" / "tool-output" / task["id"],
         )
 
     async def tool_catalog(self, agent: Agent | None, *, discover: bool = True) -> list[dict[str, Any]]:

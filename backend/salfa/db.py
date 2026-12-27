@@ -365,6 +365,13 @@ class Database:
     def delete_message(self, task_id: str, seq: int) -> None:
         self._exec("DELETE FROM messages WHERE task_id = ? AND seq = ?", (task_id, seq))
 
+    def append_message_content(self, task_id: str, seq: int, suffix: str) -> None:
+        """Append text to an existing message (used for the step-budget checkpoint notice)."""
+        self._exec(
+            "UPDATE messages SET content = COALESCE(content, '') || ? WHERE task_id = ? AND seq = ?",
+            (suffix, task_id, seq),
+        )
+
     def last_active_message(self, task_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM messages WHERE task_id = ? AND active = 1 ORDER BY seq DESC LIMIT 1", (task_id,))
         return _row(row, _MESSAGE_JSON_FIELDS)

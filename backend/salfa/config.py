@@ -90,7 +90,7 @@ class CompactionSettings(_Model):
 
 class ShellSettings(_Model):
     timeout_s: int = 120
-    max_output_chars: int = 60_000
+    max_output_chars: int = 30_000
 
 
 class WebSettings(_Model):
@@ -113,6 +113,9 @@ class AgentSettings(_Model):
     reasoning_effort: str | None = None  # off|low|high|max|None(provider default)
     approval_mode: Literal["ask", "auto", "yolo"] = "auto"
     send_mode: Literal["queue", "steer"] = "queue"
+    # After editing code, a turn that ends without a fresh passing test/build/lint run gets one
+    # reminder to verify before finishing (see TaskSession._maybe_verify_nudge).
+    verify_nudge: bool = True
     compaction: CompactionSettings = Field(default_factory=CompactionSettings)
     shell: ShellSettings = Field(default_factory=ShellSettings)
 

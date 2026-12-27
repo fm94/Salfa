@@ -136,11 +136,29 @@ class MockClient:
         burst = False      # mock:burst  → deliver the whole answer as ONE text chunk (UI smooth-stream test)
         inline_chunk = 10  # chunk size for text deltas
         tool_calls: list[dict[str, Any]] = []
+        finish_override: str | None = None  # mock:length / mock:empty testing hooks
         last_user = _last_user_text(req.messages)
         last = req.messages[-1] if req.messages else {"role": "user", "content": ""}
+        user_texts = [(m.get("content") or "") for m in req.messages if m.get("role") == "user"]
+        always_length = any(c.startswith("mock:always_length") for c in user_texts)
+        always_empty = any(c.startswith("mock:always_empty") for c in user_texts)
+        shell_dirs = [c[len("mock:always_shell ") :].strip() for c in user_texts if c.startswith("mock:always_shell ")]
+        read_dirs = [c[len("mock:always_read ") :].strip() for c in user_texts if c.startswith("mock:always_read ")]
 
         if "[reflection]" in (req.system or ""):
             text = _reflection_json(req)
+        elif "[compaction]" in (req.system or ""):
+            # structured checkpoint template (see agent/compact.py COMPACT_SYSTEM)
+            text = (
+                "## Objective\n- Continue the task from the compacted earlier turns.\n\n"
+                "## Requirements\n- (none)\n\n"
+                "## Decisions\n- (none)\n\n"
+                "## Work State\n### Completed\n- earlier turns summarized\n### Active\n- continue the task\n### Blocked\n- (none)\n\n"
+                "## Next Move\n1. Continue with the latest user request.\n\n"
+                "## Errors & Fixes\n- (none)\n\n"
+                "## Relevant Files\n- (none)\n\n"
+                "## Important Context\n- mock checkpoint summary"
+            )
         elif "[skill-creator]" in (req.system or ""):
             seed = re.sub(r"\s+", " ", last_user).strip()
             slug = re.sub(r"[^a-z0-9]+", "-", seed.lower()).strip("-")[:32] or "new-skill"
@@ -161,6 +179,42 @@ class MockClient:
         elif req.purpose == "title":
             raw = re.sub(r"\s+", " ", last_user).strip()
             text = "Mock: " + (raw[:36] + ("…" if len(raw) > 36 else "") if raw else "New task")
+        elif shell_dirs:
+            # loop tests: keep issuing the same shell call while tools are offered; during the
+            # tool-free wrap-up step (tools=[]) answer with text instead
+            if req.tools:
+                tool_calls = [{"id": new_id("call", 4), "name": "shell", "arguments": dumps({"command": shell_dirs[0]})}]
+            else:
+                text = "Step budget wrap-up: work summarized without tools."
+        elif read_dirs:
+            if req.tools:
+                tool_calls = [{"id": new_id("call", 4), "name": "read_file", "arguments": dumps({"path": read_dirs[0]})}]
+            else:
+                text = "Step budget wrap-up: work summarized without tools."
+        elif always_length:
+            text = "This answer was cut off by the output limit"
+            finish_override = "length"
+        elif always_empty:
+            text = ""
+        elif last.get("role") == "user" and last_user.startswith("mock:reads "):
+            paths = [p.strip() for p in last_user[len("mock:reads ") :].split("|") if p.strip()]
+            tool_calls = [
+                {"id": new_id("call", 4), "name": "read_file", "arguments": dumps({"path": p})}
+                for p in paths
+            ]
+        elif last.get("role") == "user" and last_user.startswith("mock:length "):
+            text = last_user[len("mock:length ") :].strip() or "partial answer"
+            finish_override = "length"
+        elif last.get("role") == "user" and last_user.startswith("mock:empty"):
+            text = ""
+        elif last.get("role") == "user" and last_user.startswith("mock:verifyflow "):
+            path = last_user[len("mock:verifyflow ") :].strip() or "flow.py"
+            tool_calls = [{"id": new_id("call", 4), "name": "write_file", "arguments": dumps({"path": path, "content": "value = 1\n"})}]
+        elif last_user.startswith("mock:verifyflow ") and last.get("role") == "tool":
+            if last.get("tool_name") == "write_file":
+                tool_calls = [{"id": new_id("call", 4), "name": "shell", "arguments": dumps({"command": "python3 -m compileall -q ."})}]
+            else:
+                text = "Implemented and verified."
         elif last.get("role") == "tool":
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
             text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"
@@ -215,6 +269,8 @@ class MockClient:
             yield {"type": "done", "finish_reason": "stop", "usage": _mock_usage(req, text), "tool_calls": [], "text": text, "reasoning": ""}
             return
         else:
+            # the continuation nudge becomes the newest user message; the always_* flags above
+            # are computed over the whole transcript so they still match
             clean = last_user.strip()
             text = "Mock reply: " + (clean[:500] if clean else "(empty)")
 
@@ -254,7 +310,7 @@ class MockClient:
 
         yield {
             "type": "done",
-            "finish_reason": "stop",
+            "finish_reason": finish_override or "stop",
             "usage": _mock_usage(req, text),
             "tool_calls": [],
             "text": text,

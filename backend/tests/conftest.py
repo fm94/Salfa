@@ -47,7 +47,9 @@ def build_runtime(home: Path, *, extra: dict[str, Any] | None = None, with_mock:
     sm = SettingsManager(paths)
     sm.load()
     patch: dict[str, Any] = {
-        "agent": {"approval_mode": "yolo", "shell": {"timeout_s": 20}},
+        # verify_nudge is off in the mock fixtures so existing turn-shape tests stay exact; the
+        # dedicated nudge tests enable it explicitly.
+        "agent": {"approval_mode": "yolo", "shell": {"timeout_s": 20}, "verify_nudge": False},
         "learning": {"mode": "off"},
     }
     if with_mock:
