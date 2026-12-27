@@ -770,3 +770,196 @@ test('workflow tab: the node editor modal edits label and stage (default workflo
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByTestId('wf-stage-instructions')).toHaveCount(0);
 });
+
+test('files tab: several files open as tabs; the tree follows and highlights the active file', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E file tabs');
+  await page.getByTestId('tab-files').click();
+  // open README.md from the tree, then src/math.js
+  await page.locator('[data-testid="tree-file"][data-path="README.md"]').click();
+  await expect(page.locator('.files__view-head')).toContainText('README.md');
+  await page.locator('[data-testid="tree-dir"][data-path="src"]').click();
+  await page.locator('[data-testid="tree-file"][data-path="src/math.js"]').click();
+  await expect(page.locator('.files__view-head')).toContainText('src/math.js');
+
+  // two tabs, the second one active
+  const tabs = page.getByTestId('file-tab');
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(0)).toContainText('README.md');
+  await expect(tabs.nth(1)).toContainText('math.js');
+  await expect(tabs.nth(1)).toHaveAttribute('data-active', '1');
+  await expect(tabs.nth(0)).toHaveAttribute('data-active', '0');
+
+  // the tree highlights the active (nested) file and keeps its folder expanded
+  const mathRow = page.locator('[data-testid="tree-file"][data-path="src/math.js"]');
+  await expect(mathRow).toBeVisible();
+  await expect(mathRow).toHaveAttribute('data-active', '1');
+  await expect(mathRow).toHaveClass(/is-active/);
+  await expect(page.locator('[data-testid="tree-file"][data-path="README.md"]')).toHaveAttribute('data-active', '0');
+
+  // switching tabs swaps the editor content and the tree highlight (tree stays visible)
+  await tabs.nth(0).click();
+  await expect(page.locator('.files__view-head')).toContainText('README.md');
+  await expect(page.locator('.cm-content')).toContainText('# E2E Repo');
+  await expect(page.locator('[data-testid="tree-file"][data-path="README.md"]')).toHaveAttribute('data-active', '1');
+  await expect(page.locator('.files__tree')).toBeVisible();
+
+  // an unsaved edit stays attached to its tab (dirty dot) and comes back when the tab is re-activated
+  await page.locator('.cm-line').first().click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('draft ');
+  await expect(page.getByTestId('unsaved-badge')).toBeVisible();
+  await expect(tabs.nth(0).getByTestId('file-tab-dirty')).toBeVisible();
+  await tabs.nth(1).click();
+  await expect(page.locator('.files__view-head')).toContainText('src/math.js');
+  await expect(page.getByTestId('unsaved-badge')).toHaveCount(0);
+  await tabs.nth(0).click();
+  await expect(page.getByTestId('unsaved-badge')).toBeVisible();
+  await expect(page.locator('.cm-content')).toContainText('draft');
+  await page.getByTestId('revert-file').click();
+  await expect(page.getByTestId('unsaved-badge')).toHaveCount(0);
+
+  // closing the active tab activates its neighbour; closing the last tab shows the empty state
+  await tabs.nth(0).getByTestId('file-tab-close').click();
+  await expect(page.getByTestId('file-tab')).toHaveCount(1);
+  await expect(page.locator('.files__view-head')).toContainText('src/math.js');
+  await expect(page.locator('.files__view-head')).toHaveCount(1);
+  await page.getByTestId('file-tab').nth(0).getByTestId('file-tab-close').click();
+  await expect(page.getByTestId('file-tab')).toHaveCount(0);
+  await expect(page.locator('.files__view-head')).toHaveCount(0);
+  await expect(page.locator('.empty-state, .empty')).toBeVisible();
+});
+
+test('files tab: opening a nested file via quick open expands the tree to it', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E reveal in tree');
+  await page.keyboard.press('Control+Shift+P');
+  await page.getByTestId('quick-open-input').fill('math');
+  await expect(page.getByTestId('quick-open-row').first()).toHaveAttribute('data-path', 'src/math.js');
+  await page.getByTestId('quick-open-input').press('Enter');
+  await expect(page.locator('.files__view-head')).toContainText('src/math.js');
+  const row = page.locator('[data-testid="tree-file"][data-path="src/math.js"]');
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute('data-active', '1');
+  await expect(row).toHaveClass(/is-active/);
+  await expect(page.locator('[data-testid="tree-dir"][data-path="src"]')).toContainText('src');
+});
+
+test('chat transcript detail: Everything / Answers + thinking / Answers only', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E transcript detail');
+  // turn 1: a tool step (memory, no approval needed) followed by the final answer
+  await send(page, 'mock:memory e2e transcript note');
+  await expect(page.locator('.chat__inner')).toContainText('Done — memory');
+  // turn 2: a reply with a collapsed reasoning block
+  await send(page, 'mock:burst mock:reason Short final answer.');
+  await expect(page.locator('.chat__inner')).toContainText('Short final answer.');
+
+  // Everything (default): tool card + reasoning block, nothing collapsed
+  await expect(page.getByTestId('tool-card')).toHaveCount(1);
+  await expect(page.getByTestId('reasoning-block').first()).toBeVisible();
+  await expect(page.getByTestId('steps-hidden')).toHaveCount(0);
+
+  // Answers + thinking: the tool-driving step collapses into one marker; thinking stays
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-appearance').click();
+  await page.getByTestId('chat-detail-thinking').click();
+  await expect(page.getByTestId('chat-detail-current')).toContainText('Answers + thinking');
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/chat_detail: thinking/);
+  await page.locator('.task-item', { hasText: 'E2E transcript detail' }).click();
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
+  await expect(page.getByTestId('steps-hidden')).toHaveCount(1);
+  await expect(page.getByTestId('steps-hidden')).toContainText('1 step hidden');
+  await expect(page.getByTestId('steps-hidden')).toContainText('memory');
+  await expect(page.getByTestId('reasoning-block').first()).toBeVisible();
+  await expect(page.locator('.chat__inner')).toContainText('Short final answer.');
+  await expect(page.locator('.chat__inner')).toContainText('Done — memory');
+
+  // Answers only: thinking is hidden too
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-appearance').click();
+  await page.getByTestId('chat-detail-answer').click();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/chat_detail: answer/);
+  await page.locator('.task-item', { hasText: 'E2E transcript detail' }).click();
+  await expect(page.getByTestId('reasoning-block')).toHaveCount(0);
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
+  await expect(page.getByTestId('steps-hidden')).toHaveCount(1);
+  await expect(page.locator('.chat__inner')).toContainText('Short final answer.');
+  await expect(page.locator('.chat__inner')).toContainText('Done — memory');
+
+  // restore the default for the following specs
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-appearance').click();
+  await page.getByTestId('chat-detail-everything').click();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/chat_detail: everything/);
+});
+
+test('quick chats: Debug tab while capture is on, and the delete dialog says quick chat', async ({ page }) => {
+  await boot(page);
+  // turn capture on
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await page.getByTestId('debug-enabled').click();
+  await page.getByTestId('save-debug-settings').click();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/debug:\s*\n\s+enabled: true/);
+
+  await page.getByTestId('quick-chat').click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  // quick chats get Chat + Debug tabs (no Files/Changes/Review/Workflow)
+  await expect(page.getByTestId('tab-chat')).toBeVisible();
+  await expect(page.getByTestId('tab-debug')).toBeVisible();
+  await expect(page.getByTestId('tab-files')).toHaveCount(0);
+  await send(page, 'hello debug quick');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello debug quick');
+  await page.getByTestId('tab-debug').click();
+  await expect(page.getByTestId('debug-tab')).toBeVisible();
+  const quickMain = page.locator('[data-testid="debug-entry"][data-purpose="main"]').last();
+  await expect(quickMain).toBeVisible();
+  await quickMain.click();
+  await expect(page.getByTestId('debug-json')).toContainText('hello debug quick');
+  await expect(page.getByTestId('debug-json')).toContainText('web_search');
+  await page.getByTestId('tab-chat').click();
+
+  // delete flow wording for quick chats
+  const item = page.locator('[data-testid=task-item][data-kind=quick]').first();
+  await item.hover();
+  await item.getByTestId('delete-quick-chat').click();
+  const modal = page.locator('.modal');
+  await expect(modal).toContainText('Delete this quick chat?');
+  await expect(modal).toContainText('Nothing on disk is touched');
+  await expect(modal.getByTestId('confirm-delete')).toHaveText('Delete quick chat');
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+
+  // a regular task still says task
+  const taskItem = page.locator('[data-testid=task-item][data-kind=task]').first();
+  await taskItem.hover();
+  await taskItem.getByTestId('delete-task').click();
+  await expect(page.locator('.modal')).toContainText('Delete this task?');
+  await expect(page.locator('.modal').getByTestId('confirm-delete')).toHaveText('Delete task');
+  await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
+
+  // capture off again
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await page.getByTestId('debug-enabled').click();
+  await page.getByTestId('save-debug-settings').click();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/debug:\s*\n\s+enabled: false/);
+});
+
+test('provider presets: CommandCode carries the ZDR header; DeepSeek endpoint preset removed', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-providers').click();
+  await page.getByTestId('add-provider').click();
+  await expect(page.locator('[data-testid="preset-card"][data-preset="deepseek"]')).toHaveCount(0);
+  const cc = page.locator('[data-testid="preset-card"][data-preset="commandcode"]');
+  await expect(cc).toContainText('x-cmd-zdr');
+  await cc.click();
+  // the Extra headers textarea is prefilled with the ZDR header (default for new CommandCode providers)
+  await expect(page.getByTestId('provider-base-url')).toHaveValue('https://api.commandcode.ai/provider/v1');
+  const heads = await page.locator('.modal textarea').evaluateAll((els) => els.map((e) => (e as HTMLTextAreaElement).value));
+  expect(heads.some((v) => v.includes('"x-cmd-zdr"') && v.includes('"1"'))).toBe(true);
+  await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('provider-base-url')).toHaveCount(0);
+});
