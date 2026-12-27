@@ -5,15 +5,15 @@ from __future__ import annotations
 from typing import Any
 
 # Tools that never need approval and are auto-allowed in every mode.
-SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory", "workflow_complete", "web_search", "web_extract"}
+SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_complete", "web_search", "web_extract"}
 # Tools that only read state (no side effects on the machine or project).
-READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}
+READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}
 
 # Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
 WEB_TOOL_NAMES = {"web_search", "web_extract"}
 
 BUILTIN_TOOL_NAMES = [
-    "shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view",
+    "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
     "web_search", "web_extract",
 ]
 
@@ -30,19 +30,26 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
         "shell",
         (
             "Run a shell command in the working directory (bash on Linux/macOS, PowerShell on Windows). "
-            "Non-interactive; use it for exploration, builds, tests, git and anything without a dedicated tool. "
-            "Large output is truncated. The `salfa` CLI is on PATH for extra tools: "
-            "`salfa tool list`, `salfa tool schema <name>`, `salfa tool call <name> '<json args>'`."
+            "Non-interactive; use it for builds, tests, git and anything without a dedicated tool — prefer "
+            "read_file/grep/glob over cat/grep/find. Output is capped (head+tail) and the full text is saved "
+            "to a file named in the note; prefer filtering output yourself when it is large. cwd/env changes "
+            "do not persist between calls — pass workdir or chain with &&. The `salfa` CLI is on PATH for extra "
+            "tools: `salfa tool list`, `salfa tool schema <name>`, `salfa tool call <name> '<json args>'`."
         ),
         {
             "command": {"type": "string", "description": "The command to run."},
             "timeout_ms": {"type": "integer", "description": "Optional timeout in milliseconds (max 600000)."},
+            "workdir": {"type": "string", "description": "Optional working directory (relative to the task working directory, inside the workspace)."},
         },
         ["command"],
     ),
     _fn(
         "read_file",
-        "Read a text file relative to the working directory. Returns numbered lines. Use start_line/end_line for large files.",
+        (
+            "Read a text file (or a line range). Returns numbered lines `N<TAB>content` — the number prefix is "
+            "not part of the file, never include it in edit_file. Large files are paged: the footer names the "
+            "next start_line. Missing paths suggest close matches."
+        ),
         {
             "path": {"type": "string", "description": "File path (relative to the working directory, or absolute inside it)."},
             "start_line": {"type": "integer", "description": "First line to read (1-based, optional)."},
@@ -61,14 +68,49 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
     ),
     _fn(
         "edit_file",
-        "Replace an exact text snippet in a file. old_string must match exactly once unless replace_all is true. Read the file first.",
+        (
+            "Replace text in a file: old_string must identify a UNIQUE location (add context, or set replace_all). "
+            "Read the file first and copy its exact text, without read_file's `N<TAB>` prefixes. If the exact match "
+            "fails it retries ignoring typographic quotes/dashes, CRLF and trailing whitespace; a miss returns the "
+            "closest lines. After two failed edits on the same region, rewrite the function or file with write_file."
+        ),
         {
             "path": {"type": "string", "description": "File path relative to the working directory."},
-            "old_string": {"type": "string", "description": "Exact text to find."},
+            "old_string": {"type": "string", "description": "Text to find (exact, unique)."},
             "new_string": {"type": "string", "description": "Replacement text."},
             "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)."},
         },
         ["path", "old_string", "new_string"],
+    ),
+    _fn(
+        "grep",
+        (
+            "Search file contents (Python regex by default, or a literal string) and return matching paths with "
+            "line numbers and line previews. Much cheaper than shell grep for code search; skips .git, node_modules, "
+            "virtualenvs and binaries. Narrow with `path` or `include`."
+        ),
+        {
+            "pattern": {"type": "string", "description": "Regex (e.g. `def\\s+foo` or `TODO`) or literal text."},
+            "path": {"type": "string", "description": "Directory or file to search (default: the working directory)."},
+            "include": {"type": "string", "description": "Optional filename glob, e.g. `*.py` or `*.{ts,tsx}`."},
+            "literal": {"type": "boolean", "description": "Treat pattern as literal text instead of regex."},
+            "case_sensitive": {"type": "boolean", "description": "Case-sensitive search (default true)."},
+            "limit": {"type": "integer", "description": "Max matches to return (default 100, max 500)."},
+        },
+        ["pattern"],
+    ),
+    _fn(
+        "glob",
+        (
+            "Find files by glob pattern, e.g. `**/*.py`, `src/**/*.ts`, `*_test.go`. Returns relative paths; "
+            "skips .git, node_modules and virtualenvs. Use it instead of shell find."
+        ),
+        {
+            "pattern": {"type": "string", "description": "Glob pattern (`**` matches directories)."},
+            "path": {"type": "string", "description": "Directory to search from (default: the working directory)."},
+            "limit": {"type": "integer", "description": "Max paths to return (default 100, max 500)."},
+        },
+        ["pattern"],
     ),
     _fn(
         "ask_user",

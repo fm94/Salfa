@@ -1,26 +1,41 @@
-"""Built-in tool execution: shell, file read/write/edit, memory, skill_view."""
+"""Built-in tool execution: shell, file read/write/edit, grep/glob, memory, skill_view."""
 
 from __future__ import annotations
 
 import asyncio
+import difflib
+import fnmatch
 import json
 import os
+import re
 import signal
 import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..config import Settings
 from ..memory.store import MemoryStore
 from ..skills.store import SkillStore
-from ..util import ensure_within, truncate_text
+from ..util import ensure_within
 from ..web import WebError, web_extract as web_extract_pages, web_search as web_search_pages
+from .output import MAX_BYTES, MAX_LINES, limit_output
 
 MAX_READ_LINES = 2000
-MAX_READ_CHARS = 80_000
+MAX_READ_BYTES = MAX_BYTES  # 50 KiB per read page (same budget as every other tool result)
 BINARY_SNIFF = 8192
+MAX_LINE_PREVIEW = 2000  # a single longer line is shown as a clipped excerpt
+TAIL_LINES = 100          # offset past the end / negative offset → last lines
+SEARCH_LIMIT_DEFAULT = 100
+SEARCH_LIMIT_MAX = 500
+SEARCH_SKIP_DIRS = {
+    ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache",
+    ".pytest_cache", ".ruff_cache", ".tox", "dist", "build", ".next", ".turbo", ".cache",
+    "target", ".idea", ".vscode", "coverage", ".svelte-kit",
+}
+SEARCH_MAX_FILE_BYTES = 2 * 1024 * 1024
+SEARCH_MAX_FILES = 20_000
 
 
 @dataclass
@@ -35,6 +50,7 @@ class ToolContext:
     bin_dir: Path | None = None
     salfa_home: Path | None = None
     extra_env: dict[str, str] = field(default_factory=dict)
+    spill_dir: Path | None = None  # where truncated tool outputs are saved in full
 
     def skill_disabled(self) -> list[str]:
         return list(self.settings.skills.disabled)
@@ -52,8 +68,26 @@ def _ok(content: str, **meta: Any) -> dict[str, Any]:
 # shell
 # ---------------------------------------------------------------------------
 
+# Non-interactive defaults: keep pagers, progress bars and credential prompts from hanging a tool
+# call (mini-swe-agent ships the same set for its benchmarks).
+NONINTERACTIVE_ENV = {
+    "PAGER": "cat",
+    "GIT_PAGER": "cat",
+    "MANPAGER": "cat",
+    "LESS": "-R",
+    "PIP_PROGRESS_BAR": "off",
+    "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    "TQDM_DISABLE": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_EDITOR": "true",
+    "NO_COLOR": "1",
+}
+
+
 def build_shell_env(ctx: ToolContext) -> dict[str, str]:
     env = dict(os.environ)
+    for key, value in NONINTERACTIVE_ENV.items():
+        env.setdefault(key, value)
     env.update(ctx.extra_env)
     if ctx.salfa_home:
         env["SALFA_HOME"] = str(ctx.salfa_home)
@@ -78,10 +112,30 @@ def _shell_argv(command: str) -> list[str]:
     return ["/bin/sh", "-lc", command]
 
 
+def _shell_cwd(ctx: ToolContext, args: dict[str, Any]) -> Path | str:
+    raw = args.get("workdir")
+    if raw is None or raw == "":
+        return ctx.workdir
+    if not isinstance(raw, str):
+        return "workdir must be a string"
+    try:
+        target = ensure_within(ctx.workdir, Path(raw.strip()))
+    except ValueError as exc:
+        return str(exc)
+    if not target.exists():
+        return f"workdir not found: {raw}"
+    if not target.is_dir():
+        return f"workdir is not a directory: {raw}"
+    return target
+
+
 async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     command = args.get("command")
     if not isinstance(command, str) or not command.strip():
         return _err("shell requires a non-empty `command` string")
+    cwd = _shell_cwd(ctx, args)
+    if isinstance(cwd, str):
+        return _err(cwd)
     timeout_s = float(ctx.settings.agent.shell.timeout_s or 120)
     if args.get("timeout_ms"):
         try:
@@ -91,7 +145,7 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
     proc = await asyncio.create_subprocess_exec(
         *_shell_argv(command),
-        cwd=str(ctx.workdir),
+        cwd=str(cwd),
         env=build_shell_env(ctx),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -117,30 +171,28 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     stdout = (out or b"").decode("utf-8", errors="replace")
     stderr = (err or b"").decode("utf-8", errors="replace")
     duration_ms = int((time.time() - started) * 1000)
-    limit = int(ctx.settings.agent.shell.max_output_chars or 60_000)
     parts: list[str] = []
-    truncated = False
     if stdout:
-        s, t = truncate_text(stdout, limit)
-        truncated = truncated or t
-        parts.append(s.rstrip("\n"))
+        parts.append(stdout.rstrip("\n"))
     if stderr:
-        s, t = truncate_text(stderr, max(4000, limit // 3))
-        truncated = truncated or t
-        parts.append(("stderr:\n" if stdout else "") + s.rstrip("\n"))
+        parts.append(("stderr:\n" if stdout else "") + stderr.rstrip("\n"))
     body = "\n".join(parts) if parts else "(no output)"
+    limit = int(ctx.settings.agent.shell.max_output_chars or 30_000)
+    capped = limit_output(body, max_lines=MAX_LINES, max_bytes=limit, spill_dir=ctx.spill_dir, label="shell")
     exit_code = proc.returncode if proc.returncode is not None else -1
     if timed_out:
-        head = f"Command timed out after {int(timeout_s)}s and was killed."
+        head = f"Command timed out after {int(timeout_s)}s and was killed (partial output below)."
+        content = f"{head}\n{capped.text}"
         return {
             "ok": False,
-            "content": f"{head}\n{body}",
-            "meta": {"exit_code": None, "duration_ms": duration_ms, "timeout": True, "truncated": truncated},
+            "content": content,
+            "meta": {"exit_code": None, "duration_ms": duration_ms, "timeout": True, **capped.meta()},
         }
+    content = f"exit_code: {exit_code}\n{capped.text}"
     return {
         "ok": True,
-        "content": f"exit_code: {exit_code}\n{body}",
-        "meta": {"exit_code": exit_code, "duration_ms": duration_ms, "truncated": truncated},
+        "content": content,
+        "meta": {"exit_code": exit_code, "duration_ms": duration_ms, "cwd": str(cwd), **capped.meta()},
     }
 
 
@@ -164,42 +216,111 @@ def _is_binary(raw: bytes) -> bool:
     return b"\x00" in raw[:BINARY_SNIFF]
 
 
-def read_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    resolved = _resolve(ctx, args.get("path"), must_exist=True)
-    if isinstance(resolved, str):
-        return _err(resolved)
-    if resolved.is_dir():
-        return _err(f"{args.get('path')} is a directory — use shell (ls) to list folders")
+def _suggest_path(target: Path, raw: str) -> str:
+    """'Did you mean' hint for a missing path (cheap difflib over the parent directory)."""
     try:
-        raw = resolved.read_bytes()
+        parent = target.parent if target.parent.exists() else None
+        if parent is None:
+            return ""
+        names = [p.name + ("/" if p.is_dir() else "") for p in parent.iterdir()]
+    except OSError:
+        return ""
+    matches = difflib.get_close_matches(target.name, [n.rstrip("/") for n in names], n=3, cutoff=0.55)
+    if not matches:
+        return ""
+    return " Did you mean: " + ", ".join(matches) + "?"
+
+
+def _int_arg(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def read_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    raw_path = args.get("path")
+    target = _resolve(ctx, raw_path, must_exist=False)
+    if isinstance(target, str):
+        # missing file? add a suggestion before returning the error
+        if raw_path and "not found" in target:
+            try:
+                cand = ensure_within(ctx.workdir, Path(str(raw_path).strip()))
+                hint = _suggest_path(cand, str(raw_path))
+                if hint:
+                    return _err(f"{target}.{hint}")
+            except ValueError:
+                pass
+        return _err(target)
+    if not target.exists():
+        msg = f"file not found: {raw_path}.{_suggest_path(target, str(raw_path))}"
+        return _err(msg)
+    if target.is_dir():
+        return _err(f"{raw_path} is a directory — use shell (ls) to list folders, or glob to find files")
+    try:
+        raw = target.read_bytes()
     except OSError as exc:
-        return _err(f"could not read {args.get('path')}: {exc}")
+        return _err(f"could not read {raw_path}: {exc}")
     if _is_binary(raw):
-        return _err(f"{args.get('path')} looks like a binary file ({len(raw)} bytes)")
+        return _err(f"{raw_path} looks like a binary file ({len(raw)} bytes)")
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
     total = len(lines)
+    rel = str(target.relative_to(ctx.workdir.resolve()))
+    if total == 0:
+        return _ok(f"Read file {rel}, 0 lines (empty file)", path=rel, total_lines=0)
 
-    def _int(value: Any, default: int) -> int:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return default
-
-    start = max(1, _int(args.get("start_line"), 1))
-    end = _int(args.get("end_line"), total) if args.get("end_line") else total
-    end = min(total, max(end, start))
+    # start/end aliases: offset/limit (OpenCode style) alongside start_line/end_line
+    has_offset = args.get("offset") is not None
+    start = _int_arg(args.get("offset") if has_offset else args.get("start_line"), 1)
+    if has_offset and start < 0:
+        start = max(1, total - min(_int_arg(args.get("limit"), TAIL_LINES), TAIL_LINES) + 1)
+    limit_arg = args.get("limit") if args.get("limit") is not None else None
+    if args.get("end_line") is not None:
+        end = _int_arg(args.get("end_line"), total)
+    elif limit_arg is not None:
+        end = start + max(0, _int_arg(limit_arg, MAX_READ_LINES)) - 1
+    else:
+        end = total
+    note = ""
     if start > total:
-        return _ok(f"(file has {total} lines; start_line {start} is past the end)")
+        # like OpenCode: an offset past the end returns the tail so the model can recover
+        start = max(1, total - min(TAIL_LINES, total) + 1)
+        end = total
+        note = f"\n(offset was past the end; the file has {total} lines — showing the last {total - start + 1} lines)"
+    start = max(1, start)
+    end = min(total, max(end, start))
     if end - start + 1 > MAX_READ_LINES:
         end = start + MAX_READ_LINES - 1
-    numbered = "\n".join(f"{n}\t{lines[n - 1]}" for n in range(start, end + 1))
-    extra = ""
-    if end < total:
-        extra = f"\n...(showing lines {start}-{end} of {total}; use start_line/end_line for more)"
-    if len(numbered) > MAX_READ_CHARS:
-        numbered = numbered[:MAX_READ_CHARS] + "\n...(truncated — read a smaller line range)"
-    return _ok(f"{args.get('path')} (lines {start}-{end} of {total}):\n{numbered}{extra}", path=str(resolved.relative_to(ctx.workdir.resolve())))
+
+    out_lines: list[str] = []
+    used = 0
+    last_shown = start - 1
+    for n in range(start, end + 1):
+        line = lines[n - 1]
+        prefix = f"{n}\t"
+        if len(line.encode("utf-8", errors="replace")) > MAX_READ_BYTES:
+            excerpt = line[:MAX_LINE_PREVIEW]
+            rendered = f"{prefix}[line {n} is {len(line)} chars; only its first {MAX_LINE_PREVIEW} characters are shown]\n{excerpt}"
+        else:
+            rendered = prefix + line
+        piece_len = len(rendered.encode("utf-8", errors="replace")) + 1
+        if used and used + piece_len > MAX_READ_BYTES:
+            break
+        out_lines.append(rendered)
+        used += piece_len
+        last_shown = n
+    shown_end = last_shown
+    truncated = shown_end < total
+    footer = ""
+    if truncated:
+        footer = f"\n[Output truncated. Continue reading with start_line: {shown_end + 1}]"
+    header = f"Read file {rel}, lines {start}-{shown_end} of {total}"
+    content = header + "\n" + "\n".join(out_lines) + footer + note
+    return _ok(
+        content, path=rel, total_lines=total, start_line=start, end_line=shown_end,
+        next_line=shown_end + 1 if truncated else None, truncated=truncated,
+    )
 
 
 def write_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -222,6 +343,138 @@ def write_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return _ok(f"{'Updated' if existed else 'Created'} {rel} ({len(content)} bytes, {lines} lines)", path=rel, created=not existed, bytes=len(content))
 
 
+# Typographic variants models paste from editors / other harnesses → ASCII.
+_UNICODE_MAP = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+    "\u2013": "-", "\u2014": "-", "\u2212": "-", "\u00a0": " ", "\u2009": " ", "\u202f": " ", "\u200b": "",
+})
+_GUTTER_RE = re.compile(r"^\s*\d+[\t|:] ?")
+
+
+def _norm_unicode(s: str) -> str:
+    return s.translate(_UNICODE_MAP)
+
+
+def _has_gutter(s: str) -> bool:
+    lines = [ln for ln in s.splitlines() if ln.strip()]
+    return bool(lines) and all(_GUTTER_RE.match(ln) for ln in lines)
+
+
+def _strip_gutter(s: str) -> str:
+    out = [(_GUTTER_RE.sub("", ln) if ln.strip() else ln) for ln in s.splitlines()]
+    return "\n".join(out) + ("\n" if s.endswith("\n") else "")
+
+
+def _literal_spans(text: str, needle: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    start = 0
+    while needle:
+        i = text.find(needle, start)
+        if i < 0:
+            break
+        spans.append((i, i + len(needle)))
+        start = i + len(needle)
+    return spans
+
+
+def _line_tier(text: str, old: str, new: str) -> list[tuple[int, int, str]] | None:
+    """Whole-line match ignoring trailing whitespace and typographic variants per line."""
+    old_lines = old.splitlines()
+    if not old_lines:
+        return None
+    n = len(old_lines)
+    old_keys = [_norm_unicode(ln.rstrip()) for ln in old_lines]
+    file_lines = text.splitlines(keepends=True)
+    offsets: list[int] = []
+    pos = 0
+    for fl in file_lines:
+        offsets.append(pos)
+        pos += len(fl)
+    matches: list[tuple[int, int, str]] = []
+    i = 0
+    while i + n <= len(file_lines):
+        window_keys = [_norm_unicode(file_lines[i + k].rstrip("\r\n").rstrip()) for k in range(n)]
+        if window_keys == old_keys:
+            start = offsets[i]
+            end = offsets[i + n - 1] + len(file_lines[i + n - 1])
+            region = text[start:end]
+            eol = "\r\n" if "\r\n" in region else ("\r\n" if "\r\n" in text and "\n" not in text.replace("\r\n", "") else "\n")
+            repl = new.replace("\r\n", "\n")
+            if eol == "\r\n":
+                repl = repl.replace("\n", "\r\n")
+            if region.endswith(("\n", "\r")) and not repl.endswith(("\n", "\r")):
+                repl += eol
+            matches.append((start, end, repl))
+            i += n
+        else:
+            i += 1
+    return matches or None
+
+
+def _locate_edit(text: str, old: str, new: str) -> dict[str, Any] | None:
+    """Find the edit in ``text`` using progressively more forgiving tiers.
+
+    Returns ``{"tier", "matches": [(start, end, replacement)]}`` or None. Tiers:
+    exact → CRLF (LF old_string against a CRLF file) → typographic-normalized → per-line
+    trailing-whitespace → gutter recovery (``N\\t`` prefixes pasted from read_file).
+    """
+    spans = _literal_spans(text, old)
+    if spans:
+        return {"tier": "exact", "matches": [(a, b, new) for a, b in spans]}
+    if "\r\n" in text and "\r" not in old and "\n" in old:
+        alt_old = old.replace("\n", "\r\n")
+        spans = _literal_spans(text, alt_old)
+        if spans:
+            alt_new = new if "\r" in new else new.replace("\n", "\r\n")
+            return {"tier": "crlf", "matches": [(a, b, alt_new) for a, b in spans]}
+    if _norm_unicode(text) != text or _norm_unicode(old) != old:
+        spans = _literal_spans(_norm_unicode(text), _norm_unicode(old))
+        if spans:
+            return {"tier": "unicode", "matches": [(a, b, new) for a, b in spans]}
+    line_matches = _line_tier(text, old, new)
+    if line_matches:
+        return {"tier": "lines", "matches": line_matches}
+    if _has_gutter(old):
+        stripped_old = _strip_gutter(old)
+        stripped_new = _strip_gutter(new) if _has_gutter(new) else new
+        inner = _locate_edit(text, stripped_old, stripped_new)
+        if inner is not None:
+            return {"tier": "gutter+" + inner["tier"], "matches": inner["matches"]}
+    return None
+
+
+def _closest_lines_hint(text: str, old: str) -> str:
+    """Numbered context around the file lines most similar to ``old`` (≤ 12 lines)."""
+    file_lines = text.splitlines()
+    probes = [ln.strip() for ln in old.splitlines() if ln.strip()][:3]
+    if not probes or not file_lines:
+        return ""
+    ranked: list[tuple[float, int]] = []
+    for probe in probes:
+        for idx, fl in enumerate(file_lines):
+            ratio = difflib.SequenceMatcher(None, probe[:200], fl.strip()[:200]).ratio()
+            if ratio >= 0.55:
+                ranked.append((ratio, idx))
+    if not ranked:
+        return ""
+    ranked.sort(reverse=True)
+    anchors: list[int] = []
+    for _, idx in ranked:
+        if all(abs(idx - a) > 2 for a in anchors):
+            anchors.append(idx)
+        if len(anchors) >= 2:
+            break
+    show: list[int] = []
+    for a in anchors:
+        for j in range(max(0, a - 2), min(len(file_lines), a + 3)):
+            if j not in show:
+                show.append(j)
+    show = sorted(show)[:12]
+    rows = "\n".join(f"{j + 1}\t{file_lines[j][:200]}" for j in show)
+    return f"\nClosest lines in the file:\n{rows}"
+
+
 def edit_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     resolved = _resolve(ctx, args.get("path"), must_exist=True)
     if isinstance(resolved, str):
@@ -229,29 +482,82 @@ def edit_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     old = args.get("old_string")
     new = args.get("new_string")
     if not isinstance(old, str) or not old:
-        return _err("edit_file requires a non-empty `old_string`")
+        return _err(
+            "old_string is empty — nothing to match. Set old_string to the exact existing text (read the file first if unsure). "
+            "To create a new file or fully rewrite one, use write_file instead. Do not re-send this call unchanged."
+        )
     if not isinstance(new, str):
         return _err("edit_file requires `new_string` (use an empty string to delete)")
     if old == new:
         return _err("old_string and new_string are identical — nothing to change")
+    if not old.strip():
+        return _err("old_string is only whitespace — nothing to match. Provide the exact text to replace (read the file first if unsure).")
     try:
-        text = resolved.read_text(encoding="utf-8")
+        # newline="" keeps CRLF/LF line endings exactly as they are on disk
+        with open(resolved, "r", encoding="utf-8", newline="") as fh:
+            text = fh.read()
     except (OSError, UnicodeDecodeError) as exc:
         return _err(f"could not read {args.get('path')} as UTF-8 text: {exc}")
-    count = text.count(old)
     rel = str(resolved.relative_to(ctx.workdir.resolve()))
-    if count == 0:
-        return _err(f"old_string was not found in {rel}. Read the file and copy the exact text (including indentation).")
     replace_all = bool(args.get("replace_all"))
+
+    located = _locate_edit(text, old, new)
+    if located is None:
+        # idempotent retry: the replacement is already there and the old text is gone
+        probe = new.strip()
+        if len(probe) >= 8 and (probe in text or _norm_unicode(probe) in _norm_unicode(text)):
+            return _ok(
+                f"No changes needed: new_string is already present in {rel} (the edit appears to be already applied).",
+                path=rel, replaced=0, already_applied=True,
+            )
+        hint = _closest_lines_hint(text, old)
+        extra = ""
+        if _has_gutter(old):
+            extra = " The old_string lines start with read_file's `N\\t` line prefixes — remove them (they are not part of the file)."
+        msg = (
+            f"old_string was not found in {rel}. It must match exactly, including whitespace and indentation — "
+            f"read the file and copy the exact text (without read_file's line-number prefix).{extra}{hint}"
+        )
+        return _err(msg)
+
+    tier = located["tier"]
+    matches: list[tuple[int, int, str]] = located["matches"]
+    count = len(matches)
+    file_lines = text.splitlines()
     if count > 1 and not replace_all:
-        return _err(f"old_string appears {count} times in {rel}. Add more surrounding context, or pass replace_all: true.")
-    updated = text.replace(old, new) if replace_all else text.replace(old, new, 1)
+        samples = []
+        for start, _, _ in matches[:5]:
+            line_no = text.count("\n", 0, start) + 1
+            line_txt = file_lines[line_no - 1] if line_no - 1 < len(file_lines) else ""
+            samples.append(f"  L{line_no}: {line_txt.strip()[:120]}")
+        more = f"\n  … and {count - len(samples)} more" if count > len(samples) else ""
+        return _err(
+            f"old_string appears {count} times in {rel}. Add more surrounding context to make it unique, or pass replace_all: true.\n"
+            "Matches:\n" + "\n".join(samples) + more
+        )
+    chosen = matches if replace_all else matches[:1]
+    pieces: list[str] = []
+    pos = 0
+    for start, end, repl in chosen:
+        pieces.append(text[pos:start])
+        pieces.append(repl)
+        pos = end
+    pieces.append(text[pos:])
+    updated = "".join(pieces)
+    if updated == text:
+        return _err(f"No changes to apply: the edit leaves {rel} unchanged. Line endings follow the file; write \\r explicitly to change them.")
     try:
-        resolved.write_text(updated, encoding="utf-8")
+        with open(resolved, "w", encoding="utf-8", newline="") as fh:
+            fh.write(updated)
     except OSError as exc:
         return _err(f"could not write {args.get('path')}: {exc}")
-    n = count if replace_all else 1
-    return _ok(f"Edited {rel}: replaced {n} occurrence{'s' if n != 1 else ''}.", path=rel, replaced=n)
+    n = len(chosen)
+    note = ""
+    if tier != "exact":
+        pretty = {"crlf": "line endings (CRLF)", "unicode": "typographic quotes/dashes/spaces", "lines": "trailing whitespace"}.get(tier.split("+")[-1], tier.split("+")[-1])
+        prefix = "stripped read_file line-number prefixes, then " if tier.startswith("gutter") else ""
+        note = f" (matched after {prefix}normalizing {pretty} — check the diff if the boundary looks shifted)"
+    return _ok(f"Edited {rel}: replaced {n} occurrence{'s' if n != 1 else ''}.{note}", path=rel, replaced=n, tier=tier)
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +653,194 @@ async def run_web_extract(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
 
 
 # ---------------------------------------------------------------------------
+# grep / glob (content and path search without shell token tax)
+# ---------------------------------------------------------------------------
+
+def _expand_include(include: str) -> list[str]:
+    """`*.{ts,tsx}` → ['*.ts', '*.tsx']; comma lists are expanded too."""
+    include = include.strip()
+    if not include:
+        return []
+    m = re.match(r"^(.*)\{([^{}]+)\}(.*)$", include)
+    if m:
+        return [f"{m.group(1)}{part.strip()}{m.group(3)}" for part in m.group(2).split(",") if part.strip()]
+    return [include]
+
+
+def _matches_include(rel: str, patterns: list[str]) -> bool:
+    if not patterns:
+        return True
+    name = Path(rel).name
+    for pat in patterns:
+        if "/" in pat:
+            if fnmatch.fnmatchcase(rel, pat) or fnmatch.fnmatchcase(rel, pat.lstrip("./")):
+                return True
+        elif fnmatch.fnmatchcase(name, pat):
+            return True
+    return False
+
+
+def _iter_files(root: Path, ctx: ToolContext):
+    """Yield (path, rel) under ``root`` skipping VCS/build/venv directories; sorted, bounded."""
+    workdir = ctx.workdir.resolve()
+    count = 0
+    if root.is_file():
+        try:
+            rel = str(root.resolve().relative_to(workdir))
+        except ValueError:
+            rel = root.name
+        yield root, PurePosixPath(rel).as_posix()
+        return
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d)))
+        for fname in sorted(filenames):
+            path = Path(dirpath) / fname
+            try:
+                rel = str(path.resolve().relative_to(workdir))
+            except ValueError:
+                rel = str(path.relative_to(root))
+            yield path, PurePosixPath(rel.replace(os.sep, "/")).as_posix()
+            count += 1
+            if count >= SEARCH_MAX_FILES:
+                return
+
+
+def _grep_preview(line: str, pos: int) -> str:
+    if len(line) <= MAX_LINE_PREVIEW:
+        return line
+    start = max(0, min(pos, len(line)) - MAX_LINE_PREVIEW // 3)
+    end = min(len(line), start + MAX_LINE_PREVIEW)
+    piece = line[start:end]
+    if start > 0:
+        piece = "…" + piece
+    if end < len(line):
+        piece = piece + "…"
+    return piece
+
+
+def grep_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    pattern = args.get("pattern")
+    if not isinstance(pattern, str) or not pattern:
+        return _err("grep requires a non-empty `pattern` string")
+    literal = bool(args.get("literal"))
+    case_sensitive = args.get("case_sensitive") is not False
+    limit = max(1, min(SEARCH_LIMIT_MAX, _int_arg(args.get("limit"), SEARCH_LIMIT_DEFAULT)))
+    include = _expand_include(str(args.get("include") or ""))
+    rx: re.Pattern[str] | None = None
+    needle = ""
+    if literal:
+        needle = pattern if case_sensitive else pattern.lower()
+    else:
+        try:
+            rx = re.compile(pattern, 0 if case_sensitive else re.IGNORECASE)
+        except re.error as exc:
+            return _err(f"Invalid regex pattern: {exc}")
+    raw_path = str(args.get("path") or ".")
+    root = _resolve(ctx, raw_path, must_exist=False)
+    if isinstance(root, str):
+        return _err(root)
+    if not root.exists():
+        return _err(f"path not found: {raw_path}.{_suggest_path(root, raw_path)}")
+
+    found: list[tuple[str, int, str]] = []
+    truncated = False
+    for path, rel in _iter_files(root, ctx):
+        if not _matches_include(rel, include):
+            continue
+        try:
+            if path.stat().st_size > SEARCH_MAX_FILE_BYTES:
+                continue
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:BINARY_SNIFF]:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            pos = -1
+            if rx is not None:
+                m = rx.search(line)
+                if m is not None:
+                    pos = m.start()
+            else:
+                hay = line if case_sensitive else line.lower()
+                pos = hay.find(needle)
+            if pos >= 0:
+                found.append((rel, lineno, _grep_preview(line, pos)))
+                if len(found) >= limit:
+                    truncated = True
+                    break
+        if truncated:
+            break
+    if not found:
+        return _ok("No matches found", matches=0, files=0, truncated=False)
+    rows = [f"Found {len(found)} match{'es' if len(found) != 1 else ''}" + (" (truncated)" if truncated else "")]
+    current = None
+    for rel, lineno, preview in found:
+        if rel != current:
+            if current is not None:
+                rows.append("")
+            rows.append(f"{rel}:")
+            current = rel
+        rows.append(f"  Line {lineno}: {preview}")
+    if truncated:
+        rows.append("")
+        rows.append("(Results are truncated: showing first results only. Consider using a more specific path or pattern.)")
+    limited = limit_output("\n".join(rows), spill_dir=ctx.spill_dir, label="grep")
+    return _ok(
+        limited.text,
+        matches=len(found),
+        files=len({rel for rel, _, _ in found}),
+        truncated=truncated or limited.truncated,
+    )
+
+
+def _glob_match(rel: str, pattern: str) -> bool:
+    pat = pattern[2:] if pattern.startswith("./") else pattern
+    if "/" not in pat:
+        return fnmatch.fnmatchcase(Path(rel).name, pat)
+    try:
+        if PurePosixPath(rel).match(pat):
+            return True
+    except ValueError:
+        return False
+    return fnmatch.fnmatchcase(rel, pat)
+
+
+def glob_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    pattern = args.get("pattern")
+    if not isinstance(pattern, str) or not pattern.strip():
+        return _err("glob requires a non-empty `pattern` string (e.g. **/*.py)")
+    pattern = pattern.strip()
+    limit = max(1, min(SEARCH_LIMIT_MAX, _int_arg(args.get("limit"), SEARCH_LIMIT_DEFAULT)))
+    raw_path = str(args.get("path") or ".")
+    root = _resolve(ctx, raw_path, must_exist=False)
+    if isinstance(root, str):
+        return _err(root)
+    if not root.exists():
+        return _err(f"path not found: {raw_path}.{_suggest_path(root, raw_path)}")
+    allow_hidden = pattern.startswith(".") or "/." in pattern
+    found: list[str] = []
+    truncated = False
+    for path, rel in _iter_files(root, ctx):
+        if not allow_hidden and any(part.startswith(".") for part in PurePosixPath(rel).parts):
+            continue
+        if _glob_match(rel, pattern):
+            found.append(rel)
+            if len(found) >= limit:
+                truncated = True
+                break
+    if not found:
+        return _ok("No files found", files=0, truncated=False)
+    found.sort()
+    rows = list(found)
+    if truncated:
+        rows.append("(Results are truncated: showing first files only. Use a more specific pattern or limit.)")
+    limited = limit_output("\n".join(rows), spill_dir=ctx.spill_dir, label="glob")
+    return _ok(limited.text, files=len(found), truncated=truncated or limited.truncated)
+
+
+# ---------------------------------------------------------------------------
 # dispatcher
 # ---------------------------------------------------------------------------
 
@@ -362,6 +856,10 @@ async def execute_builtin(ctx: ToolContext, name: str, args: dict[str, Any]) -> 
         return write_file_sync(ctx, args)
     if name == "edit_file":
         return edit_file_sync(ctx, args)
+    if name == "grep":
+        return await asyncio.to_thread(grep_sync, ctx, args)
+    if name == "glob":
+        return await asyncio.to_thread(glob_sync, ctx, args)
     if name == "memory":
         return memory_sync(ctx, args)
     if name == "skill_view":
