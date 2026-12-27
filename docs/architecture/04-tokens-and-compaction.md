@@ -13,23 +13,36 @@ Every provider client normalises usage from its wire format into one dict
 | --- | --- |
 | OpenAI-compatible | `usage.prompt_tokens` → `input_tokens`; `usage.prompt_tokens_details.cached_tokens` (or DeepSeek's `prompt_cache_hit_tokens`, or `usage.cached_tokens`) → `cached_tokens`; `completion_tokens` → `output_tokens`; `completion_tokens_details.reasoning_tokens` → `reasoning_tokens`. Requested via `stream_options: {include_usage: true}` so the final SSE chunk carries usage. |
 | Anthropic | `message_start.message.usage.input_tokens` and `cache_read_input_tokens`; `message_delta.usage.output_tokens`; folded into the same dict. |
-| Copilot | OpenAI-compatible shape (it proxies OpenAI-style responses). |
+| Copilot | OpenAI-compatible shape (it proxies OpenAI-style responses) **plus** `copilot_usage.total_nano_aiu` on the final chunk → `usage.cost_usd` (`nano / 1e11` USD; 1 AIU = $0.01). Any gateway-reported `usage.cost` / `total_cost` / `cost_usd` / `cost_details.upstream_inference_cost` is kept as `usage.cost_usd` too (omitted when absent so the historical 4-key shape is unchanged). |
 | Mock | deterministic estimates from the text length. |
 
 `Runtime.record_usage(task, usage, purpose="main", latency_ms, model)`:
 
-1. `cost = compute_cost(model, usage)` — from the model spec's optional pricing
-   `{input_per_m, cached_input_per_m, output_per_m}` (USD per 1M tokens; cached tokens billed
-   at `cached_input_per_m` or the input price; miss = input − min(cached, input));
+1. cost + `cost_source`, in order of preference:
+   - `usage.cost_usd` reported by the provider → `cost_source = "provider"` (Copilot
+     `copilot_usage.total_nano_aiu`, gateways with `usage.cost`);
+   - the model spec's optional `pricing {input_per_m, cached_input_per_m, output_per_m}` →
+     `compute_cost(model, usage)`, `cost_source = "pricing"` (USD per 1M tokens; cached tokens
+     billed at `cached_input_per_m` or the input price; miss = input − min(cached, input));
+   - the models.dev catalog for CommandCode / Copilot (`salfa/pricing.py`,
+     `<home>/cache/models_dev.json`, 24 h TTL, compacted to just those two providers) → same
+     formula, `cost_source = "catalog"`;
+   - otherwise `0` and `cost_source = "unknown"` (status bar shows `—`).
+   `ensure_pricing_catalog(task)` runs before the model call and spawns a background refresh
+   when the cache is stale — it never blocks the turn. CommandCode's own responses/billing
+   endpoints carry no prompt per-request cost, hence the catalog.
 2. inserts a row into `usage_log(task_id, purpose, provider_id, model, input, cached, output,
    cost_usd, latency_ms)` for **every** purpose (`main`, `title`, `compaction`, `reflection`);
 3. for `purpose == "main"` additionally accumulates on the task row: `tokens_in`,
    `tokens_cached`, `tokens_out`, `cost_usd`, and stores `last_usage` =
    `{input_tokens, cached_tokens, output_tokens, reasoning_tokens, latency_ms, finish_reason?,
-   provider_id, model, cost_usd}`.
+   provider_id, model, cost_usd, cost_source, cache_rate}`. `cost` is also derived as
+   `usage.cost_usd ?? ...` — see `resolve_cost` above; `compute_cost(model, usage)` itself stays a
+   pure pricing function.
 
 The GUI status bar computes from `task.last_usage`/totals: cache hit rate =
-`cached_tokens / input_tokens`, tokens in/out, cost, latency. `context_tokens` is also taken
+`cached_tokens / input_tokens`, tokens in/out, session cost (`task.cost_usd`, always rendered
+for tasks and quick chats; tooltip shows `last_usage.cost_source`), latency. `context_tokens` is also taken
 from the main call's `input_tokens` — the real size of the last prompt.
 
 ## 2. The context meter

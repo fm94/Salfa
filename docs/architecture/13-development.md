@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 165 tests, ~20 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 178 tests, ~20 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -51,7 +51,9 @@ classification, effort mapping, SSE parsing), agent loop (steering, queue, appro
 questions, stop/resume, retries, compaction, `@refs`, workflows, quick chats, context toggles,
 streaming/think splitter), API endpoints (FastAPI `TestClient`/httpx ASGI), MCP manager
 (fake stdio/http server objects), update (scratch git repos), workspace tools (list/read/
-write/search/symbols), learning (reflection parsing, apply/undo). Provider tests never hit the
+write/search/symbols), learning (reflection parsing, apply/undo), cost (gateway `usage.cost`
+and Copilot `copilot_usage` parsing, pricing estimates, models.dev catalog compaction/TTL —
+the catalog fetch is mocked, no network). Provider tests never hit the
 network — use `httpx.MockTransport` or a tiny fake SSE server.
 
 Typical async test:

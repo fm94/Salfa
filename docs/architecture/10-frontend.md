@@ -8,7 +8,7 @@ with design tokens.
 ```
 frontend/src/
 ├── main.tsx              createRoot, imports styles (tokens, base, shell, chat, tabs, pages, dialogs, features)
-├── App.tsx               boot gate → ConnectScreen | shell (Sidebar, mobilebar, main view, StatusBar, Toasts, NewTaskDialog)
+├── App.tsx               boot gate → ConnectScreen | shell (Sidebar, mobilebar, HomeScreen on phones / Landing on desktop, StatusBar, Toasts, NewTaskDialog); tracks `matchMedia('(max-width: 860px)')` → `store.setMobile`
 ├── lib/
 │   ├── types.ts          shared TS types mirroring the API (Task, Message, Approval, Question, ChangesData, SettingsData, Workflow…)
 │   ├── api.ts            typed fetch client (`api.*`), token header, ApiError
@@ -20,7 +20,8 @@ frontend/src/
 ├── components/
 │   ├── ui.tsx            Button, IconButton, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, Spinner…
-│   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot
+│   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot (desktop only; hidden ≤ 860 px)
+│   ├── HomeScreen.tsx    phone default view: clean Quick chats + Tasks list, New task / Quick chat, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
 │   ├── StatusBar.tsx     segments per settings.ui.status_bar
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title
@@ -97,11 +98,12 @@ State (see `interface Store`):
 | `token`, `baseUrl` | connection credentials |
 | `meta`, `settings`, `agents` | server metadata, settings tree, agent list |
 | `tasks: Record<id, Task>`, `taskOrder: string[]` | task list (order: newest first) |
-| `active` | `{kind:'task', id}` \| `{kind:'page', page, param?}` \| null |
+| `active` | `{kind:'task', id}` \| `{kind:'page', page, param?}` \| `{kind:'home'}` \| null |
 | `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, live, changes, tab, filePath, fileRoot, fileMode, openFiles: [{root, path, mode}], focusChange, fileRefresh, unread}` — `openFiles` is the Files-tab tab strip (session-only, survives switching Chat ↔ Files) |
 | `toasts[]` | transient notifications (`toast(kind, title, desc?)`) |
 | `learningsVersion`, `memoryVersion`, `skillsVersion`, `mcpVersion`, `workflowsVersion` | counters bumped by events so pages reload |
-| `sidebarOpen` | phone drawer state |
+| `sidebarOpen` | desktop drawer state (unused on phones since the sidebar is hidden there) |
+| `mobile` | `matchMedia('(max-width: 860px)')` — phones boot into `{kind:'home'}` (never auto-open the last task) and render `HomeScreen` for home |
 
 Actions: `boot`, `connectTo`, `disconnect`, `loadEverything`, `refreshTasks/Settings/Agents`,
 `openTask` (sets active, persists, fetches detail if not loaded, clears unread),
@@ -109,7 +111,7 @@ Actions: `boot`, `connectTo`, `disconnect`, `loadEverything`, `refreshTasks/Sett
 persist via localStorage for the active id), `sendMessage(id, text, mode?)`, `stopTask`,
 `resumeTask`, compaction/learn/reload actions, `createTask`, `deleteTask`, `renameTask`,
 `patchTask`, `openApproval`, `resolveApproval`, `answerQuestion`, `removeQueued`,
-`promoteQueued`, `handleEvent(ev)`, `setSidebarOpen`, `toast`, versions bumping.
+`promoteQueued`, `handleEvent(ev)`, `setSidebarOpen`, `setMobile`, `openHome` (→ `{kind:'home'}`, used by the phone top-bar back button), `toast`, versions bumping.
 
 ### Event reducer (`handleEvent`)
 
@@ -358,9 +360,12 @@ patches the draft through `updateNode` (empty label deletes the key) and can han
   a `density` class; components use CSS variables only (no inline colours except stage
   colours, accents and diff line tints).
 - Phone/tablet layout lives at the end of `features.css`: `@media (max-width: 860px)` — single
-  column shell, fixed drawer `.sidebar` translated off-canvas with `.app.is-sidebar-open`,
-  `.sidebar-backdrop`, `.mobilebar` shown, tab bar horizontal scroll, grids collapse to rows,
-  16 px inputs, modals `width: calc(100vw - 20px)`.
+  column shell, `.sidebar` / `.sidebar-backdrop` hidden (`display: none`), `.mobilebar` shown
+  as a top bar with a ← back button (`mobile-home` → `openHome()`) and the view title (hidden on
+  home, which has its own header), tab bar horizontal scroll, grids collapse to rows, 16 px
+  inputs, modals `width: calc(100vw - 20px)`. `.home*` styles build the phone home screen
+  (`home-list`, `home-new-task`, `home-quick-chat`, `home-search`, `home-row[data-kind]`,
+  `home-pages`, `pages-sheet`, `home-page-<page>`); at ≥ 861 px `.home` is `display: none`.
 - All interactive elements used by tests carry `data-testid` (see
   [13 §2](13-development.md#2-testing)).
 

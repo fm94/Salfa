@@ -57,7 +57,27 @@ while debug capture is enabled in Settings — **Debug** (see
 file / search state) is remembered per task for the session.
 
 Footer (status bar) shows server health, task status, context usage, cache rate, tokens
-in/out, last cost and latency.
+in/out, **session cost** and latency. The cost segment is present for every task and quick
+chat: `$…` when a cost is known, `—` when the provider reports none and no pricing is
+configured (hover it for the source and token totals). The chat meta line under an answer
+also shows that call's cost when the provider reported it.
+
+## Session cost
+
+Each task and quick chat tracks **Cost** (`tasks.cost_usd`, the `cost` segment in the status
+bar). How the number is obtained depends on the provider:
+
+| `cost_source` | Provider / situation | How the cost is calculated |
+| --- | --- | --- |
+| `provider` | **GitHub Copilot** and any OpenAI-compatible gateway that returns a cost in `usage` | The provider's own per-request figure: Copilot puts `copilot_usage.total_nano_aiu` on the final stream chunk (nano AI units; 1 AIU = $0.01, so `total_nano_aiu / 1e11` USD); gateways such as OpenRouter report `usage.cost` / `total_cost` / `cost_usd` (or `cost_details.upstream_inference_cost`) |
+| `pricing` | the model has a `pricing` block in Settings → Providers | Your per-million rates: `input_per_m`, `cached_input_per_m` (defaults to input), `output_per_m`; miss = input − cached. Always wins over the catalog |
+| `catalog` | **CommandCode** (and Copilot when a response lacks `copilot_usage`) without explicit pricing | Per-model rates from the provider's model catalog on **models.dev** (`commandcode`, `github-copilot`). Salfa keeps a compact copy at `<home>/cache/models_dev.json` (24 h TTL, refreshed in the background — a turn is never blocked; the cache currently holds just these two providers, ~9 KB). This is the same catalog the CommandCode CLI prices its calls from |
+| `unknown` | no reported cost and no pricing at all | `0`, shown as `—` |
+
+CommandCode does not put a cost on its model responses, and its account usage endpoints
+(`/v1/usage/summary`, `/v1/billing/credits`) only update later — so Salfa prices CommandCode
+calls from the catalog. Auxiliary calls (title, compaction, reflection) are logged in
+`usage_log` with their own cost but do not change the task's main cost total.
 
 ## The Chat tab
 

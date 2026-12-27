@@ -38,12 +38,15 @@ replace field appears when the file is editable.
 
 The GUI is responsive; below **860 px** width it switches to a phone layout:
 
-- **Top bar** — a hamburger button and the current view/task title. The sidebar is hidden by
-  default and becomes a **slide-in drawer**: tap ☰ to open it (use its ✕, tap the dimmed area
-  outside, or pick something to close). The drawer holds everything the desktop sidebar has:
-  New task, Quick chat, **Tasks** and **Quick chats** lists with their status icons (working
-  spinner, awaiting approval/input, error dot, unread dot), the pages (Tools, MCP, Agents,
-  Skills, Memory, Settings) and the settings shortcut.
+- **Home is the task list** — opening Salfa on a phone never drops you straight into a task.
+  The home screen is clean: **New task** and **Quick chat** buttons, a search box, then a
+  **Quick chats** section and a **Tasks** section (title, agent/model, working / needs-you state
+  or time, unread/busy dot). Tap a row to open that conversation.
+- **Pages behind one icon** — the desktop sidebar (and its Tools, MCP servers, Agents, Skills,
+  Memory & learning, Settings list) is not shown on phones. Tap the **grid icon** at the top
+  right of the home screen to open the *Pages* sheet and jump to one of them instead.
+- **Top bar inside a view** — a **← back** button and the current view/task title. The back
+  button always returns to the home list; there is no drawer to learn.
 - **Task view** — header with title and workspace info; the tab bar scrolls horizontally when
   there are several tabs; chat messages use the full width; the composer sits above the
   keyboard with a 16 px input (so iOS does not zoom), the **Queue | Steer** toggle, stop and
@@ -55,7 +58,7 @@ The GUI is responsive; below **860 px** width it switches to a phone layout:
   tables/wide code scroll horizontally inside their own containers. Editing files works
   (CodeMirror is touch-friendly); use the Save button — `Ctrl+S` doesn't exist on a phone.
 - **Modals** (new task, settings forms, providers) fit the viewport and scroll internally.
-- **Quick chat** is the fastest way to use Salfa on a phone: ☰ → ⚡ Quick chat → type.
+- **Quick chat** is the fastest way to use Salfa on a phone: Home → ⚡ Quick chat → type.
 
 ### Connecting a phone to your computer
 

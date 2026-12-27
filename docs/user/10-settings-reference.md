@@ -149,7 +149,12 @@ Switches controlling what enters a task's system prompt (all default **on**):
 
 Theme/accent/density are applied immediately when changed on the Appearance page. The status
 bar segments are toggled on the same page (the bottom bar itself is visible on desktop and
-wraps on small screens).
+wraps on small screens). The **cost** segment shows the session cost for tasks and quick
+chats; it comes from provider-reported cost (Copilot, gateways with `usage.cost`), explicit
+`pricing` on the model, or the provider catalog on models.dev (CommandCode / Copilot
+fallback, cached in `<home>/cache/models_dev.json`, 24 h TTL) — see
+[Tasks & chat → Session cost](../user/02-tasks-and-chat.md#session-cost). No setting is needed
+for the catalog; adding a `pricing` block to a model overrides it.
 
 **Chat transcript** (Appearance → *Chat transcript* → Detail level) controls how much of the
 agent's working process the Chat tab shows, and applies immediately to all open chats:

@@ -121,6 +121,14 @@ Settings → **Models & auxiliary**:
   purpose off. Aux calls are logged in usage (as their own purpose) but do not touch the main
   chat cost figures except in the usage table.
 
+  **Cost per model:** the status bar's session cost uses the provider's reported per-request
+  cost when available (Copilot, gateways returning `usage.cost`), otherwise the model's
+  `pricing` block (input / cached input / output per million tokens, editable per model in the
+  provider editor), otherwise the provider's catalog on models.dev (CommandCode ships rates
+  there, Copilot as fallback) — so you usually don't have to type prices; set `pricing` only
+  to override a rate or to price a custom endpoint. See
+  [Tasks & chat → Session cost](02-tasks-and-chat.md#session-cost).
+
 ## Models available per task
 
 The **model picker** in the task header lists every enabled provider and its models (with

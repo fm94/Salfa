@@ -23,8 +23,15 @@ If a request turns out to need files, commands, memory or skills, start a normal
 Click **⚡ Quick chat** under *New task* in the sidebar (or the same button inside the
 collapsed *Quick chats* section). A new conversation opens immediately:
 
-- The header shows **Quick chat · no context**, the model picker and the reasoning-effort
-  picker (switch provider/model/effort per chat if you like).
+- The header is clean: just the title, with the model picker and the reasoning-effort picker
+  on the right (switch provider/model/effort per chat if you like). There are no “Quick chat ·
+  no context” or model chips repeating what those pickers already show, and the composer has
+  no “No context · just the quick-chat prompt” hint — the empty state (and this page) explains
+  the mode.
+- The status bar shows the session **cost** for quick chats exactly as for tasks (see
+  [Tasks & chat → Session cost](02-tasks-and-chat.md#session-cost)).
+- A new quick chat starts with the placeholder title **Quick chat** and is auto-titled from
+  your first message (the same auxiliary title model as tasks; renaming it yourself sticks).
 - There are no Files / Changes / Review / Workflow tabs, no approval pill, no *Reload
   context*, *Compact* or *Learn now* buttons. (Web tools never need approval, so there is no
   approval pill in quick chats.) While **Debug** capture is enabled (Settings → Agent &
@@ -35,10 +42,12 @@ collapsed *Quick chats* section). A new conversation opens immediately:
   chats are never called “tasks” in that dialog.
 - The empty state explains the mode. Just type and press Enter (or the send button).
 - While a quick chat is working, the composer shows **Queue | Steer** exactly like a task; on a
-  phone the same drawer + chat layout applies.
+  phone the same chat layout applies inside the task view (Home → Quick chat → chat, ← back
+  returns to the list).
 
-Quick chats are listed in a separate **Quick chats** section of the sidebar, newest first.
-They can be renamed by clicking the title and deleted like any task.
+Quick chats are listed in a separate **Quick chats** section of the sidebar (on phones: the
+**Quick chats** section of the home screen), newest first. They can be renamed by clicking the
+title and deleted like any task.
 
 ## What the model sees
 

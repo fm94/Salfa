@@ -38,10 +38,18 @@ async def complete(model: dict, req: ChatRequest) -> dict:
     # default (BaseClient): drain stream_chat → {"text", "reasoning", "tool_calls", "usage", "finish_reason"}
 ```
 
-`Usage = {"input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"}`; `empty_usage()`
-is the zero dict. Helpers: `normalize_openai_usage(raw)`, `compute_cost(model, usage)`
+`Usage = {"input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"}` plus optional
+`cost_usd` when the provider reports one; `empty_usage()` is the zero dict. Helpers:
+`normalize_openai_usage(raw)` (keeps gateway costs via `reported_cost_usd`: `cost`,
+`total_cost`, `cost_usd`, `total_price`, `cost_details.upstream_inference_cost`),
+`extract_copilot_cost(chunk)` / `copilot_cost_usd(nano_aiu)` (Copilot's top-level
+`copilot_usage.total_nano_aiu`, 1e11 nano AIU = $1), `compute_cost(model, usage)`
 (`pricing.input_per_m`, `pricing.cached_input_per_m` (defaults to input), `pricing.output_per_m`
 → USD), `extract_error_message(body)` and `classify_http_error(status, body, provider_name)`.
+Per-model pricing for CommandCode / Copilot when the model has no `pricing` in config.yaml
+comes from `salfa/pricing.py` (`PricingCatalog` over models.dev, cached in
+`<home>/cache/models_dev.json`, 24 h TTL) — see
+[04 §Usage accounting](04-tokens-and-compaction.md#usage-accounting).
 
 Every client also provides `complete(model, req)` — a thin wrapper that drains `stream_chat`
 and returns `{text, reasoning, tool_calls, usage, finish_reason}` — used by auxiliary calls
