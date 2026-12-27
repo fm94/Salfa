@@ -1,0 +1,231 @@
+# 13. Development guide
+
+## 1. Repository layout
+
+```
+/                     README.md, .gitignore, scripts/ (install.sh, run.sh, install.ps1, run.ps1)
+├── backend/          pyproject.toml, .venv/ (created by the installer), salfa/ (package), tests/
+├── frontend/         package.json, vite.config.ts, tsconfig*.json, index.html, src/, dist/ (build output)
+├── e2e/              package.json, playwright.config.ts, start-server.sh, tests/app.spec.ts
+└── docs/             README.md, user/, architecture/
+```
+
+Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,aux,agents,workflows,changes,review,update,presets,util}.py`,
+`salfa/agent/{prompt,context,compact,learning,refs,think}.py`,
+`salfa/providers/{base,openai_compat,anthropic,copilot,mock,registry}.py`,
+`salfa/tools/{schemas,executor,custom}.py`, `salfa/server/{app,api}.py`,
+`salfa/skills/{store,assist}.py`, `salfa/memory/store.py`, `salfa/mcp/manager.py`,
+`salfa/builtin_skills/`.
+
+Code style: type hints everywhere, `from __future__ import annotations`, small functions,
+docstrings on modules that explain *why*, no comments that restate the code. The package has no
+linter config; keep lines reasonable and imports grouped (stdlib / third-party / local).
+
+## 2. Testing
+
+### Backend (`pytest`)
+
+```sh
+cd backend
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 129 tests, ~25 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
+```
+
+(`env -u PYTHONPATH` avoids the global PYTHONPATH leaking another checkout; the venv has
+`pytest`, `pytest-asyncio` from `pip install -e "backend[dev]"`.)
+
+`tests/conftest.py` fixtures & helpers:
+
+| Helper | What it gives you |
+| --- | --- |
+| `home(tmp_path, monkeypatch)` | a fresh `SALFA_HOME` (monkeypatches `SALFA_HOME`) |
+| `repo(tmp_path)` | a tiny git fixture repo (`README.md`, `src/math.js` with `add`, a commit) |
+| `build_runtime(home, extra=…, with_mock=True)` | a real `Runtime` with a `mock` provider (model `mock`) and optional extra config (`{"agent": {...}}`) |
+| `mock_runtime(home)` | shorthand for the above with the mock provider |
+| `wait_until(predicate)`, `wait_idle(rt, task_id)` | async polling helpers (defaults 6 s / 8 s) |
+| `active_contents(rt, task_id, role)` | list of active message contents (assert what the model would see) |
+
+Tests cover: config/settings & secrets, db, memory store (budgets/history), skills store,
+diffutil, changes (accept/reject), review, providers (httpx `MockTransport`, error
+classification, effort mapping, SSE parsing), agent loop (steering, queue, approvals,
+questions, stop/resume, retries, compaction, `@refs`, workflows, quick chats, context toggles,
+streaming/think splitter), API endpoints (FastAPI `TestClient`/httpx ASGI), MCP manager
+(fake stdio/http server objects), update (scratch git repos), workspace tools (list/read/
+write/search/symbols), learning (reflection parsing, apply/undo). Provider tests never hit the
+network — use `httpx.MockTransport` or a tiny fake SSE server.
+
+Typical async test:
+
+```python
+@pytest.mark.asyncio
+async def test_something(home, repo):
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(repo))
+    await rt.send_message(task["id"], "mock:shell echo hi")
+    task = await wait_idle(rt, task["id"])
+    assert task["status"] == "idle"
+```
+
+Runtime quirks to remember in tests: `save_message` returns immediately (the worker runs in
+the background — always `wait_idle`); approvals/questions need `rt.resolve_approval(…)` /
+`rt.answer_question(…)` from the test or a background task; `rt.shutdown()` at the end is good
+practice (`try/finally`) for tests that start workers.
+
+### End-to-end (`Playwright`)
+
+```sh
+cd e2e
+npx playwright test                  # 24 specs, ~1–2 min (serial, 1 worker)
+npx playwright test -g "streaming"   # single spec by title
+npx playwright show-trace test-results/…   # failure artifacts
+```
+
+`e2e/playwright.config.ts`: `testDir tests`, `fullyParallel: false`, `workers: 1`, baseURL
+`http://127.0.0.1:8792`, viewport 1440×900, `webServer: bash start-server.sh` (fresh every
+run). `start-server.sh`:
+
+1. recreates `e2e/.home` (`SALFA_HOME`) with a `config.yaml` holding the **mock** provider and
+   model, and `e2e/.repo` — a git fixture (branch `main` with commit “Initial commit” +
+   “Add subtract helper”, branch `feature/calc` with `mul`, a stash, `.gitignore`).
+2. starts `SALFA_HOME=e2e/.home backend/.venv/bin/python -m salfa serve --port 8792
+   --no-open --home e2e/.home --log-level warning` (`exec`'d as the Playwright `webServer`
+   command; its output is captured by Playwright, and `SALFA_NO_OPEN=1` prevents a browser
+   window).
+
+`tests/app.spec.ts` helpers: `boot(page)` (goto baseURL, wait for the token-injected app,
+clear the previous `SALFA_HOME`'s active task if needed), `createTask(page, title)`,
+`send(page, text)`. Specs are stateful (serial): later specs assume earlier ones created
+tasks/skills/etc. Test hooks are `data-testid` attributes in the components (search
+`data-testid` in `frontend/src`). Because the app's timers run at full speed in the headless
+page, streaming specs sample `data-revealed`/`data-total` with `page.evaluate` intervals and
+assert several distinct intermediate values.
+
+## 3. Running during development
+
+```sh
+# backend with auto-reload (optional): uvicorn --reload on the app factory is not provided;
+# restart `salfa serve` after backend changes (the e2e server restarts per run).
+cd backend && .venv/bin/python -m salfa serve --port 8788 --no-open --log-level info
+
+# frontend hot reload against the running backend (vite proxies /api and /ws → 127.0.0.1:8788)
+cd frontend && npm run dev            # http://127.0.0.1:5173
+npm run build                         # production build into frontend/dist (served by the backend)
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters   # type check (CI-level strictness)
+```
+
+The backend serves `frontend/dist`; after `npm run build` a plain browser reload picks up the
+new bundle (index.html is `no-store`, assets are immutable/hashed).
+
+## 4. Where to change what — checklists
+
+### Add a setting
+
+1. `config.py`: add the field to the right `*Settings` model with a default.
+2. Consume it where it belongs (runtime / prompt / provider / …); defaults must keep existing
+   behaviour unchanged.
+3. `frontend/src/lib/types.ts`: mirror the type; `SettingsPage.tsx` (or a sub-page): input
+   bound to `settings…` → `api.patchSettings({section: {key: value}})`.
+4. `docs/user/10-settings-reference.md` (+ relevant user guide) and this docs folder.
+5. Backend test in `test_config.py`.
+
+### Add a builtin tool
+
+See [05 §7](05-tools.md#7-adding-a-builtin-tool-checklist): schema (+ `BUILTIN_TOOL_NAMES`),
+executor function + `execute_builtin` branch, approval classification & `build_preview`
+branch, rules text if needed, tests, docs.
+
+### Add a provider type
+
+See [06 §9](06-providers.md#9-adding-a-provider-type-checklist).
+
+### Add an event
+
+1. `Runtime.emit(task_id, "my.event", payload, persist=False)` at the source.
+2. `frontend/src/lib/store.ts` → `handleEvent` `case 'my.event'` (update details/tasks or bump
+   a version counter).
+3. Document it in [09 §4](09-server-api-realtime.md#event-types) and add an e2e/DOM check if
+   it changes visible state.
+
+### Add a page or tab
+
+- Tab: add to `TabId` (`lib/types.ts`), render in `TaskView.tsx` (tab button + content
+  switch), style in the matching stylesheet, account for quick chats (no extra tabs).
+- Page: `PageId` type, sidebar nav entry, `pages/Pages.tsx` switch, a `XxxPage.tsx`, API
+  calls through `lib/api.ts`.
+
+### Change the system prompt
+
+The prompt is the cache baseline: any change is an epoch change for *new* epochs. Edit
+`agent/prompt.py` (`build_system_prompt` sections), keep determinism (no timestamps other than
+the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-context.md) and
+`test_features_batch2.py` prompt assertions.
+
+## 5. Non-negotiable invariants (the things that break silently)
+
+1. **Epoch stability**: `task.system_prompt` and the tool list never change between bumps;
+   per-request data goes into the new message tail. (Tests: context/quick-chat/workflow tests
+   assert prompt content; e2e status bar shows cache rate.)
+2. **Append-only transcript**: promotion = new active row at the tail + delete shadow row;
+   compaction = deactivate prefix + append summary row. Never reorder active rows.
+3. **Secrets never leave the server**: `api_key` is write-only; never log `.env` values,
+   never include keys in events/settings responses; `salfa` CLI passes tokens via env only.
+4. **Provider errors are `ProviderError`** with the right `code`/`retryable`; the loop's retry
+   and compaction logic keys on `context_length` and `retryable`.
+5. **All state in `SALFA_HOME`** (no writes to the repo during normal operation; tests use
+   temp homes).
+6. **The mock provider stays deterministic and offline** (directives documented in
+   [06 §6](06-providers.md#6-mock-provider-mockpy)); new backend and e2e tests rely on it.
+7. **DB migrations are additive**: new columns via `ALTER TABLE` with defaults; never drop or
+   rewrite existing columns silently.
+8. **Docs are part of the change**: new user-visible behaviour updates the matching
+   `docs/user/*.md`; new server/architecture pieces update `docs/architecture/*.md`; the README
+   bullet/test counts stay current.
+
+## 6. Known pitfalls (learned the hard way)
+
+- **Mock provider branch order**: `[reflection]` / `[skill-creator]` system checks, then
+  `purpose == "title"`, then `last.role == "tool"`, then the `mock:` directives as `elif`s on
+  the last user message. A new directive placed *above* the tool-result check re-fires after
+  its own tool result and loops until the 100-step limit.
+- **`mock:workflow` gets the appended `<workflow-status>`**: split the message on
+  `<workflow-status>` and take the first line for the summary.
+- **WorkflowTab reload races**: `workflows.updated` events reload the tab; keep the current
+  workflow id in a ref and skip resetting an unsaved dirty draft when the workflow still
+  exists, otherwise creating/saving a stage wipes canvas edits.
+- **`message.completed` vs the 20 ms delta buffer**: the final message already contains the
+  text — `clearPendingLive(tid)` on completion; the live→finished reveal hand-off relies on
+  `meta.stream_id` being stored on assistant messages (runtime sets it) and on `revealRef`
+  being cleared in `onDone`.
+- **Smooth reveal timers**: `setInterval(16ms)` is throttled to ~1 Hz in occluded/background
+  tabs — fine for the real UI, but browser QA of time-sensitive visuals must bring the tab to
+  the front (`Page.bringToFront`); Playwright's headless page is foreground.
+- **`@mentions`**: after accepting a file mention insert `@path` *without* a trailing space
+  when the caret is at the end, otherwise typing `#` cannot chain `@path#symbol`.
+- **Search/goto timing in FilesTab**: `CodeView` refs are null while `fileLoading` — gate
+  `gotoLine` / search-focus effects on the file having finished loading.
+- **Approval rule derivation**: “Always allow” on a shell tool records the exact command as a
+  prefix — tests expecting a second call to be auto-approved must send the same command text.
+- **SQLite + `asyncio.to_thread`**: never hold the DB lock across awaits; all DB calls are
+  short synchronous functions.
+- **Windows**: shell tool runs PowerShell (`powershell -NoProfile -NonInteractive -Command`);
+  `.cmd` shims need `shell=True`; paths use `Path`.
+- **Copilot tests**: registry calls `copilot_models(api_key)` without a transport — set
+  `copilot._transport_override` (or pass `transport=`) so unit tests never reach GitHub.
+- **Vite bundle** is large (CodeMirror + highlight.js); `chunkSizeWarningLimit` is raised in
+  `vite.config.ts` — fine for a local tool, code-split before public hosting.
+- **Don't run blanket cleanup scripts on a live home**: scratch QA homes live under the
+  session scratch dir; the e2e harness only wipes `e2e/.home` and `e2e/.repo`.
+
+## 7. Releasing / packaging notes
+
+- Version lives in `backend/pyproject.toml` (`0.1.0`) and `salfa/__init__.py`
+  (`__version__`); `/api/meta` reports it.
+- The installer (`scripts/install.sh|ps1`) assumes `backend/` + `frontend/` + optional
+  `node_modules`; `pip install -e backend` works without the repo's root README reference
+  (packaging must not point outside `backend/`).
+- The frontend is served from `frontend/dist`; the backend falls back to a “build the UI”
+  message when the directory is missing.
+- Status bar / About page and `salfa doctor` surface version, paths and build state.
+
+That's the full tour. For the user-facing behaviour of anything described here, see the
+[user guide](../user/README.md).

@@ -6,6 +6,12 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 
 ![Chat with approval](docs/screenshots/01-chat-approval.png)
 
+## Documentation
+
+- **[User guide](docs/user/README.md)** — installing, using every feature (tasks & chat, quick chats, files/editor/search, workspace folders & @refs, workflows, agents/providers, skills/memory/learning, tools & MCP, settings reference, shortcuts & phone UI, troubleshooting).
+- **[Architecture & developer docs](docs/architecture/README.md)** — how the whole thing is put together: the custom agent core, prompt/context injection per epoch, tokens & compaction, tools, providers, memory/skills/learning, the workflows engine, server/API/WebSocket, frontend, persistence, change tracking & self-update, development guide.
+- **[Docs index](docs/README.md)**
+
 ## Highlights
 
 - **Cache-first agent loop** — a frozen "prompt epoch" (system prompt + tool schemas) reused byte-for-byte, strictly append-only history, late compaction, and frozen memory/skill snapshots. DeepSeek reasoning (`reasoning_content`, thinking effort, cache hit/miss usage) is first-class.

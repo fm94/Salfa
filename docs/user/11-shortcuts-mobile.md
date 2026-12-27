@@ -1,0 +1,75 @@
+# 11. Keyboard shortcuts & the phone UI
+
+## Keyboard shortcuts
+
+`Ctrl` means `Cmd` (⌘) on macOS.
+
+### Global
+
+| Keys | Action |
+| --- | --- |
+| `Esc` | Close the open modal, popup (quick open, mentions), search panel |
+| `Ctrl+Shift+F` | Search text across the whole workspace (task view; opens the Files tab) |
+| `Ctrl+Shift+P` | Quick open — fuzzy file finder (task view) |
+| `Ctrl+F` | Find in the current file; when the editor isn't focused it jumps to the Files tab's search for the open file |
+| `Ctrl+S` | Save the file being edited (editor focused) |
+
+`Ctrl` means `Cmd` (⌘) on macOS.
+
+### Task view
+
+| Keys | Action |
+| --- | --- |
+| `Enter` | Send the message (or accept the highlighted `@` mention / `#` symbol) |
+| `Shift+Enter` | New line in the composer |
+| `@…` | Open the file mention picker in the composer; `#…` after a file selects a symbol |
+| `↑` / `↓` | Move through mention / quick-open suggestions |
+| `Tab` | Accept the highlighted mention suggestion |
+| `Ctrl+F` | Find in the current file (when the editor is focused) — otherwise opens the Files tab's search panel |
+| `Ctrl+S` | Save the file being edited (when the editor is focused) |
+| `Ctrl+Shift+F` | Search text across the whole workspace (opens the Files tab) |
+| `Ctrl+Shift+P` | Quick open — fuzzy file finder |
+| `Esc` | Close search / quick open / mention popup |
+
+In the search panel: `Enter` next match, `Shift+Enter` previous, `Esc` close; the
+replace field appears when the file is editable.
+
+## Using Salfa on a phone / tablet
+
+The GUI is responsive; below **860 px** width it switches to a phone layout:
+
+- **Top bar** — a hamburger button and the current view/task title. The sidebar is hidden by
+  default and becomes a **slide-in drawer**: tap ☰ to open it (use its ✕, tap the dimmed area
+  outside, or pick something to close). The drawer holds everything the desktop sidebar has:
+  New task, Quick chat, **Tasks** and **Quick chats** lists with their status icons (working
+  spinner, awaiting approval/input, error dot, unread dot), the pages (Tools, MCP, Agents,
+  Skills, Memory, Settings) and the settings shortcut.
+- **Task view** — header with title and workspace info; the tab bar scrolls horizontally when
+  there are several tabs; chat messages use the full width; the composer sits above the
+  keyboard with a 16 px input (so iOS does not zoom), the **Queue | Steer** toggle, stop and
+  send buttons; `@` mentions open as a sheet above the input.
+- **Approvals and questions** appear inline in the chat with large tap targets; you can allow,
+  always-allow or deny with a reason right from the phone.
+- **Files / Changes / Review / Workflow** — the panels stack vertically (tree or list on top,
+  preview below), the Workflow palette becomes a horizontal strip / collapsible list, and
+  tables/wide code scroll horizontally inside their own containers. Editing files works
+  (CodeMirror is touch-friendly); use the Save button — `Ctrl+S` doesn't exist on a phone.
+- **Modals** (new task, settings forms, providers) fit the viewport and scroll internally.
+- **Quick chat** is the fastest way to use Salfa on a phone: ☰ → ⚡ Quick chat → type.
+
+### Connecting a phone to your computer
+
+1. On the computer start Salfa listening on all interfaces: `salfa serve --host 0.0.0.0`
+   (or `./scripts/run.sh --host 0.0.0.0`). Note the **token** in the banner
+   (`~/.salfa/token`).
+2. On the phone (same Wi-Fi / LAN / VPN), open `http://<computer-ip>:8788`. The sign-in screen
+   asks for the token — paste it once, the browser stores it.
+3. The backend must be reachable through your firewall for port 8788 (and keep the computer
+   awake). Only expose it on networks you trust — the token grants shell access to your
+   projects.
+
+### Tips
+
+- Add the GUI to the home screen for a full-screen, app-like experience.
+- Rotate to landscape for the Files and Review tabs — wider diffs.
+- The status bar is still visible on the task view; it wraps to fit narrow screens.

@@ -1,0 +1,150 @@
+# 4. Tokens, usage & compaction
+
+## 1. Usage accounting
+
+Every provider client normalises usage from its wire format into one dict
+(`providers/base.py: empty_usage`):
+
+```python
+{"input_tokens": int, "cached_tokens": int, "output_tokens": int, "reasoning_tokens": int}
+```
+
+| Provider | Mapping |
+| --- | --- |
+| OpenAI-compatible | `usage.prompt_tokens` → `input_tokens`; `usage.prompt_tokens_details.cached_tokens` (or DeepSeek's `prompt_cache_hit_tokens`, or `usage.cached_tokens`) → `cached_tokens`; `completion_tokens` → `output_tokens`; `completion_tokens_details.reasoning_tokens` → `reasoning_tokens`. Requested via `stream_options: {include_usage: true}` so the final SSE chunk carries usage. |
+| Anthropic | `message_start.message.usage.input_tokens` and `cache_read_input_tokens`; `message_delta.usage.output_tokens`; folded into the same dict. |
+| Copilot | OpenAI-compatible shape (it proxies OpenAI-style responses). |
+| Mock | deterministic estimates from the text length. |
+
+`Runtime.record_usage(task, usage, purpose="main", latency_ms, model)`:
+
+1. `cost = compute_cost(model, usage)` — from the model spec's optional pricing
+   `{input_per_m, cached_input_per_m, output_per_m}` (USD per 1M tokens; cached tokens billed
+   at `cached_input_per_m` or the input price; miss = input − min(cached, input));
+2. inserts a row into `usage_log(task_id, purpose, provider_id, model, input, cached, output,
+   cost_usd, latency_ms)` for **every** purpose (`main`, `title`, `compaction`, `reflection`);
+3. for `purpose == "main"` additionally accumulates on the task row: `tokens_in`,
+   `tokens_cached`, `tokens_out`, `cost_usd`, and stores `last_usage` =
+   `{input_tokens, cached_tokens, output_tokens, reasoning_tokens, latency_ms, finish_reason?,
+   provider_id, model, cost_usd}`.
+
+The GUI status bar computes from `task.last_usage`/totals: cache hit rate =
+`cached_tokens / input_tokens`, tokens in/out, cost, latency. `context_tokens` is also taken
+from the main call's `input_tokens` — the real size of the last prompt.
+
+## 2. The context meter
+
+`agent/context.py: context_snapshot(task, settings, agent, msgs)` (also returned in the task
+detail for the GUI):
+
+```python
+window = task.context_window or 128_000            # from the model spec at epoch build/switch
+real   = task.context_tokens or 0                  # last provider-reported input_tokens
+est    = estimate_prompt_tokens(task, agent, msgs) # system + messages + tool schema JSON
+tokens = max(real, est)
+ratio  = tokens / window
+threshold = settings.agent.compaction.auto_threshold      # default 0.85
+auto_compact = compaction.enabled and window and tokens >= threshold * window
+```
+
+Estimates use ~4 characters per token plus a small per-message overhead (`util.py`), which is
+accurate enough for providers that don't report prompt tokens on the final chunk.
+
+## 3. Compaction (`agent/compact.py`)
+
+Compaction exists to keep long tasks alive near the context limit. It is intentionally
+**late and rare** (default: 85 % of the window — on a 1M-token model that is ~850 000 tokens),
+because it rewrites the message prefix and therefore costs one prompt-cache miss.
+
+### When it runs
+
+- **Automatic**: at the start of `_step_once`, if `context_snapshot(...).auto_compact` is true →
+  `compact_task(rt, task)` (failures are logged and the step continues with the uncompacted
+  context).
+- **After a context-length error**: `_step_once` catches `ProviderError(code="context_length")`
+  once, runs `compact_task(rt, task, manual=True)` and retries the same request if anything
+  was compacted.
+- **Manual**: `POST /api/tasks/{tid}/compact` → `Runtime.compact_task_now` → `compact_task(...,
+  manual=True)` (uses `keep_recent_tokens = min(config, 40_000)` so something always happens).
+
+### The algorithm
+
+```
+messages = db.list_messages(task_id, active_only=True)
+idx = plan_compaction(messages, keep_recent_tokens)      # 0 → nothing to compact
+head, tail = messages[:idx], messages[idx:]
+
+plan_compaction:
+    • needs ≥ 4 active messages, else 0
+    • walk backwards accumulating estimated tokens until adding the next message would exceed
+      keep_recent_tokens (default 100 000; at least 1 000) → boundary idx
+    • adjust the boundary so the API sequence stays valid:
+        - the head must not end on an assistant message that has tool_calls (its tool
+          results must stay with it)
+        - the tail must not start with a tool message
+      (move idx left until both hold; if idx ≤ 1 → nothing to compact)
+
+transcript = _render_for_summary(head)
+    ### USER / ### STEERING / ### SUMMARY, ### ASSISTANT (+ [tool call] name(args≤600)),
+    ### TOOL RESULT (name) (output ≤ 1500)   — clipped to TRANSCRIPT_CLIP = 160 000 chars
+    (keeps the last 75 % with an "(earlier part omitted)" marker)
+
+summary = aux_complete(settings, "compaction", task,
+                       system=COMPACT_SYSTEM, user_text=transcript + hint,
+                       max_tokens=agent.compaction.summary_max_tokens (4 000))
+    → the compactor model is resolved by aux routing (own provider/model or the task's)
+    → on any failure: fallback_summary(head) — a short deterministic outline
+      (first user asks, tools used) with "(Summarization failed: …)"
+
+db.deactivate_messages(task_id, head[-1]["seq"])        # active=0 for the head
+summary_msg = db.add_message(task_id, "user",
+      "## Context summary (earlier conversation compacted)\n\n" + summary,
+      meta={kind: "summary", removed, fallback, model, manual}, active=True, epoch=prompt_epoch)
+task.context_tokens ← estimate(system_prompt + remaining active messages)
+emit context.compacted {removed, kept, summary_tokens, fallback, model, manual, summary_seq, usage}
+```
+
+`COMPACT_SYSTEM` asks for a dense Markdown handoff with a fixed outline: **Goal**; **Constraints
+& preferences**; **What was done** (decisions + changes with file paths); **Current state**;
+**Key facts & values** (paths, commands, names, error messages); **Next steps / open
+questions** — preserving exact identifiers and merging any previous handoff note.
+
+Properties:
+
+- The **prompt epoch is not bumped** by compaction; the system prompt is unchanged. What
+  changes is the message list: all active head rows get `active=0` (still visible to the user,
+  dimmed in the chat) and one summary `user` message with a fresh `seq` is appended.
+- The `env` hint passed to the compactor mentions whether the user asked manually or the
+  threshold triggered it; manual compaction also caps the kept tail at 40 000 estimated tokens.
+- Summary rows are ordinary user messages to the provider (they carry no `<…>` markers).
+- Usage of the summary call is logged (`purpose="compaction"`) with the auxiliary model.
+- A compaction event carries `usage`, `summary_seq` etc. so the GUI can show the summary
+  message and a toast.
+
+## 4. Cache economics in practice
+
+| Action | Effect on the provider prompt cache |
+| --- | --- |
+| Next user message / tool result appended | **Cache hit** for everything before the new tail |
+| Streaming, tool calls, approvals, questions | No prompt change → full hit on the prefix |
+| Steering or queued message promoted | Appended at the tail (rows before it unchanged) → hit |
+| `@refs` / `<workflow-status>` added | Inside the new user message → hit for the prefix |
+| Memory/skills edited with `next_task` refresh | Nothing changes for this task → hit |
+| Memory/skills edited with `new_epoch` refresh | Epoch bump before next request → **miss** once |
+| Reload context, model switch, workflow bound/edited, extra_dirs changed | Epoch bump → **miss** once |
+| Compaction | Message prefix changes → **miss** once, then hits again |
+
+That is why defaults favour batching: `next_task` refresh, manual reload, late auto-compaction.
+`last_usage.cached_tokens / input_tokens` in the status bar is the health signal for all this.
+
+## 5. Where the numbers come from and go
+
+```
+provider SSE final chunk → client.stream_chat "done" event {usage}
+  → TaskSession._step_once: db.add_message(..., usage=usage)
+  → Runtime.record_usage → usage_log row + tasks.{tokens_in,tokens_cached,tokens_out,cost_usd,last_usage}
+  → message.completed event carries the message (with usage) → GUI chat card + status bar
+aux_complete callers (title, compaction, reflection) → db.log_usage(purpose=…, cost)
+```
+
+Next: [Tools →](05-tools.md)

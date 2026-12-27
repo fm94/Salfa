@@ -1,0 +1,170 @@
+# 2. Tasks & the Chat tab
+
+## What a task is
+
+A **task** is one conversation with a purpose: a working directory (optionally extra
+workspace folders), an agent, a provider/model and an approval mode. Everything the agent
+does — messages, tool calls, approvals, questions, file changes — belongs to that task.
+Tasks run **in parallel**: each one has its own background worker, so you can start task B
+while task A is still thinking.
+
+The sidebar lists tasks in two groups: **Tasks** and **Quick chats** (see
+[Quick chats](03-quick-chats.md)). Each entry shows the title, the status icon (**working**
+= animated spinner, **awaiting approval/answer** = amber icon, **error** = red, **done/idle** =
+plain), and a small unread dot when a task finished while you were looking elsewhere.
+
+## Creating a task
+
+**New task** opens a dialog:
+
+| Field | Notes |
+| --- | --- |
+| Agent | Which agent to use (default agent until you create others). The agent defines the soul/instructions and tool/MCP/skill permissions. |
+| Working directory | The project folder. *Browse* opens a folder picker. A task always works inside this folder (or its git root for git projects). |
+| Workspace folders | Optional extra project folders to give the agent together with the main directory (see [Workspace folders](05-workspace-references.md)). |
+| Title | Free text, or leave empty and Salfa names the task after your first message. |
+| Provider / Model | Optional override of the agent's model; usually left on “inherit”. |
+| Reasoning effort | Optional override (off / low / medium / high / max), depends on the model. |
+| Approval mode | **Manual** (every write/edit/shell/CLI call needs your ok), **Auto** (default: read-only tools run silently, writes/shell still ask), **YOLO** (never ask — use carefully). |
+
+## The task view
+
+The header shows the title (click to rename), the working directory and workspace folders,
+the agent, and the controls:
+
+- **Model picker** — switch provider/model/reasoning effort for *this task*. A new model
+  starts a fresh prompt epoch (the next request re-sends the system prompt; caches warm up
+  again). You can also set “inherit from agent”.
+- **Approval pill** — shows the approval mode (Ask / Auto / YOLO); click to change it for the
+  rest of the task.
+- **Reload context** — rebuilds the prompt epoch right now. Use it after you changed memory,
+  skills, standards files or settings and want the agent to see it in this task immediately.
+  (This resets the prompt cache for the task.)
+- **Compact** — summarise the older part of the conversation to free context window space
+  (happens automatically near the limit too).
+- **Learn now** — run the learning reflection on this task immediately (see
+  [learning](08-skills-memory-learning.md)).
+- **Stop** / **Resume** — the red stop button cancels the current run; after an error or an
+  interruption a *Resume* button re-enters the loop.
+
+Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**.
+Quick chats only have Chat. The selected tab (and the open file / search state) is remembered
+per task for the session.
+
+Footer (status bar) shows server health, task status, context usage, cache rate, tokens
+in/out, last cost and latency.
+
+## The Chat tab
+
+Messages, tool calls, approvals and questions all appear in one timeline:
+
+- **Your messages** — right-aligned. Pending messages during a run are shown with a badge:
+  *steer* or *queued* (see below). Messages that referenced files/symbols show small **ref
+  chips** instead of the injected raw content.
+- **Assistant messages** — the reply, rendered as Markdown with syntax-highlighted code.
+  If the model produced *thinking*, a small collapsed **Thought** bar sits above the answer:
+  click it to expand the reasoning (dimmer, smaller text). Streaming answers are shown live
+  in a growing bubble with a caret; a “Thinking…” indicator appears while only reasoning is
+  being produced.
+- **Tool cards** — one per tool call: tool name, the arguments (e.g. the shell command), a
+  status (running / ok / error / denied / cancelled) and the (collapsible) result.
+
+### Approvals
+
+When an action needs permission an **approval card** appears in the chat and the task pauses
+(`awaiting approval`):
+
+- **Allow** — allow this one call;
+- **Always allow** — remember it: for `shell` it remembers the exact command as a prefix rule;
+  for other tools it allows that tool from then on. Rules live in Settings → Approvals and can
+  be removed there;
+- **Deny…** — deny the action, optionally with a reason the model will see (it then adjusts
+  its approach or asks you).
+
+Read-only tools (`read_file`, `skill_view`) and `ask_user` / `memory` never ask. In **Manual**
+mode `write_file`, `edit_file`, `shell` and the `salfa` CLI bridge ask; in **Auto** mode only
+mutating tools do; in **YOLO** nothing asks (only the same always-safe tools are auto-allowed
+otherwise).
+
+### Questions
+
+The agent can call `ask_user` to ask you something (optionally with predefined choices). A
+question card appears and the task pauses (`awaiting input`) until you answer, choose an
+option, or dismiss it (the tool then reports the question was cancelled). This is in addition
+to questions you type in chat — the agent may end its turn with a question instead.
+
+### Steering vs. queueing
+
+While the agent is working the composer shows a **Queue | Steer** toggle (the default comes
+from Settings → General → *Send mode while working*, initially **Queue**). Enter (or the
+paper-plane) sends the message using the selected mode:
+
+- **Steer** — the message is promoted into the conversation at the next step boundary, so the
+  model sees it *in the current run* before deciding its next tool call. It appears in the
+  pending list immediately with a *Steering* tag.
+- **Queue** — the message waits until the current run ends, then becomes a normal user turn
+  (*Queued* tag). When the task is idle a **Send queued message** button delivers the next
+  queued one.
+
+Pending messages show small ↑ (**Send now** — promote) and ✕ (**Remove**) buttons. While a
+task is idle, Queue and Steer behave the same: the message is just sent. Shift+Enter inserts
+a newline (while a `@` mention popup is open, Enter/Tab accept the highlighted item).
+
+If you press **Stop**, pending steers are converted to queued messages so nothing is lost.
+
+### Errors, stop, resume, interrupts
+
+- **Provider errors** are shown in a red banner in the chat with the message; the task becomes
+  `error` and a **Resume** button appears. Retryable failures (rate limit, 5xx, network) are
+  retried automatically up to 3 times before giving up. “Context too large” triggers automatic
+  compaction and a retry.
+- **Stop** cancels the worker: pending approvals/questions are cancelled, dangling tool calls
+  are repaired, the task returns to idle. Partial streamed text is saved as an *(interrupted)*
+  message.
+- **After a server restart**, any task that was running is marked `interrupted` (not left
+  spinning); press **Resume** to continue from the last stable state.
+- **Step limit** — a run can do at most `agent.max_steps` model steps (default 100); when hit
+  the task ends with an error and can be resumed.
+
+### Context summary messages
+
+When the conversation is compacted (automatically near the threshold or via **Compact**), an
+extra box appears in the chat: *“Context summary”* with the summary the model wrote for the
+older part of the conversation. The older messages are no longer sent to the model but stay
+visible in the transcript, dimmed. The next request starts a fresh prompt epoch.
+
+### Task actions
+
+In the task header / sidebar menu: **Rename** (click the title), **Delete** (removes the task,
+its messages, approvals etc.; files on disk are not touched). Changing the agent is done at
+creation; changing the model, approval mode or workflow is possible while the task exists (a workflow
+change bumps the prompt epoch on the next message; extra workspace folders are chosen at
+creation and changed via the API, `PATCH /api/tasks/{id}` with `extra_dirs`).
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `idle` | nothing running; ready for a message |
+| `running` | the worker is calling the model or executing tools |
+| `awaiting_approval` | a tool call is waiting for your Allow/Deny |
+| `awaiting_input` | the agent asked a question (`ask_user`) |
+| `error` | the last run failed; the error text is stored on the task; **Resume** retries |
+| `interrupted` | the server restarted while the task was running; **Resume** continues |
+
+## What gets injected into the agent (why good prompts matter)
+
+Salfa sends the model a system prompt made of sections you can toggle in
+**Settings → Context & learning → Context injection**: an identity line, the agent profile
+(including its instructions/“soul”), operating rules, environment facts (OS, shell, date, git
+branch), location (host, working directory, workspace folders), project standards files
+(`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, … found in the directory and its
+parents), a snapshot of memory and the skill index, the bound workflow plan and your custom
+instructions. Your typed message may get extra blocks appended server-side: referenced file
+contents for `@mentions`, and a workflow progress block when a workflow is bound. All of
+this is hidden from your message bubble; you only see the chips.
+
+Because those blocks are placed so the beginning of the prompt never changes mid-epoch,
+provider prompt caching keeps working (the status bar shows the cache rate and cached
+tokens). *Reload context* and model switches start a new epoch — that is the moment to make
+changes to memory/skills/settings.

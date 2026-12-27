@@ -1,0 +1,149 @@
+# 10. Settings reference
+
+Open **Settings** (sidebar, bottom). Changes are saved immediately to
+`<home>/config.yaml` unless a page shows a Save button; secrets go to `<home>/.env`.
+Everything can also be edited by hand in those files while Salfa is stopped (the GUI writes
+the whole settings object, so hand edits made while the server runs can be overwritten).
+
+| Section | Purpose |
+| --- | --- |
+| General | Defaults for new tasks |
+| Providers | Endpoints, keys, models |
+| Models & auxiliary | Default model + per-purpose routing |
+| Agent & compaction | Loop, shell, context compaction |
+| Approvals | Modes and allow rules |
+| Context & learning | Context injection, standards, memory, skills, learning |
+| Appearance | Theme, accent, density, status bar |
+| Backend | Host, port, connection info |
+| Update | Pull, rebuild, restart |
+| About | Version & paths |
+
+## General — defaults for new tasks
+
+| Setting | Key | Default | Notes |
+| --- | --- | --- | --- |
+| Default provider / model | `model.provider`, `model.model` | – | Used when neither the task nor its agent picks one. (Also editable on the Models & auxiliary page.) |
+| Approval mode | `agent.approval_mode` | `auto` | Manual (`ask`) / Auto / YOLO. Per-task override via the header pill. |
+| Sending while the agent works | `agent.send_mode` | `queue` | Queue (deliver after the turn) or Steer (inject at the next step). Toggle in the composer overrides per message. |
+| Reasoning effort default | `agent.reasoning_effort` | provider default | off / low / high / max for reasoning models. |
+| Max steps per turn | `agent.max_steps` | 100 | Model calls (with tool batches) before the run stops with an error. |
+
+## Providers
+
+See [Agents, providers & models](07-agents-models-providers.md). Stored under `providers`
+(`name`, `type`, `base_url`, `api_key` → `.env`, `models[]`, `max_tokens_param`,
+`extra_body`, `enabled`). Keys are never displayed again; typing `${VAR}` stores the literal
+reference.
+
+## Models & auxiliary
+
+- **Default model for new tasks** — provider + model selects.
+- **Auxiliary model routing** — for *Title generation*, *Context compaction*, *Reflection
+  (learning)*: enabled toggle, provider, model, reasoning effort. Empty provider/model = follow
+  the task's model. Defaults: title effort `off`, compaction `low`, reflection `low`.
+
+## Agent & compaction
+
+| Setting | Key | Default |
+| --- | --- | --- |
+| Compaction enabled | `agent.compaction.enabled` | on |
+| Threshold (%) | `agent.compaction.auto_threshold` | 85% of the model's context window |
+| Keep recent tokens | `agent.compaction.keep_recent_tokens` | 100 000 |
+| Summary max tokens | `agent.compaction.summary_max_tokens` | 4 000 |
+| Max steps per turn | `agent.max_steps` | 100 |
+| Shell timeout (seconds) | `agent.shell.timeout_s` | 120 |
+| Max shell output (chars) | `agent.shell.max_output_chars` | 60 000 |
+
+## Approvals
+
+- Explains the three modes (Manual: every side-effect action asks; Auto: reads run freely,
+  edits/commands/mutating tools ask; YOLO: everything auto-approved).
+- **Allow rules** — the persistent “Always allow” rules shared by all tasks: a rule with only
+  a tool name auto-approves that tool; a `shell` rule with a prefix auto-approves commands
+  that start with that text. Rules can be added (tool [+ prefix]) and removed here.
+
+## Context & learning
+
+### Context injection
+
+Switches controlling what enters a task's system prompt (all default **on**):
+`identity`, `agent_profile`, `rules`, `environment`, `location`, `standards`, `memory`,
+`skills` (`context.*`). Plus:
+
+- **Custom instructions** (`context.custom_instructions`) — free text appended to every task's
+  system prompt as “# Custom instructions”. Empty = none. (Quick chats never get them.)
+- **Quick-chat system prompt** (`context.quick_chat_prompt`) — the *only* prompt a quick chat
+  receives. See [Quick chats](03-quick-chats.md) for the default text.
+
+### Project standards
+
+- Enabled (`standards.enabled`, default on).
+- File names (one per line) — default `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`,
+  `SOUL.md`.
+- Max chars / file (default 12 000), max chars total (default 30 000).
+
+### Memory
+
+- MEMORY.md budget (default 2 200 chars), USER.md budget (default 1 375 chars).
+- **When memory updates apply** (`memory.refresh`): `next_task` (default — cache-friendly: only
+  new tasks get the new snapshot) or `new_epoch` (a running task detects memory/skills drift
+  before its next request and rebuilds the system prompt).
+- `memory.enabled` (mirrored in the API; off = no snapshot, no memory tool).
+
+### Skills index
+
+- Max skills in the index (default 40), description limit (default 160 chars).
+- Skills enabled + disabled list (managed on the Skills page).
+
+### Learning (reflection)
+
+- **Mode** — Auto / Suggest / Off (default Auto).
+- **When to reflect** — After each run finishes (`turn_end`, default), Only when the task goes
+  idle (`task_end`), Only when I ask (`manual`).
+- **Max auto-writes per task** — default 8; further proposals wait as pending suggestions.
+
+## Appearance
+
+| Setting | Key | Default |
+| --- | --- | --- |
+| Theme | `ui.theme` | `dark` (or `light`) |
+| Accent | `ui.accent` | `indigo` (violet, sky, emerald, amber, rose) |
+| Density | `ui.density` | `comfortable` (or `compact`) |
+| Status bar segments | `ui.status_bar` | status, model, context, tokens, cache, cost, latency, backend |
+
+Theme/accent/density are applied immediately when changed on the Appearance page. The status
+bar segments are toggled on the same page (the bottom bar itself is visible on desktop and
+wraps on small screens).
+
+## Backend
+
+- **Host / Port** (`server.host`, `server.port`, defaults `127.0.0.1:8788`) — where `salfa
+  serve` listens when started without `--host/--port`. Use `0.0.0.0` to reach it from other
+  devices (clients sign in with the token). Takes effect on the next server start.
+- **This connection** card — server URL, whether you are connected over a local or remote
+  address, token status (never the token itself), client version info.
+
+## Update
+
+- **Update Salfa** — status card: current commit, branch, how many commits behind the remote,
+  whether the tree is dirty (blocks the update), *Check* and *Apply update* buttons, and the
+  step-by-step result (git merge → install → build → restart). See
+  [Install & first task](01-install-setup.md#updating-salfa).
+- **Update settings** — `update.enabled`, `update.repo_dir` (empty = auto-detect the checkout
+  Salfa runs from), `update.remote` (origin), `update.branch` (empty = current), `update.
+  install_command` (empty = auto: editable install of `backend/`), `update.build_command`
+  (empty = auto: `npm install && npm run build` in `frontend/`), `update.restart` (restart the
+  server after a successful update).
+
+## About
+
+Version, home directory, paths (config, DB, memory, skills) and links — handy for
+troubleshooting and backups.
+
+## Settings via API / config file
+
+`GET /api/settings` returns the full settings object (with API keys replaced by a
+`api_key_set` flag), `PATCH /api/settings` merges a partial object (used by every GUI page).
+The on-disk layout mirrors the keys above (`server`, `model`, `auxiliary`, `providers`,
+`agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `mcp_servers`,
+`ui`, `update`). Unknown keys are ignored; invalid values are rejected with a message.

@@ -1,0 +1,195 @@
+# 12. Troubleshooting
+
+First stop: `salfa doctor` (or `backend/.venv/bin/salfa doctor`, Windows
+`backend\.venv\Scripts\salfa.exe doctor`) — it checks the home directory, Python version,
+database, config, frontend build, token and reports readable answers.
+
+## Installation
+
+- **“Python 3.11 or newer is required”** — install Python 3.11+ (python.org or your package
+  manager) and re-run the installer; on Windows tick *Add python.exe to PATH*.
+- **“npm was not found — the web UI was not built”** — the backend works but there is no GUI
+  until you install Node.js 20+ and run `cd frontend && npm install && npm run build`, then
+  restart Salfa. `salfa doctor` reports whether `frontend/dist/index.html` exists.
+- **`backend/.venv is missing`** when running `./scripts/run.sh` — run `./scripts/install.sh`
+  (or `install.ps1`) first.
+- **`salfa: command not found`** — use the full path (`backend/.venv/bin/salfa` /
+  `backend\.venv\Scripts\salfa.exe`) or add `~/.local/bin` to PATH (Linux/macOS installer
+  symlinks it).
+- **Editable install errors on pip** — upgrade pip inside the venv
+  (`backend/.venv/bin/python -m pip install -U pip`) and re-run
+  `pip install -e backend`.
+
+## Starting and connecting
+
+- **Port already in use** — another Salfa (or another program) holds 8788. Stop it or start
+  with `salfa serve --port 8790`; update anything that pointed at 8788.
+- **“can't reach this page” from another device** — start with `--host 0.0.0.0`, allow the
+  port in the firewall, and use the computer's LAN address (not `127.0.0.1`). VPN/tailscale
+  addresses work the same way.
+- **Sign-in screen rejects the token / 401 everywhere** — the token is in `~/.salfa/token`
+  (printed in the server banner). Copy it exactly. If you changed ports/hosts, the browser
+  may have cached an old token: clear site data or open `http://host:port/#token=<token>`.
+  Delete `~/.salfa/token` and restart Salfa to rotate the token (all clients must sign in
+  again).
+- **Blank page after an update** — the UI build may be stale or failed; run
+  `cd frontend && npm run build`, check `salfa doctor`, hard-refresh the browser
+  (`Ctrl+Shift+R`).
+- **GUI shows “Reconnecting…”** — the backend stopped or restarted; check the terminal
+  running `salfa serve` and the logs in `<home>/logs/`. When it is back the page reconnects
+  and resyncs by itself.
+
+## Providers and models
+
+- **“No model configured”** — set a default model (Settings → Models & auxiliary) or give the
+  agent/task a provider+model; first add a provider with at least one model.
+- **Authentication failed (401/403)** — wrong or missing API key; re-enter it under Settings →
+  Providers (keys are write-only — paste it again). For `${VAR}` references make sure the
+  variable is set in the environment of the `salfa serve` process.
+- **402 / insufficient balance** — the provider says the key has no credit.
+- **404 / model not found** — check the model id (use *Discover models*) and the base URL
+  (most OpenAI-compatible gateways need the `/v1` suffix).
+- **400 rejected the request** — read the message shown in the task; typical causes: an
+  unsupported parameter for that model (clear *Extra body* / *Max tokens param*), or a model
+  that doesn't accept `max_tokens` (`max_completion_tokens` instead).
+- **429 rate limit / 5xx** — Salfa retries automatically up to 3 times with backoff; if it
+  still fails the task turns `error` and shows the provider's text. Press **Resume** or switch
+  model.
+- **Copilot: sign-in says no subscription / token exchange failed** — the GitHub account needs
+  an active Copilot subscription. Otherwise sign out (Disconnect) and connect again; the
+  device code must be entered at `github.com/login/device` before it expires.
+- **Discover models finds nothing** — the endpoint doesn't implement `/models`; add the model
+  id manually in the provider editor.
+- **Wrong thinking behaviour** — set the model's *reasoning mode* correctly (`deepseek`,
+  `openai`, `auto`, `none`) and the *reasoning effort* in the task picker/agent/settings.
+
+## Tasks
+
+- **Task stuck at “awaiting approval/input” after a restart** — pending approvals/questions
+  are cancelled on shutdown; the task is marked interrupted. Press **Resume** (it repairs
+  dangling tool calls and continues), or send a new message.
+- **“Context too large” / “maximum context length”** — Salfa compacts automatically and
+  retries; if the model still refuses, press **Compact** in the header or start a new task,
+  or lower *Keep recent tokens / Threshold* in Settings → Agent & compaction.
+- **Step limit reached (max steps)** — the run exceeded `agent.max_steps` (default 100). Split
+  the work into smaller requests, raise the limit, or bind a [workflow](06-workflows.md) to
+  keep the agent focused; then **Resume**.
+- **The agent ignores new memory / skills / AGENTS.md changes in a running task** — snapshots
+  enter at prompt-epoch boundaries: press **Reload context** (or start a new task), or set
+  Memory refresh to `new_epoch`.
+- **Cache rate dropped after an action** — anything that changes the system prompt starts a
+  new epoch: *Reload context*, switching model, binding/editing a workflow, changing workspace
+  folders, model switch, compaction with `new_epoch` refresh. Normal chatting does not.
+- **My steered message didn't take effect immediately** — steers are injected at the *next
+  step* (after the current model call finishes). If the model is in a long tool call, wait or
+  press Stop. Queued messages wait for the run to end.
+- **A shell command hangs** — the shell tool times out after `agent.shell.timeout_s`
+  (default 120 s) and kills the process group; raise the timeout in Settings → Agent &
+  compaction if a build legitimately takes longer (the model can also pass `timeout_ms`).
+- **Stop doesn't seem to end the run instantly** — the in-flight HTTP request is cancelled at
+  the next await point; large streamed answers stop within a moment. Partial text is saved as
+  *(interrupted)*.
+- **A task disappeared or data is wrong** — restore `state.db` from a backup (copy it while
+  Salfa is stopped). The Changes baseline and accepted hunks are in the same DB.
+
+## Files, search, changes, review
+
+- **Search/quick open misses files** — noisy directories (`.git`, `node_modules`, `dist`,
+  `build`, `.venv`, caches…) and files > 1.5 MB are skipped; only text files are searched.
+  Extra workspace folders are searched too (results prefixed with the folder name).
+- **Can't edit a file in the Files tab** — binary files and files > 2 MB are read-only;
+  Markdown opens in preview mode (switch to *Code* to edit); the tab must be for a normal task
+  (quick chats have no Files tab). Remember to save with `Ctrl+S` — closing the tab discards
+  unsaved edits (the orange *Unsaved* badge warns you).
+- **Two people editing the same file** — if the file changed on disk after you opened it, a
+  banner warns you; *Reload* re-reads it before you save over the change.
+- **Changes tab looks empty although files changed** — the baseline was taken when the task
+  was created in the *main* working directory only (extra workspace folders are not tracked
+  here); accepted hunks are hidden from the pending list by design.
+- **Reject hunk failed / “stale”** — the working file changed since the diff was computed
+  (e.g. the agent wrote it again). Refresh the Changes tab and retry.
+- **Review tab says “not a git repository”** — pick another folder with *Browse*; the Review
+  tab requires git on PATH.
+- **A diff is huge or truncated** — very large files/changes are capped by the API; inspect
+  them in a terminal.
+
+## Workflows
+
+- **Stages don't turn green** — the workflow must be bound under *Task workflow* in the
+  Workflow tab, and the agent must call `workflow_complete` with the stage id from the plan
+  (`[n1]` etc.). Check the tool cards in the chat; the tool's result lists the remaining
+  stages. Editing a bound workflow rebuilds the prompt epoch, so the new plan is used from
+  the next step.
+- **The agent skips ahead** — the `<workflow-status>` block and the tool reply tell it what
+  is next; labels that clearly describe each node help. You can also steer: “finish the Build
+  stage before moving on”.
+- **A stage is missing from the palette** — built-in stages you deleted are hidden; use *New
+  stage* to add your own, or restore `workflows.json` from a backup.
+- **Workflow changes not visible on a running task** — the epoch rebuild happens on save
+  (idle) or on the next message (running); if the task is awaiting approval, the change
+  applies after that step.
+
+## Memory, skills, learning
+
+- **Memory save rejected (budget)** — the file is over its character budget (defaults 2 200 /
+  1 375). Consolidate or remove an entry (entries are separated by a line `§`), or raise the
+  budget in Settings → Context & learning → Memory.
+- **Reflection never runs** — check Mode isn't *Off* and *When to reflect* isn't *Only when I
+  ask*; then look for an error toast/learning row. Reflection needs a working auxiliary model
+  (or the task's model). Use the ✨ **Learn now** button to force it.
+- **A learning was applied that I don't want** — open the Memory & learning page, find it in
+  the Learnings list and press **Undo**; or restore the previous memory version from history.
+- **Skill not visible to the agent** — it may be disabled on the Skills page, excluded by the
+  agent's skills selection, over the index limit (Settings → Skills index), or its folder is
+  missing a valid `SKILL.md` frontmatter (`name`, `description`). The Skills page shows a
+  *learned/user/installed/builtin* badge — check the origin.
+- **Skill install from git fails** — needs `git` on PATH and network access; private repos
+  need credentials available to git. Zip installs expect at least one `SKILL.md` folder.
+
+## Tools, MCP and the CLI bridge
+
+- **`salfa tool call` fails with 401/connection refused** — the CLI talks to the running
+  server; make sure `salfa serve` is up. Inside agent shell calls `SALFA_SERVER_URL` and
+  `SALFA_TOKEN` are injected; from your own terminal the CLI uses `~/.salfa` defaults (set
+  `SALFA_HOME` if you use a custom home).
+- **MCP server shows an error on Test** — check command/args (does the command exist on the
+  backend host?), environment variables, URL/headers for http, and the timeout. Stdio servers
+  that print banners to stdout can break the protocol — run with quiet flags.
+- **MCP/custom tool “not allowed for this agent”** — add the server/tool to the agent's
+  selection on the Agents page (or the shell call was denied by you).
+- **Custom tool rejected** — the YAML must have a valid `name`, a `description`, and either
+  `argv` (list) or `command` (string); `params` must be a JSON Schema object.
+
+## Updating
+
+- **Update says “uncommitted local changes”** — commit or stash them in the checkout, or
+  point `update.repo_dir` at a clean clone. Updates are fast-forward only.
+- **Update failed at install/build** — read the step output on the card (pip/npm errors); fix
+  the environment (network, node version) and retry. The repository is fast-forwarded before
+  install, so a failed build leaves the checkout updated but the UI possibly stale — re-run
+  the build manually.
+- **Server didn't come back after restart** — the restarted process logs to the same terminal
+  if you started Salfa from one; check `<home>/logs/`. Start manually with `salfa serve`; a
+  running task that was interrupted shows **Resume**.
+
+## Logs, reset, backup
+
+- **Logs** — `<home>/logs/` plus the terminal output of `salfa serve` (raise detail with
+  `--log-level info` or `debug`). A task's provider error is also stored on the task and shown
+  in the chat banner.
+- **Backup everything** — copy the home dir (default `~/.salfa`): `config.yaml`, `.env`,
+  `state.db`, `memory/`, `skills/`, `agents/`, `tools/`, `workflows.json`, `snapshots/`,
+  `token`. Restore while Salfa is stopped.
+- **Clean reset** — stop Salfa and delete `~/.salfa` (this deletes tasks, memory, skills you
+  created, agents, keys and the token). New token and fresh config are generated on the next
+  start. `frontend/dist` and the database can also be rebuilt: `pip install -e backend`,
+  `npm run build`.
+- **Developer checks** — `cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests -q`
+  (unit/API tests) and `cd e2e && npx playwright test` (end-to-end browser suite, starts its
+  own isolated backend). See the [development guide](../architecture/13-development.md).
+
+## Still stuck?
+
+Check the [architecture docs](../architecture/README.md) to understand the expected flow, and
+inspect the server log (`salfa serve --log-level info`); most failures surface as a readable
+provider message in the task's red banner or as a toast in the GUI.

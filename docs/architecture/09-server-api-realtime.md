@@ -1,0 +1,247 @@
+# 9. Server, API & realtime
+
+The backend web layer is two files: `server/app.py` (FastAPI app, auth wiring, WebSocket,
+static SPA) and `server/api.py` (~70 REST handlers on one `APIRouter`). Everything is
+synchronous Python calling into the `Runtime`; long operations are pushed to threads where
+needed (`asyncio.to_thread`).
+
+## 1. Creating the app and booting
+
+`cli.py: cmd_serve` → `cli_boot.build_runtime(home, server_url, port_override)` →
+`server/app.py: create_app(rt)` → `uvicorn.run(app, host, port)`.
+
+`build_runtime`:
+
+1. resolves `SALFA_HOME` (`--home` > `SALFA_HOME` > `~/.salfa`), `Paths.from_env().ensure()`
+   (creates `agents/ tools/ skills/ memory/ snapshots/ bin/ logs/`);
+2. builds `SettingsManager(paths)` and `load()`s `config.yaml` + `.env`; obtains the token
+   (`settings.token()` — reads `<home>/token` or creates a random 32-byte hex token);
+3. opens `Database(paths.db)` (creates/migrates tables);
+4. builds `Runtime(paths, sm, db, server_url, token)`:
+   - constructs stores: `AgentStore`, `MemoryStore` (with limits from settings), `SkillStore`,
+     `WorkflowStore`, `ChangeTracker`, `ReviewService`, `McpManager`, `CustomToolStore`,
+     `EventBus`;
+   - `runtime.startup()`: `db.reset_running_tasks()` (tasks in `running`/`awaiting_*` →
+     `interrupted`), `db.cancel_all_pending()` (pending approvals/questions → cancelled) —
+     anything left over by a previous process is neutralised;
+5. `ensure_cli_shim(paths)` writes `<home>/bin/salfa` (and `salfa.cmd` on Windows) that execs
+   the venv's `salfa` with `SALFA_HOME` set.
+
+`create_app(rt)` sets `app.state.rt = rt`, `app.state.dist_dir = frontend/dist` (override with
+`SALFA_FRONTEND_DIST`, resolved relative to the repo from the package), includes the API
+router, registers SIGTERM/startup/shutdown hooks (`await rt.shutdown()` stops all sessions and
+background tasks), and mounts the WebSocket + SPA routes.
+
+## 2. Authentication
+
+- **Token**: `rt.token` (the value in `<home>/token`, printed in the banner).
+- **REST**: every route except `GET /api/health` uses `Depends(require_auth)` →
+  `extract_token(request)` reads `x-salfa-token` header, `Authorization: Bearer …`, or
+  `?token=`; compared with `secrets.compare_digest`. Failure → `401 {"detail": "Unauthorized —
+  a valid Salfa token is required."}`. `GET /api/auth/verify` exists for the SPA to test a
+  token.
+- **WebSocket**: `/ws` checks `?token=` (or `x-salfa-token` header) before accepting; wrong
+  token → connection closed.
+- **Local convenience**: when `index.html` is served to a loopback client
+  (`127.0.0.1`, `::1`, `localhost`, `testclient`), the app injects
+  `<script>window.__SALFA_TOKEN__="…"</script>` into `<head>`; remote clients get the plain
+  HTML and the SPA's connect screen asks for the token (stored in `localStorage`).
+- CORS is not opened (same-origin SPA; the Vite dev server proxies `/api` and `/ws`).
+
+## 3. REST API reference
+
+All routes are under `/api` and require auth unless noted. Bodies are JSON; errors are
+`HTTPException` with `{"detail": "message"}` (400 validation / 404 not found / 401 auth).
+
+### Health, auth, meta, settings
+
+| Method & path | Body → Response |
+| --- | --- |
+| `GET /api/health` *(open)* | → `{ok, name, version}` |
+| `GET /api/auth/verify` | → `{ok: true}` (401 if token bad) |
+| `GET /api/meta` | → `{version, home, paths, python, platform, provider_presets?, counts…}` (About page) |
+| `GET /api/settings` | → settings object with providers' keys reduced to `api_key_set` |
+| `PATCH /api/settings` | partial settings merge (any section) → saved settings; emits `settings.updated`; `__clear__` clears a key |
+
+### Providers & update
+
+| Method & path | Body → Response |
+| --- | --- |
+| `POST /api/providers/{pid}/test` | `{model?}` → `{ok, error?}` (live tiny completion) |
+| `POST /api/providers/{pid}/fetch-models` | → `{models: [ids]}` |
+| `POST /api/providers/discover` | draft or existing provider config (`{provider_id?}` or `{type, base_url, api_key?, id?}`) → `{models: [{id, label?, context_window?, max_tokens?, reasoning_mode, reasoning?, added}]}` |
+| `GET /api/update/status` | → `{available, behind, ahead, dirty, can_update, reason, enabled, sha, remote_sha, branch, upstream, error?, notes?…}` |
+| `POST /api/update/apply` | `{restart?: bool}` → `{ok, error, steps: [{name, ok, output}], before, after, status, restarting?, restart_note?}` |
+| `POST /api/providers/copilot/device` | → `{device_code, user_code, verification_uri, expires_in, interval}` |
+| `POST /api/providers/copilot/poll` | `{device_code}` → `{status: ok|pending|slow_down|expired|denied|error, access_token?, message?}` (on `ok`, the key is saved to the provider referenced by the poll body / the saved provider) |
+| `GET /api/providers/copilot/status?pid=` | → `{connected, login?, error?}` |
+| `POST /api/providers/copilot/disconnect` | `{provider_id}` → clears the stored key |
+
+### Agents, tools, MCP
+
+| Method & path | Body → Response |
+| --- | --- |
+| `GET /api/agents` | → `{agents: [Agent…]}` |
+| `POST /api/agents` · `PUT /api/agents/{aid}` · `DELETE /api/agents/{aid}` | agent fields → `{agent}` / `{agents}`; emits `agents.updated` |
+| `GET /api/tools` | → `{builtin: [schemas…], custom: [CustomTool dicts…]}` |
+| `GET /api/tools/catalog?task_id=` | → `{tools: [{name, description, source: builtin|custom|mcp, read_only?, needs_approval?, input_schema, server?}]}` filtered to the task's agent when `task_id` given |
+| `GET /api/tools/custom/template` | → `{yaml: TEMPLATE_YAML}` |
+| `PUT /api/tools/custom/{name}` | `{yaml}` → validates & saves → `{custom: [...]}`; emits `tools.updated` |
+| `DELETE /api/tools/custom/{name}` | → `{custom: [...]}` |
+| `POST /api/tools/test` | `{name, args?, task_id?}` → `{ok, content, meta}` (custom or MCP tool) |
+| `POST /api/tools/call` | `{tool, args, task_id?}` → `{ok, content, meta}` (permission-checked; used by the CLI bridge) |
+| `GET /api/mcp` | → `{servers: [{id, …, tools: [...], error?}]}` |
+| `PUT /api/mcp/{sid}` · `DELETE /api/mcp/{sid}` | server settings → `{servers}`; emits `mcp.updated` |
+| `POST /api/mcp/{sid}/test` | → `{ok, tools, error?}` |
+
+### Tasks & messages
+
+| Method & path | Body → Response |
+| --- | --- |
+| `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
+| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?, workflow_id?}` → `{task}`; quick chats skip workdir checks; non-quick tasks take a change baseline; first epoch built |
+| `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
+| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, workflow_id?, extra_dirs?}` → `{task}` (workflow/extra_dirs rebuild the epoch; forbidden on quick chats) |
+| `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
+| `DELETE /api/tasks/{tid}` | → `{ok}`; stops the worker, deletes rows, emits `task.deleted` |
+| `GET /api/tasks/{tid}/messages?after_seq=` | → `{messages, stream}` |
+| `POST /api/tasks/{tid}/messages` | `{text, mode?}` → `{ok, message?, queued?, steered?}`; expands refs & workflow status; idle → starts the worker |
+| `POST /api/tasks/{tid}/stop` | → `{ok, status}` |
+| `POST /api/tasks/{tid}/resume` | → `{ok, error?}` |
+| `POST /api/tasks/{tid}/compact` | → `{compacted, removed?, kept?, reason?…}` |
+| `POST /api/tasks/{tid}/learn` | → reflection result `{proposals, results?, skipped?, error?}` |
+| `POST /api/tasks/{tid}/reload-context` | → `{task}` (epoch bump) |
+| `DELETE /api/tasks/{tid}/queue/{seq}` | remove a pending message → emits `message.deleted` |
+| `POST /api/tasks/{tid}/queue/{seq}/promote` | promote a pending message now |
+| `POST /api/approvals/{aid}` | `{decision: "allow"|"deny", reason?, remember?}` → `{approval}` |
+| `POST /api/questions/{qid}` | `{answer?} ` or `{cancelled: true}` → `{question}` |
+
+### Files, search, changes, review
+
+| Method & path | Body → Response |
+| --- | --- |
+| `GET /api/tasks/{tid}/files?path=&root=` | lazy directory listing for a workspace root (`{path, entries: [{name, path, type, size?, changed?}]}`) |
+| `GET /api/tasks/{tid}/file?path=&root=` | file content `{path, content, size, binary, truncated?, editable, lang?, changed?}` (≤ ~600 KB read, 2 MB edit limit) |
+| `PUT /api/tasks/{tid}/file` | `{path, content, root?}` → saves UTF-8 text to disk → `{ok, bytes}` |
+| `GET /api/tasks/{tid}/search?q=&case_sensitive=&regex=&whole_word=&limit=` | → `{results: [{path, root?, matches: [{line, text, col?, len?}]}], total, files, truncated?}` across all roots |
+| `GET /api/tasks/{tid}/file-index` | → `{files: [relative paths across roots, capped 20 000], truncated}` |
+| `GET /api/tasks/{tid}/symbols?q=&file=&limit=` | → `{symbols: [{name, kind, line, file}]}` for `@file#symbol` completion |
+| `GET /api/tasks/{tid}/changes` | → `{baseline, files: [{path, status, old_path?, additions, deletions, hunks: [{hash, header, old_start, old_lines, new_start, new_lines, lines, accepted?}], accepted?}], summary: {files, additions, deletions}}` |
+| `POST /api/tasks/{tid}/changes/hunk` | `{path, hash, action: "accept"|"reject"}` |
+| `POST /api/tasks/{tid}/changes/file` | `{path, action: "accept"|"reject"}` |
+| `GET /api/review/status?path=` | → `{is_git, repo_root, error?, branch, detached, head, head_subject, dirty, working_copy: [file…], branches: [names], stashes: [{ref, message, date}], commits: [{sha, subject, author, date}…]}` |
+| `GET /api/review/diff?path=&kind=&file=&base=&compare=&commit=&stash=` | → `{diff, files?}` per kind (working file, branch comparison file list/diff, commit, stash) |
+| `GET /api/fs/browse?path=` | directory browser for pickers → `{path, parent, entries: [{name, path}], roots?}` |
+| `GET /api/fs/recent` | → `{dirs: [recent working directories]}` |
+
+### Skills, memory, learning, workflows
+
+| Method & path | Body → Response |
+| --- | --- |
+| `GET /api/skills` | → `{skills: [...], builtin_dir, disabled: [...]}` |
+| `POST /api/skills` | `{name, description, body, category?}` → creates user skill |
+| `GET /api/skills/{name}` · `PUT /api/skills/{name}` · `DELETE /api/skills/{name}` | view / update / delete a skill |
+| `POST /api/skills/install` | `{source_type: "git"|"zip"|"path", value}` → `{installed: [names], skills: [...]}` |
+| `POST /api/skills/assist` | `{messages, task_id?}` → `{reply, skill?, provider_id, model_id, usage}` (skill-creator chat) |
+| `GET /api/memory` | → `{memory, user, limits, entries?}` |
+| `PUT /api/memory/{target}` | `{content}` → `{ok, content, used, limit}` (manual save + history) |
+| `POST /api/memory/history/{hid}/restore` | → `{ok, memory?, user?}` |
+| `GET /api/learnings` | → `{learnings: [...]}` |
+| `POST /api/learnings/{lid}/accept` · `/dismiss` · `/undo` | → `{status, learning}` |
+| `GET /api/workflows` | → `{stages, workflows}` |
+| `POST /api/workflows` | → `{workflow, stages, workflows}` |
+| `PUT /api/workflows/{wid}` · `DELETE /api/workflows/{wid}` | save (rebuilds bound tasks' epochs) / delete (unbinds) |
+| `PUT /api/workflows/stages/{sid}` · `DELETE /api/workflows/stages/{sid}` | create/update stage · delete/hide |
+
+## 4. WebSocket & the event bus
+
+### EventBus (`events.py`)
+
+```python
+class EventBus:
+    subscribers: set[asyncio.Queue]            # one bounded queue per WS connection (maxsize 4000)
+    def publish(task_id, type_, payload, *, persist=True):
+        envelope = {"id": next_id, "task_id": task_id, "type": type_, "payload": payload, "ts": now()}
+        for q in subscribers: q.put_nowait(envelope) or drop-oldest + put
+        if persist: db.add_event(task_id, type_, payload)     # audit trail in `events`
+    def subscribe() -> Queue;  unsubscribe(q)
+```
+
+`Runtime.emit(...)` is a thin wrapper. `persist=False` marks **ephemeral** events (deltas and
+live progress); persistent events also land in the `events` table (never replayed to clients —
+the GUI resyncs via REST on reconnect).
+
+### WS protocol (`app.py`)
+
+- `ws://host:port/ws?token=<token>` → after auth: `queue = rt.events.subscribe()`.
+- Loop: wait for an envelope from the queue with a 15 s timeout; on timeout send
+  `{"type": "heartbeat", "ts": …}`; otherwise `send_json(envelope)`. On disconnect:
+  `unsubscribe`. Slow clients simply lose events from their bounded queue; the SPA then shows
+  stale state until the next resync (it calls `refreshTasks`/`refreshDetail` on
+  `__reconnected`).
+
+### Event types
+
+| Type | Payload (key fields) | Persisted | Meaning |
+| --- | --- | --- | --- |
+| `task.created` | `{task}` | ✓ | new task row |
+| `task.updated` | `{task}` | ✓ | any task field changed (status, title, prompt_epoch, workflow_id…) |
+| `task.deleted` | `{id}` | ✓ | task removed |
+| `message.created` | `{message}` | ✓ | new message row (active or pending) — UI appends |
+| `message.completed` | `{message, stream_id?}` | ✓ | an assistant/tool message finished (or the live stream was persisted) |
+| `message.updated` | `{message}` | ✓ | message edited by the runtime (e.g. steer → queued) |
+| `message.deleted` | `{seq}` | ✓ | message removed (promotion, pending delete) |
+| `message.delta` | `{stream_id, channel: "text"|"reasoning", delta}` | – | streaming text chunk |
+| `run.started` | `{stream_id}` | – | a model step started streaming |
+| `run.retrying` | `{attempt, message}` | – | retryable provider error, sleeping before retry |
+| `run.finished` | `{task_id, status}` | ✓ | worker ended a turn (idle / error) |
+| `run.error` | `{message, code, retryable, detail}` | ✓ | a step failed |
+| `tool.started` | `{tool_call_id, name, args}` | – | tool call began executing |
+| `approval.requested` | `{approval}` | ✓ | approval card to show |
+| `approval.resolved` | `{approval}` | ✓ | allowed/denied/cancelled (by user or on Stop) |
+| `question.requested` | `{question}` | ✓ | `ask_user` question card |
+| `question.resolved` | `{question}` | ✓ | answered / cancelled |
+| `files.changed` | `{task_id, …}` | ✓ | files in the working dir changed (after write/edit/shell) |
+| `context.compacted` | `{removed, kept, summary_tokens, fallback, model, manual, summary_seq, usage}` | ✓ | compaction done — summary message appears |
+| `workflow.updated` | `{workflow_id, state, task}` | ✓ | workflow progress changed (node completed) |
+| `workflows.updated` | `{workflow_id?}` | – | workflow definitions/stages changed — GUI reloads them |
+| `memory.updated` | `{targets}` | ✓ (learning path uses –) | memory files changed |
+| `skills.updated` | `{…}` | ✓ / – | skills changed |
+| `learning.updated` | `{learning}` | ✓ | learning row status changed |
+| `learning.error` | `{task_id, message}` | ✓ | reflection failed |
+| `tools.updated` · `mcp.updated` · `agents.updated` · `settings.updated` | `{}` | – | catalogs/settings changed — pages reload |
+| `__reconnected` *(client-side only)* | – | – | synthetic event injected by `lib/ws.ts` after a reconnect: the store resyncs everything |
+
+`ctx` for the reader: the GUI store (`lib/store.ts: handleEvent`) is the authoritative consumer
+— see [10](10-frontend.md) for how each type is reduced.
+
+## 5. Static SPA serving
+
+Routes at the end of `app.py`:
+
+- `GET /assets/{file}` → files from `frontend/dist` with
+  `Cache-Control: public, max-age=31536000, immutable` (hashed names).
+- Any other non-`api/`, non-`ws` path → `index.html` with `Cache-Control: no-store` (and the
+  loopback token injection described above). If `dist/` is missing, `/` returns a small
+  “backend is running — build the UI” page; other paths 404.
+- `SALFA_FRONTEND_DIST` env var overrides the dist directory.
+
+In development the Vite dev server (`npm run dev`, port 5173) proxies `/api` → `http://127.0.0.1:8788`
+and `/ws` → `ws://127.0.0.1:8788` (`frontend/vite.config.ts`), so the SPA can be hot-reloaded
+against a running backend.
+
+## 6. Request → event round trip (example: approving a tool)
+
+```
+Runtime.request_approval:  approval row(pending) → pending_approvals[id]=Future
+                           status="awaiting_approval" → emit approval.requested
+                           worker awaits the Future
+GUI: ApprovalCard → POST /api/approvals/{id} {decision:"allow", remember:true}
+api.py: Runtime.resolve_approval → row approved → future.set_result({decision:"allow", remember:True})
+                                   emit approval.resolved
+worker: resumes → maybe add_rule → execute_builtin → finish() → message.completed (tool)
+```
+
+No polling anywhere: every state transition is an event, and the SPA keeps a single WebSocket.
+
+Next: [Frontend →](10-frontend.md)

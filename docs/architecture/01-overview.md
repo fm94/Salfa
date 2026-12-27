@@ -1,0 +1,195 @@
+# 1. System overview
+
+## Goals and constraints
+
+| Goal | How the architecture serves it |
+| --- | --- |
+| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`) are appended to the *new* user message, never inserted into the history; the tool schema set is tiny and fixed (7 builtins + conditional `workflow_complete`); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
+| **Own agent loop, no framework** | `runtime.py` implements the loop directly on top of provider clients (`providers/*`). This gives control over the exact wire bytes (prefix stability), reasoning passthrough (`reasoning_content` echo), approvals, steering, streaming, usage/cache accounting and error retries — things third-party loops abstract away or fight against. |
+| **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
+| **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
+| **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`), Pydantic settings, and 129 backend tests + 24 Playwright e2e specs. |
+
+## Tech stack
+
+| Layer | Choice | Notes |
+| --- | --- | --- |
+| Backend language | Python **3.11+** | `backend/pyproject.toml`, package `salfa`, console script `salfa`. |
+| HTTP server | **FastAPI** + **uvicorn[standard]** | `server/app.py` builds the app; `cli.py: serve` runs it. |
+| HTTP client | **httpx** (async, streaming) | One client class per provider type; `AsyncBaseTransport` injectable for tests. |
+| Settings | **Pydantic v2** + **PyYAML** | `config.py`: `Settings` tree ↔ `config.yaml`; secrets in `.env`. |
+| Storage | **SQLite** (WAL) via stdlib `sqlite3` | `db.py`: one class, idempotent migrations. |
+| MCP | official **`mcp`** SDK | `mcp/manager.py`: stdio + streamable HTTP transports. |
+| Frontend | **React 19** + **TypeScript** + **Vite** | `frontend/`, builds to `frontend/dist` (served by FastAPI). |
+| GUI state | **zustand** store (`lib/store.ts`) | One store, events from WS reduce into it. |
+| Editor | **CodeMirror 6** (`@codemirror/*`, `@codemirror/search`) | `components/CodeView.tsx`. |
+| Markdown | **react-markdown** + `remark-gfm` + `rehype-highlight` | Streaming-aware in `tabs/chat/Markdown.tsx`. |
+| Icons | **lucide-react** | |
+| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (129), `e2e/` (24). |
+
+No ORM, no state framework on the server, no build step for the backend.
+
+## Source layout
+
+```
+backend/salfa/
+├── cli.py, cli_boot.py        `salfa serve|version|doctor|tool|skill`; shared runtime boot
+├── config.py                  Pydantic settings tree, SettingsManager (load/patch/secrets)
+├── paths.py                   SALFA_HOME layout (Paths dataclass)
+├── db.py                      SQLite schema + DAO (tasks, messages, approvals, questions, …)
+├── runtime.py                 Runtime + TaskSession (the agent core), workspace tools, refs, events
+├── events.py                  EventBus (subscriber queues + persistence hook)
+├── approval.py                needs_approval policy, remember rules, previews helpers (with runtime)
+├── aux.py                     auxiliary routing (title / compaction / reflection)
+├── agents.py                  Agent profiles (markdown files in agents/)
+├── memory/store.py            MEMORY.md / USER.md store with budgets + history
+├── skills/store.py, assist.py skills store (+ builtin_skills/), skill-creator assistant
+├── workflows.py               stages + workflow graphs, plan/status text, topo order
+├── changes.py, diffutil.py    per-task baselines, diffs, hunks, accept/reject
+├── review.py                  git review (status, working diff, branch compare, stashes, commits)
+├── update.py                  self-update (git ff, install, build, restart)
+├── presets.py                 provider presets (+ model defaults heuristics)
+├── util.py                    ids, hashing, token estimates, atomic writes, truncation
+├── agent/
+│   ├── prompt.py              system prompt assembly, standards loader, quick prompt
+│   ├── context.py             build_chat_request, tools_for_task, token estimates, context snapshot
+│   ├── compact.py             compaction planning + summary call
+│   ├── learning.py            reflection: proposals, apply, undo
+│   ├── refs.py                @file / @file#symbol parsing, symbol index, block extraction
+│   └── think.py               inline <think> stream splitter
+├── providers/
+│   ├── base.py                ChatRequest, ProviderConfig, ProviderError, usage, cost, error classification
+│   ├── openai_compat.py       OpenAI-compatible streaming client + reasoning dialects
+│   ├── anthropic.py           Anthropic Messages streaming client
+│   ├── copilot.py             GitHub device flow, Copilot token exchange, CopilotClient
+│   ├── mock.py                deterministic test provider (mock:… directives)
+│   └── registry.py            get_client, model resolution, discovery
+├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), custom.py (YAML tools)
+├── server/                    app.py (FastAPI app, WS, SPA), api.py (all REST handlers)
+├── builtin_skills/            6 read-only SKILL.md packages
+└── tests → backend/tests/     129 pytest tests
+frontend/src/
+├── main.tsx, App.tsx          entry; app shell, mobile bar, routing between task view and pages
+├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts
+├── components/                ui.tsx (Button, Modal, …), Sidebar, Landing, NewTaskDialog, DirBrowser, ModelPicker, CodeView, QuickOpen, DiffView, StatusBar, ChipSelect, SalfaMark
+├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
+├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/ProvidersSettings
+└── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (24 specs)
+scripts/                       install.sh, run.sh, install.ps1, run.ps1
+```
+
+## Component responsibilities
+
+| Component | Lives in | Responsibility | Depends on |
+| --- | --- | --- | --- |
+| **Paths** | `paths.py` | Resolve `SALFA_HOME` and every file/dir path | env |
+| **SettingsManager** | `config.py` | Load/validate/patch settings; merge `.env` secrets; expose provider configs | PyYAML, `.env` |
+| **Database** | `db.py` | All SQL; returns plain dict rows; JSON columns decoded | SQLite |
+| **EventBus** | `events.py` | Publish events to subscriber queues; persist persistent events | Database |
+| **Runtime** | `runtime.py` | Wires everything; owns stores (`agents`, `memory`, `skills`, `workflows`, `tracker`, `review`, `mcp`, `tools_custom`); sessions; workspace/search ops; prompt epoch; refs; task CRUD; approvals/questions; title & reflection scheduling; update | all stores, providers |
+| **TaskSession** | `runtime.py` | The agent loop for one task (see 02) | Runtime, providers, tools |
+| **aux / providers.registry** | `aux.py`, `providers/` | Pick the model for a purpose; instantiate and call a provider client | SettingsManager |
+| **Prompt builder** | `agent/prompt.py` | Compose the frozen system prompt from agent + settings + snapshots | stores (read) |
+| **Context builder** | `agent/context.py` | Turn stored rows into a `ChatRequest`; tool list; token estimates | db, agents |
+| **Compaction** | `agent/compact.py` | Plan and perform a compaction (aux call) | db, aux |
+| **Learning** | `agent/learning.py` | Reflection prompt, apply/undo learnings | db, memory, skills, aux |
+| **Change tracker** | `changes.py` | Baselines, diffs, hunks, accept/reject | git, db, snapshots |
+| **Review** | `review.py` | Git status/branches/stashes/commits diffs | git |
+| **Update** | `update.py` | Check & apply self-update, restart | git, subprocess |
+| **Server** | `server/app.py`, `api.py` | Auth, REST, WebSocket, static SPA | Runtime |
+| **GUI store** | `lib/store.ts` | Client state: tasks, details, pending approvals, websocket events | api, ws |
+| **GUI views** | `tabs/*`, `pages/*` | Chat, Files/editor, Changes, Review, Workflow; Tools/MCP/Agents/Skills/Memory/Settings | store, api |
+
+## Process model
+
+- **Backend**: one process, one asyncio event loop.
+  - FastAPI handles requests and the WebSocket.
+  - Each running task has an `asyncio.Task` (`TaskSession._main`) stored in
+    `Runtime.sessions[task_id]`; it lives across turns (the worker stops when the turn is done
+    and is restarted by the next `send_message`).
+  - Blocking bits (`git`, file search, snapshots, previews) are pushed to threads with
+    `asyncio.to_thread`.
+  - SQLite calls are synchronous and quick; they run on the loop (one writer, no contention).
+  - Small background tasks: title generation, reflection, self-update — tracked in
+    `Runtime._bg` / `_reflections`, cancelled on shutdown.
+- **Browser**: one SPA; one WebSocket per tab (`/ws?token=…`). Multiple tabs/devices can
+  connect; each gets every event (fan-out). Reconnecting triggers a REST resync.
+- **CLI**: `salfa serve` starts the backend; `salfa tool …` / `salfa skill …` run as separate
+  short-lived processes (the agent's shell uses `salfa tool …`, which talks HTTP to the
+  running server; `salfa skill …` edits the skills folder directly).
+- **No daemons**: nothing runs when `salfa serve` is not running (no cron, no watcher).
+
+## End-to-end flow: one user message
+
+```
+1. GUI composer → POST /api/tasks/{id}/messages {text}
+2. api.py → Runtime.send_message(task_id, text, mode?)
+     • macro-expands @refs: appends <referenced-context> to the text (meta.refs)
+     • appends <workflow-status> when a workflow is bound (text stored expanded)
+     • if the task is running and mode=steer  → store inactive message (meta steer/pending) → WS
+     • if the task is running and mode=queue  → store inactive message (meta queued) → WS
+     • otherwise (idle) → store active user message → status running → WS task.updated
+       → schedule title generation (first message, title_source=auto)
+       → TaskSession.start()
+3. TaskSession._main:
+     promote pending steers → tail            (cache-safe: new rows appended, old inactive rows deleted)
+     last active message is a user/tool message? → _step_once
+4. _step_once:
+     a. compaction check (context_snapshot.auto_compact) → maybe compact_task()
+     b. resolve provider/model → build_chat_request(task, agent, active messages)
+        = system_prompt(epoch) + wire messages + tool schemas + effort
+     c. client.stream_chat(model, req): SSE chunks → "reasoning"/"text"/"done" events
+        → ThinkSplitter splits inline <think> blocks → WS message.delta {stream_id, channel, delta}
+     d. on done: normalize tool calls; persist assistant message (content, reasoning, tool_calls,
+        usage, meta{finish_reason, latency_ms, provider_id, model, stream_id}); WS message.completed;
+        record_usage() → task totals + usage_log
+     e. for each tool call → _handle_tool_call:
+        approval gate (maybe WS approval.requested + await user) → execute_builtin or CLI bridge
+        → persist tool message (ok, content output) → WS message.completed
+        → if the tool touched files: emit files.changed
+5. _main loops: after tools, the next step calls the model again with the tool results.
+   When the model answers without tool calls and nothing is queued → status idle → run.finished
+   → schedule reflection (per settings) → WS to GUI → status bar / chat update.
+```
+
+The GUI receives every step as events and updates the chat live (streaming reveal, tool cards,
+approval cards); the Files/Changes tabs refresh on `files.changed`; the status bar is derived
+from the task's `last_usage`/`context_snapshot`.
+
+## End-to-end flow: GUI startup
+
+1. `GET /` → FastAPI serves `frontend/dist/index.html`; for **loopback** requests it injects
+   `window.__SALFA_TOKEN__` (so local use needs no sign-in); remote requests get the plain page
+   and the SPA shows a token sign-in screen (token also accepted as `#token=…` in the URL or
+   pasted by the user; stored in `localStorage`).
+2. SPA boots (`main.tsx`): `configureApi(token)` → `GET /api/meta`, `/api/settings`,
+   `/api/agents`, `/api/tasks`, `/api/workflows` …; opens `/ws?token=…`.
+3. Events received over WS are reduced into the zustand store; opening a task fetches
+   `GET /api/tasks/{id}` (task + messages + pending approvals/questions + live stream snapshot).
+4. Every user action is a REST call; its effects come back as events (plus the HTTP response
+   for immediate feedback).
+
+## Design decisions worth knowing
+
+- **Prompt epochs instead of dynamic prompts** — see [03](03-prompt-and-context.md). It is the
+  single most important architectural choice for the cache rate.
+- **Own message store with `active` flag** — the transcript shown to the user can contain
+  inactive rows (queued messages, compacted head, deleted pending messages) while the model
+  only sees `active=1` rows in `seq` order. Compaction and promotion both work by flipping
+  `active` and appending, never by rewriting history.
+- **Reasoning kept separately** — `messages.reasoning` is stored and (for DeepSeek-style
+  providers, when tools are present) echoed back as `reasoning_content`, as those APIs require
+  for tool calling with thinking mode.
+- **Fixed tool set + CLI bridge** — keeps cache & tokens lean and approvals uniform (any
+  `salfa tool call …` is a shell command).
+- **Files vs DB** — anything a human might want to edit or version (memory, skills, agents,
+  tools, workflows, config) is a file; anything transactional (tasks, messages, approvals,
+  learnings, usage) is in SQLite.
+- **Secret handling** — provider keys live only in `.env` (`SALFA_<PID>_API_KEY`), referenced
+  from `config.yaml` as `${…}`; the API never returns them (only `api_key_set`).
+- **Everything testable** — provider clients accept an httpx transport; the mock provider has
+  deterministic directives; the e2e suite boots its own backend on an isolated `SALFA_HOME`.
+
+Next: [The agent core →](02-agent-core.md)

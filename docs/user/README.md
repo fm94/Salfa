@@ -1,0 +1,23 @@
+# Salfa user guide
+
+Everything you need to install Salfa, connect a model provider and use every feature.
+No programming required — though Salfa is aimed at people who work on code.
+
+| # | Guide | What you will learn |
+| - | --- | --- |
+| 1 | [Install & first task](01-install-setup.md) | Installing on Linux/macOS/Windows, starting the server, connecting from another device, adding a provider, your first task, CLI basics, self-update |
+| 2 | [Tasks & the Chat tab](02-tasks-and-chat.md) | Creating tasks, approvals, questions, steering vs. queueing, stopping/retrying, what each header control does |
+| 3 | [Quick chats](03-quick-chats.md) | The context-free, tool-free chat mode |
+| 4 | [Files, editor & search](04-files-editor-search.md) | Browsing, editing, searching and quick-opening files; the Changes tab; the Review tab |
+| 5 | [Workspace folders & @references](05-workspace-references.md) | Adding extra project folders, `@file#symbol` mentions, project standards files |
+| 6 | [Workflows](06-workflows.md) | Designing stage graphs and having the agent follow them |
+| 7 | [Agents, providers & models](07-agents-models-providers.md) | Agents, provider setup, model discovery, GitHub Copilot sign-in, reasoning effort, per-purpose models |
+| 8 | [Skills, memory & learning](08-skills-memory-learning.md) | Skills (incl. the skill creator assistant), memory files & history, the learning inbox |
+| 9 | [Tools, custom tools & MCP](09-tools-mcp-custom.md) | Built-in tools, the `salfa` CLI bridge, custom YAML tools, MCP servers |
+| 10 | [Settings reference](10-settings-reference.md) | Every setting, section by section |
+| 11 | [Shortcuts & phone UI](11-shortcuts-mobile.md) | Keyboard shortcuts and using Salfa from a phone |
+| 12 | [Troubleshooting](12-troubleshooting.md) | Common problems and how to fix them |
+
+> **Tip:** the GUI has a **Settings → About** page that shows your version, home directory
+> and useful paths; the [architecture docs](../architecture/README.md) explain *how* each
+> mechanism works if you want to dig deeper.

@@ -1,0 +1,173 @@
+# 1. Install & first task
+
+## Requirements
+
+- **Python 3.11 or newer** (the backend).
+- **Node.js 20 or newer** with npm — only needed to build the web UI. The backend can run
+  without it, but you would have no GUI.
+- Git (recommended: the Review tab and per-task change baselines use `git` when the project is
+  a repository; change tracking also works without git via snapshots).
+- Linux, macOS or Windows.
+
+## Install
+
+The repository contains everything: FastAPI backend in `backend/`, React GUI in `frontend/`,
+installers in `scripts/`.
+
+### Linux / macOS
+
+```sh
+git clone <your-salfa-repo> salfa          # or unzip/copy the project folder
+cd salfa
+./scripts/install.sh
+```
+
+The installer verifies Python ≥ 3.11, creates `backend/.venv`, installs the `salfa` package
+in editable mode, runs `npm install && npm run build` in `frontend/` and symlinks
+`~/.local/bin/salfa → backend/.venv/bin/salfa`.
+
+### Windows (PowerShell 5+ or 7+)
+
+```powershell
+cd salfa
+.\scripts\install.ps1
+```
+
+This does the same with `backend\.venv\Scripts\*`, using `python` from PATH (override with
+`$env:PYTHON = "C:\Path\python.exe"`). If PowerShell refuses to run the script, start it
+with `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1`.
+
+If npm is missing the installer still sets up the backend and tells you how to build the UI
+later (`cd frontend; npm install; npm run build`).
+
+## Start Salfa
+
+```sh
+./scripts/run.sh                 # Linux/macOS   (extra args go to `salfa serve`)
+.\scripts\run.ps1                # Windows
+# or directly:
+backend/.venv/bin/salfa serve    # Windows: backend\.venv\Scripts\salfa.exe serve
+```
+
+The server prints a banner with the URL and an access **token** and opens
+`http://127.0.0.1:8788` in your browser automatically (use `--no-open` to skip).
+
+Useful `serve` options:
+
+| Option | Meaning |
+| --- | --- |
+| `--host 0.0.0.0` | listen on all interfaces so other devices (your phone, another PC) can connect |
+| `--port 8788` | change the port |
+| `--home <dir>` | use a different Salfa home instead of `~/.salfa` (or set `SALFA_HOME`) |
+| `--no-open` | do not open a browser |
+| `--log-level info` | more server logging |
+
+### Opening the GUI from another device
+
+Start with `--host 0.0.0.0`. The GUI served on a **non-local** hostname shows a sign-in screen
+asking for the token (printed in the banner and stored in `~/.salfa/token`). Paste it — the
+browser remembers it. On localhost the token is injected automatically.
+
+> **Security:** the token is the only thing protecting the API. Anyone with it can run shell
+> commands in your projects. Only expose the server on networks you trust; if the token ever
+> leaks, delete `~/.salfa/token` and restart Salfa to generate a new one (all browsers will
+> ask for it again).
+
+## First run: add a provider
+
+1. Open **Settings → Providers → Add provider**.
+2. Pick a preset (CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini,
+   **GitHub Copilot**, Ollama, LM Studio) or *Custom*.
+3. Paste the API key (for Copilot you sign in with GitHub instead — see below).
+4. Click **Save**, then **Test** if you want a quick connection check, then
+   **Discover models** to list what the provider offers and add the ones you need.
+
+Keys are stored in `~/.salfa/.env` (never in `config.yaml` and never sent back to the GUI).
+If you prefer, you can also set a key in advance as an environment variable and reference it
+as `${MY_VAR}`.
+
+### GitHub Copilot
+
+Add provider → **GitHub Copilot** → **Save provider** → **Connect GitHub account**. Salfa
+shows a device code and opens `github.com/login/device`; enter the code there and authorise.
+The GitHub token is saved and exchanged automatically for short-lived Copilot API tokens.
+*Discover models* then lists the models your Copilot subscription can use. **Disconnect**
+removes the stored token. An active Copilot subscription is required.
+
+### Auxiliary models (optional)
+
+Under **Settings → Models & auxiliary** you can give *title generation*, *context compaction*
+and *background reflection* their own (cheaper) provider/model, so the main chat model is not
+spent on those small jobs. By default they reuse the task's own model.
+
+## Your first task
+
+1. Click **New task** in the sidebar.
+2. Pick an **agent** (start with the default one), the **working directory** (Browse lets you
+   pick a folder), optionally a provider/model override and an approval mode.
+3. Add **workspace folders** if the task needs more than one project.
+4. Create the task and type what you want. Press **Enter** to send (**Shift+Enter** for a
+   newline).
+
+The agent reads the directory, asks before anything risky (depending on the approval mode),
+calls tools, and answers. While it works you can watch every tool call in the chat, **steer**
+it or **queue** another message, approve or deny actions (once, or always for that
+command/tool), or stop it with the red button. When it edits files, open the **Files** tab to
+see them live or the **Changes** tab to review diffs hunk by hunk and accept/reject them.
+
+## CLI basics
+
+`salfa` on PATH (or `backend/.venv/bin/salfa` / `backend\.venv\Scripts\salfa.exe`):
+
+| Command | What it does |
+| --- | --- |
+| `salfa serve` | start backend + GUI (see options above) |
+| `salfa doctor` | check the installation: home, config, DB, providers, token, frontend |
+| `salfa version` | print the version |
+| `salfa tool list` / `salfa tool schema <name>` / `salfa tool call <name> '<json>'` | inspect and call tools (also used by the agent through the `salfa` CLI bridge; with `SALFA_TASK_ID` set the list is filtered to that task's agent) |
+| `salfa learn` | ask the server to run a learning reflection over the current task now (inside a task shell) |
+| `salfa skill list` / `view` / `create` / `patch` / `delete` / `install` | manage skills from the terminal (`install --git URL | --zip FILE | --path DIR`) |
+
+The agent itself can run the `salfa` CLI inside its shell; the CLI knows where the Salfa home
+is via `SALFA_HOME`, and the injected `salfa` shim in `~/.salfa/bin` is added to the agent's
+`PATH`.
+
+## Updating Salfa
+
+**Settings → Update** pulls new commits from the configured git remote and rebuilds:
+
+1. *Check status* — shows the current commit, how many commits behind the remote you are and
+   any local uncommitted changes (uncommitted changes block the update).
+2. *Apply update* — runs `git merge --ff-only`, the install command (default:
+   re-install backend editable + `npm install` if the UI exists) and the build command, then
+   **restarts the server** automatically. The GUI reconnects by itself.
+
+Configure repository directory, remote, branch, install/build commands and whether restart is
+allowed under **Settings → Update**. You can also update manually with `git pull` and the
+install commands.
+
+## Where Salfa keeps its data
+
+| Path (default `~/.salfa`, override with `SALFA_HOME`) | Contents |
+| --- | --- |
+| `config.yaml` | settings (providers, models, flags, update config) |
+| `.env` | secrets such as API keys (`SALFA_*_API_KEY=…`) |
+| `state.db` | SQLite: tasks, messages, approvals, questions, learnings, memory history, usage |
+| `token` | the access token |
+| `agents/` | agent definitions |
+| `memory/MEMORY.md`, `memory/USER.md` | agent memory and user profile |
+| `skills/` | your skills (built-in skills ship inside the package) |
+| `tools/` | custom tools (YAML) |
+| `workflows.json` | your workflow stages and graphs |
+| `snapshots/` | per-task file baselines for non-git directories |
+| `bin/` | tiny CLI shims handed to shell tools (e.g. `salfa`) |
+| `logs/` | log directory |
+
+Back up that folder and you keep everything. Nothing is stored in the cloud; the only network
+traffic goes to the model providers you configure.
+
+## Next steps
+
+- Learn the chat: [Tasks & the Chat tab](02-tasks-and-chat.md)
+- Want a scratch conversation without touching a project? [Quick chats](03-quick-chats.md)
+- Let it learn your preferences: [Skills, memory & learning](08-skills-memory-learning.md)

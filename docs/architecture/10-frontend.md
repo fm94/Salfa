@@ -1,0 +1,319 @@
+# 10. Frontend
+
+The GUI is a single-page React 19 + TypeScript app built with Vite into `frontend/dist` and
+served by FastAPI. No router library: `App.tsx` switches between the task view and pages
+based on the store's `active` view. No UI kit: components in `components/ui.tsx` + plain CSS
+with design tokens.
+
+```
+frontend/src/
+├── main.tsx              createRoot, imports styles (tokens, base, shell, chat, tabs, pages, dialogs, features)
+├── App.tsx               boot gate → ConnectScreen | shell (Sidebar, mobilebar, main view, StatusBar, Toasts, NewTaskDialog)
+├── lib/
+│   ├── types.ts          shared TS types mirroring the API (Task, Message, Approval, Question, ChangesData, SettingsData, Workflow…)
+│   ├── api.ts            typed fetch client (`api.*`), token header, ApiError
+│   ├── ws.ts             WebSocket client with auto-reconnect (+ synthetic __reconnected event)
+│   ├── store.ts          zustand store: all client state + event reducer + actions
+│   ├── settings.ts       theme/accent/density application (CSS variables, document classes)
+│   ├── format.ts         fmtTokens, fmtCost, fmtDuration, timeAgo, cls…
+│   └── langs.ts          CodeMirror language map by extension
+├── components/
+│   ├── ui.tsx            Button, IconButton, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
+│   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, Spinner…
+│   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot
+│   ├── StatusBar.tsx     segments per settings.ui.status_bar
+│   ├── Landing.tsx       empty state when no task is selected
+│   ├── NewTaskDialog.tsx agent, workdir (+DirBrowser), extra workspace folders chips, provider/model, reasoning effort, approval, title
+│   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent
+│   ├── ModelPicker.tsx   provider/model/effort dropdown for the task header
+│   ├── CodeView.tsx      CodeMirror 6: read-only or editable, VS Code-like highlight, Ctrl+F search panel, goto-line, Mod-s save
+│   ├── DiffView.tsx      unified diff renderer (line classes add/del/ctx/hunk) used by Changes, Files diff, Review, approvals
+│   ├── QuickOpen.tsx     Ctrl+Shift+P fuzzy file palette (portal modal)
+│   ├── ChipSelect.tsx    multi-select chips with "All" (agent permissions)
+│   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
+│   └── SalfaMark.tsx     logo
+├── tabs/
+│   ├── TaskView.tsx      header (title edit, meta chips, model/approval pills, reload/compact/learn, stop/resume), tab bar, shortcuts, children
+│   ├── ChatTab.tsx       message list, live message (smooth reveal), ReasoningBlock, approvals/questions attachment, error banner, empty state
+│   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining)
+│   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
+│   ├── chat/QuestionCard.tsx  question + option buttons / free text / dismiss
+│   ├── chat/ToolCard.tsx      collapsible tool call card (name, args, status, output)
+│   ├── chat/Markdown.tsx      rich markdown; streaming mode = block-split + memoised StreamBlocks
+│   ├── chat/useSmoothText.ts  adaptive smooth reveal hook (16 ms timer)
+│   ├── FilesTab.tsx      root switcher, lazy tree, viewer (CodeView editable / diff / markdown preview), unsaved badge, search panel
+│   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
+│   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
+│   └── WorkflowTab.tsx   toolbar, stage palette, canvas (nodes drag, edges, linking), node inspector, stage editor modal
+├── pages/
+│   ├── Pages.tsx         page switch
+│   ├── ToolsPage.tsx     builtin tools + custom YAML tool list + YAML editor modal (template, save) + MCP summary
+│   ├── McpPage.tsx       MCP server cards + add/edit modal + Test
+│   ├── AgentsPage.tsx    agent cards + edit modal (profile, soul, model/effort/approval, tool/MCP/custom/skill ChipSelects, memory)
+│   ├── SkillsPage.tsx    skill cards (origin badges, toggle, view/edit/delete, install) + edit modal + "Create with assistant" modal
+│   ├── MemoryPage.tsx    MEMORY.md/USER.md segmented editor + budget meter + history + Learnings inbox (filters, apply/dismiss/undo)
+│   ├── SettingsPage.tsx  sections: general, providers (ProvidersSettings), models/auxiliary, agent&compaction, approvals,
+│   │                     context&learning, appearance, backend, update, about
+│   └── settings/ProvidersSettings.tsx  provider cards, add/edit modal, presets grid, test, discover-models picker, Copilot auth panel
+└── styles/
+    ├── tokens.css        CSS variables: colours (dark/light), accents, radii, shadows, fonts, code highlight colours
+    ├── base.css          reset, typography, utility classes, buttons/inputs primitives
+    ├── shell.css         app layout, sidebar, status bar, mobilebar
+    ├── chat.css          messages, markdown, code blocks, reasoning, composer, approval/question/tool cards
+    ├── tabs.css          task view header/tabs, files, changes, review, workflow
+    ├── pages.css         page layouts, cards, tables, modals-in-pages
+    ├── dialogs.css       modals, popovers, toasts, quick open, dir browser
+    └── features.css      quick chats, mentions, context settings, copilot, skill assistant, workflows + phone/tablet media queries (≤ 860 px)
+```
+
+## 1. Boot and connection
+
+```
+main.tsx → <App/> → store.boot()
+  boot(): token resolution order: window.__SALFA_TOKEN__ (injected on loopback) → URL hash
+          #token=… → localStorage 'salfa.token'; base URL: localStorage 'salfa.baseUrl' (or origin).
+          No token → conn = 'need_connection' → <ConnectScreen>: user enters server URL + token
+          (POST /api/auth/verify) → connectTo() stores them → loadEverything().
+  loadEverything(): GET /api/meta, /api/settings, /api/agents, /api/tasks, /api/workflows? (lazy)…
+          restores the active task from localStorage 'salfa.activeTask' if it still exists.
+  ws.connect(url + '?token=…'): onopen → wsOpen=true; onmessage → store.handleEvent(ev);
+          onclose → reconnect timer (exponential backoff up to ~10 s); first message after a
+          reconnect is the synthetic {type:'__reconnected'} → store refreshes tasks/details.
+```
+
+`localStorage` keys: `salfa.token`, `salfa.baseUrl`, `salfa.activeTask`. Everything else
+(tab selection, open file, unsaved drafts except the file buffer, filters) lives in memory
+for the session.
+
+## 2. The store (`lib/store.ts`, zustand)
+
+State (see `interface Store`):
+
+| Field | Contents |
+| --- | --- |
+| `booted`, `conn` (`booting|need_connection|connected`), `connError`, `wsOpen` | connection state |
+| `token`, `baseUrl` | connection credentials |
+| `meta`, `settings`, `agents` | server metadata, settings tree, agent list |
+| `tasks: Record<id, Task>`, `taskOrder: string[]` | task list (order: newest first) |
+| `active` | `{kind:'task', id}` \| `{kind:'page', page, param?}` \| null |
+| `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, live, changes, tab, filePath, fileRoot, fileMode, focusChange, fileRefresh, unread}` |
+| `toasts[]` | transient notifications (`toast(kind, title, desc?)`) |
+| `learningsVersion`, `memoryVersion`, `skillsVersion`, `mcpVersion`, `workflowsVersion` | counters bumped by events so pages reload |
+| `sidebarOpen` | phone drawer state |
+
+Actions: `boot`, `connectTo`, `disconnect`, `loadEverything`, `refreshTasks/Settings/Agents`,
+`openTask` (sets active, persists, fetches detail if not loaded, clears unread),
+`openPage(page, param?)`, `refreshDetail(id)`, `refreshDetailQuiet`, `patchDetail` (merge and
+persist via localStorage for the active id), `sendMessage(id, text, mode?)`, `stopTask`,
+`resumeTask`, compaction/learn/reload actions, `createTask`, `deleteTask`, `renameTask`,
+`patchTask`, `openApproval`, `resolveApproval`, `answerQuestion`, `removeQueued`,
+`promoteQueued`, `handleEvent(ev)`, `setSidebarOpen`, `toast`, versions bumping.
+
+### Event reducer (`handleEvent`)
+
+| Event | Effect |
+| --- | --- |
+| `task.created` / `task.updated` | upsert `tasks[task.id]`, keep `taskOrder` sorted by `updated_at`/creation; if the detail isn't loaded and the task exists, leave; running state drives the sidebar spinner |
+| `task.deleted` | remove task + detail + active fallback |
+| `message.created` | append to `details[tid].messages` (dedupe by `seq`) |
+| `message.updated` | replace by `seq` (steer → queued etc.) |
+| `message.deleted` | remove by `seq` (promotion) |
+| `message.delta` | `queueLiveDelta(tid, stream_id, channel, delta)` — buffered, flushed to `details[tid].live` every 20 ms |
+| `message.completed` | `clearPendingLive(tid)`; replace/append message; if the completed message is the assistant one from `live.stream_id`, clear `live` |
+| `run.started` | seed `live = {streamId, text:'', reasoning:''}` (unless already matching) |
+| `run.finished` | clear `live`, clear pending buffer; update task status from payload; if `idle`, optionally schedule unread handling |
+| `run.error` | store error on task, toast, clear live |
+| `tool.started` | (optional transient tool activity indicator) |
+| `approval.requested` / `approval.resolved` | add/remove from `details[tid].pendingApprovals`; `task.updated`-driven status pill comes from the task row |
+| `question.requested` / `question.resolved` | add/remove from `pendingQuestions` |
+| `files.changed` | bump `details[tid].fileRefresh` and refresh `changes` (debounced/quiet) |
+| `context.compacted` | refresh detail (summary message appears; toast) |
+| `workflow.updated` | update task row (`payload.task`) and the workflow tab state |
+| `workflows.updated` | bump `workflowsVersion` (WorkflowTab reloads data; keeps dirty drafts) |
+| `memory.updated` / `skills.updated` / `learning.updated` / `learning.error` | bump the respective version counters / toast errors |
+| `tools.updated` / `mcp.updated` / `agents.updated` / `settings.updated` | bump versions / refresh the relevant entities (`settings` refetched for settings events) |
+| `__reconnected` | `refreshTasks` + refresh loaded details quietly + (if WS was down) re-open stream state |
+
+Details of the live-delta coalescing: `queueLiveDelta` accumulates text/reasoning per task in
+`pendingLive`, a single `setTimeout(flushPendingLive, 20)` applies a `useStore.setState`
+merge per batch; `refreshDetail` drops the pending buffer when the server snapshot already
+contains the stream; `clearPendingLive` runs on `message.completed`/`run.finished` (the final
+message supersedes).
+
+## 3. The chat rendering pipeline (`ChatTab.tsx`)
+
+`items` is a `useMemo` over `(messages, pendingApprovals, pendingQuestions, live)`:
+
+- `messages` rows are mapped in `seq` order to rows: `user` (bubble; `cleanUserContent`
+  strips `<referenced-context>`/`<workflow-status>` blocks; ref chips from `meta.refs`;
+  pending/queued badges; interrupted/denied/cancelled styling), `assistant` (rounded bubble
+  with `ReasoningBlock` when reasoning or inline `<think>` present, `Markdown` body — or
+  `FinishMessage` when the smooth reveal was still running at completion), `tool` (hidden if
+  it belongs to a `tool_calls` batch already rendered via `ToolCard`s? — tool calls are shown
+  as `ToolCard` next to the assistant message that issued them, keyed by `tool_call_id`, with
+  the matching `tool` result attached when present), and compaction summary messages (a
+  distinct “Context summary” card).
+- `pendingApprovals` / `pendingQuestions` not yet answered are appended as interactive cards
+  at the end (an approval is tied to its `tool_call_id` so it appears in place).
+- `live` (if text/reasoning non-empty) becomes a `<LiveMessage key={streamId}>`.
+
+### Streaming reveal
+
+```
+store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=true)
+                                        setInterval(16ms): shown += max(1, round(max(0.32, backlog/450) * dt))
+                                        → {text: target.slice(0, shown), revealed, total}
+                        <div data-testid="live-text" data-revealed data-total>
+                          <Markdown text={shown} streaming />
+                          <span class="caret" />
+                        </div>
+```
+
+- The hook chases the received text: slow streams appear immediately; bursts (or a single
+  chunk) are revealed over ~0.45 s; timer-based (not rAF) so it also runs in background tabs
+  and headless browsers.
+- `Markdown` in `streaming` mode calls `splitStreamBlocks(text)` (paragraphs and fenced-code
+  blocks),
+  renders each block as a memoised `StreamBlock` (plain markdown while growing; a closed fence
+  gets `rehype-highlight`; the open fence is a plain `<pre>`); at completion the finished
+  message renders with the full rich renderer.
+- Hand-off: `LiveMessage` reports `(streamId, revealed)` to `ChatTab.revealRef`; when the
+  `assistant` message arrives with `meta.stream_id === revealRef.streamId` and
+  `revealed < content.length`, it renders through `FinishMessage(text, startAt)` which starts
+  `useSmoothText` at `startAt` and switches to the normal `<Markdown>` when caught up
+  (`onDone` clears `revealRef`). If the reveal had already completed, the message renders
+  statically.
+- `ReasoningBlock`: collapsed by default (`data-open="0"`), header shows `Thinking…`/
+  `Thinking`/`Thought` + first line preview + whole token estimate (`Math.round(len/4)` via
+  `fmtTokens`), click toggles the body (11.5 px muted pre-wrap text, max-height 240 px,
+  streaming caret while live).
+- `useEffect` on `items`/`live` keeps the scroll pinned to the bottom when `atBottom`; the
+  LiveMessage `onGrow` callback scrolls during the reveal (only when `atBottomRef.current`).
+
+### Composer (`chat/Composer.tsx`)
+
+- Controlled `<textarea data-testid="composer-input">`; Enter sends (Shift+Enter newline);
+  IME composition guarded.
+- While the task is running shows a **Queue | Steer** segmented control bound to the task's
+  `send_mode` (PATCH on change? — it passes the chosen `mode` when sending);
+  Send button label/icon changes, plus a stop button.
+- Pending messages (`!m.active && (queued || (steer && pending))`) are listed above the input
+  with ↑ promote / ✕ remove.
+- `@` mentions: regex-based detection of the token before the caret
+  (`(?:^|\s)@([^\s@#]*(?:#[\w$]*)?)`); file mode loads the file index once
+  (`GET /tasks/{tid}/file-index`), filters fuzzily client-side; symbol mode (`@path#query`)
+  loads `GET /tasks/{tid}/symbols?file=&q=` (debounced) and lists symbols; ↑/↓/Enter/Tab
+  accept, Esc closes; accepting inserts `@path` (or `@path#symbol`) without a trailing space
+  when the caret is at the end so the user can type `#` directly; rows use `onMouseDown` +
+  `preventDefault` so the textarea keeps focus.
+
+## 4. TaskView and the tabs
+
+`TaskView.tsx`:
+
+- Header: editable title (`data-testid="task-title"`), meta line (workdir + `+N` extra
+  folders, agent, model/provider, kind badge for quick chats), pills: approval mode selector
+  (PATCH), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), icon buttons:
+  *Reload context* (`reload-context`), *Compact* (`compact-context`), *Learn now*
+  (`learn-now`), Stop / Resume when relevant.
+- Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`): Chat always;
+  Files/Changes/Review/Workflow for non-quick tasks. Badges: number of changed files on
+  Changes, completed workflow stages on Workflow, pending approvals indicator.
+- Global keydown handler: Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
+  Files; Ctrl/Cmd+Shift+P → QuickOpen; Ctrl/Cmd+F (when not inside `.cm-editor`) →
+  `filesIntent.find` if a file is open. `QuickOpen` rendered at top level of the view;
+  `NewTaskDialog` etc. live in `App`.
+- Renders the active tab component: `ChatTab`, `FilesTab` (props: task, `intent`),
+  `ChangesTab`, `ReviewTab`, `WorkflowTab` — all read from the store (`useStore`) and call
+  `api.*` directly for actions.
+
+### FilesTab / CodeView
+
+- Root selector (`root-select`) when `task.extra_dirs.length > 0`: value = root name or
+  `'primary'`; reset on task change; `openFileAt(path)` understands `other-root/rel` paths
+  (from search results) and splits them.
+- Lazy tree: `GET /files?path=&root=` per expanded directory; changed files carry a dot
+  (`changed_paths`); clicking a file calls `GET /file?path=&root=` → state `{content, orig,
+  mode:'code'|'diff'|'preview', dirty, binary, editable}`.
+- Editor: `CodeView` (CodeMirror 6) controlled `value` + `onChange`; `dirty` → orange
+  `unsaved-badge`; Save (`Ctrl+S` via CodeMirror keymap or button) → `PUT /file` → clears
+  dirty, refreshes tree/changes; Discard restores `orig`; Reload refetches. If the file
+  changed on disk while dirty a banner warns (compare `mtime`/`size` from a re-fetch).
+  Markdown files start in `preview` mode (`Markdown` rich render), toggle to `code` to edit.
+- Search panel (`Ctrl+Shift+F`): input + toggles (Aa, ab, .*), debounced
+  `GET /tasks/{tid}/search`, results grouped by file (`search-file[data-path]`) with clickable
+  matches (`search-match[data-line]`) → `openFileAt(path, line)` sets `gotoLine` on
+  `CodeView` (handled through a ref + effect after the file loads).
+- `FileIndex` for quick open (`QuickOpen.tsx`): `GET /tasks/{tid}/file-index`, fuzzy scoring
+  in `rankFiles`; opening calls `openFileAt`.
+- `FilesIntent` (`{kind:'search'|'find'|'open', nonce}`) drives cross-tab focus (from
+  TaskView shortcuts): the effect waits for the editor mount (`fileLoading` false) before
+  focusing the search input or jumping to a line.
+
+### ChangesTab
+
+Reads `detail.changes` (fetched with detail, refreshed on `files.changed`):
+file rows (status badge, ± counts, `Accept all` / `Reject all`), expandable `DiffView` per
+file, per-hunk Accept/Reject buttons calling `POST /changes/hunk`
+(`{path, hash, action}`) then refreshing changes.
+
+### ReviewTab
+
+Local state only: `path` (default task workdir), `data` (`GET /review/status?path=`), sections
+(working copy files + diff, branch compare `base`/`compare` selects → `/review/diff?kind=
+compare&base=&compare=&file=`, stashes → diff, commits → files + diff), a "Run" button and
+auto-run on mount.
+
+### WorkflowTab
+
+See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Data from
+`GET /workflows`; bound selector → `PATCH /tasks/{tid}`; progress from
+`task.workflow_state`.
+
+## 5. Pages
+
+- **ToolsPage / McpPage / AgentsPage / SkillsPage / MemoryPage** follow the same pattern:
+  fetch list on mount + when their version counter changes; modals for editing; save →
+  `api.*` → toast → refresh; `data-testid` hooks for e2e.
+- **SettingsPage**: sidebar nav + sections (all write via `PATCH /api/settings` with a partial
+  object and then `refreshSettings()`); large sections are components inside the same file
+  (`General`, `Models & auxiliary`, `Agent & compaction`, `Approvals`, `Context & learning`,
+  `Appearance`, `Backend`, `Update`, `About`); providers live in `settings/ProvidersSettings.tsx`
+  (cards, modal editor, preset grid → prefill, **Test**, **Discover models** with a
+  filterable picker and merge into the draft's `models`, Copilot connect panel with device-code
+  display, copy button, polling, status and disconnect).
+- **MemoryPage**: segmented `MEMORY.md`/`USER.md`, textarea editor with live `used / limit`
+  meter (draft state; Save → `PUT /memory/{target}`), entries count, history list with
+  Restore, and the Learnings inbox (filter all/pending/applied/dismissed/failed/undone,
+  accept/dismiss/undo, kind badges).
+
+## 6. Styling & theming
+
+- `tokens.css` defines the palette on `:root` (dark) and `[data-theme="light"]` (plus accent
+  variants via `data-accent`), radii, shadows, font stacks (system UI + monospace), the
+  `--hl-*` syntax colours used by both highlight.js output and CodeMirror theme overrides.
+- `lib/settings.ts` applies `settings.ui.{theme, accent, density}` to `<html>` attributes and
+  a `density` class; components use CSS variables only (no inline colours except stage
+  colours, accents and diff line tints).
+- Phone/tablet layout lives at the end of `features.css`: `@media (max-width: 860px)` — single
+  column shell, fixed drawer `.sidebar` translated off-canvas with `.app.is-sidebar-open`,
+  `.sidebar-backdrop`, `.mobilebar` shown, tab bar horizontal scroll, grids collapse to rows,
+  16 px inputs, modals `width: calc(100vw - 20px)`.
+- All interactive elements used by tests carry `data-testid` (see
+  [13 §2](13-development.md#2-testing)).
+
+## 7. Conventions for frontend changes
+
+- New API call → add a typed function in `lib/api.ts` and types in `lib/types.ts`; never call
+  `fetch` from components.
+- New state that other views need → the zustand store; local-only UI state (filters, drafts,
+  modal flags) stays in the component.
+- New server event → add a `case` to `handleEvent` and (if lists change) bump a version
+  counter so pages reload; keep the reducer pure.
+- Anything rendered in chat must be robust against partial content (streaming markdown blocks
+  are the model to follow).
+- Use `components/ui.tsx` primitives and existing CSS classes; add new styles to the matching
+  stylesheet, variables to `tokens.css` — no ad-hoc hex colours.
+- Component file names PascalCase, hooks `useX.ts`, helpers in `lib/`.
+
+Next: [Persistence →](11-persistence.md)

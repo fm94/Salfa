@@ -1,0 +1,306 @@
+# 6. Providers & models
+
+Everything that talks to an LLM lives under `providers/`. The rest of the backend only knows
+two abstractions: **`ChatRequest`** (what to send) and the **client protocol** (how to stream
+it back).
+
+Files: `providers/base.py` (types, usage, errors, cost), `providers/openai_compat.py`,
+`providers/anthropic.py`, `providers/copilot.py`, `providers/mock.py`,
+`providers/registry.py` (choosing a client, model specs, discovery, test), `aux.py`
+(auxiliary routing), `presets.py` (provider presets + heuristics), `config.py`
+(`ProviderSettings`, `ModelSpec`).
+
+## 1. Core types (`providers/base.py`)
+
+```python
+@dataclass
+class ChatRequest:
+    system: str
+    messages: list[dict]          # [{role: user|assistant|tool, content, tool_calls?, reasoning?, tool_call_id?, tool_name?}]
+    tools: list[dict] = []        # OpenAI-style function schemas
+    effort: str | None = None     # off | low | medium | high | max  (None = provider default)
+    max_tokens: int | None = None
+    temperature: float | None = None
+    purpose: str = "main"         # main | title | compaction | reflection | skill_assist …
+```
+
+**Client protocol** — every client implements:
+
+```python
+async def stream_chat(model: dict, req: ChatRequest) -> AsyncIterator[dict]:
+    # yields {"type": "text", "text": str}
+    #        {"type": "reasoning", "text": str}
+    #        {"type": "tool_call_delta", "index": int, "arguments_delta": str, ...}   (optional)
+    # and finally exactly one
+    #        {"type": "done", "finish_reason": str, "usage": Usage, "tool_calls": [{id, name, arguments}]}
+
+async def complete(model: dict, req: ChatRequest) -> dict:
+    # default (BaseClient): drain stream_chat → {"text", "reasoning", "tool_calls", "usage", "finish_reason"}
+```
+
+`Usage = {"input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"}`; `empty_usage()`
+is the zero dict. Helpers: `normalize_openai_usage(raw)`, `compute_cost(model, usage)`
+(`pricing.input_per_m`, `pricing.cached_input_per_m` (defaults to input), `pricing.output_per_m`
+→ USD), `extract_error_message(body)` and `classify_http_error(status, body, provider_name)`.
+
+Every client also provides `complete(model, req)` — a thin wrapper that drains `stream_chat`
+and returns `{text, reasoning, tool_calls, usage, finish_reason}` — used by auxiliary calls
+(title, compaction, reflection), the provider **Test** button and a few tools.
+
+### Error classification
+
+`ProviderError(message, code, retryable, status, detail)` — the only exception type provider
+code raises. `classify_http_error` maps:
+
+| Condition | code | retryable | User-facing message |
+| --- | --- | --- | --- |
+| body mentions context length / too many tokens / `context_length_exceeded` / “prompt is too long” … | `context_length` | no | “The conversation is larger than this model's context window. Compact the context and try again.” → `_step_once` compacts and retries |
+| 401 / 403 | `auth` | no | “Authentication failed for X. Check the API key…” |
+| 402 | `billing` | no | “X reports insufficient balance/billing for this key.” |
+| 404 | `not_found` | no | “Not found on X: check the model id and base URL.” |
+| 429 | `rate_limit` | **yes** | “X rate-limited the request. Retrying shortly…” |
+| ≥ 500 | `server` | **yes** | “X had a server error (N).” |
+| 400 | `bad_request` | no | “X rejected the request: <detail>” |
+| other | `http` | status ≥ 500 | generic |
+| network/timeout (httpx) | `network` / `timeout` | yes | connection error text |
+
+`_step_once` retries retryable errors up to 3 attempts with backoff `min(8, 1.5·attempt)`
+seconds, only while nothing has been streamed yet.
+
+## 2. `ProviderSettings` and model specs
+
+`config.yaml`:
+
+```yaml
+providers:
+  commandcode:
+    name: CommandCode
+    type: openai                  # openai | anthropic | copilot | mock
+    base_url: https://api.commandcode.ai/v1
+    api_key: ${SALFA_COMMANDCODE_API_KEY}     # written by SettingsManager into .env
+    enabled: true
+    max_tokens_param: max_tokens  # or max_completion_tokens for some gateways
+    extra_body: {}                # merged into every request body
+    models:
+      - id: deepseek/deepseek-v4.1-flash
+        label: DeepSeek V4.1 Flash
+        context_window: 1000000
+        max_tokens: 8192
+        reasoning_mode: deepseek  # none | deepseek | openai | auto
+        pricing: {input_per_m: 0, cached_input_per_m: 0, output_per_m: 0}
+        enabled: true
+```
+
+- `ProviderSettings` (Pydantic) holds `id`, `name`, `type`, `base_url`, `api_key` (never
+  serialised: settings JSON exposes `api_key_set` instead), `models: list[ModelSpec]`,
+  `max_tokens_param`, `extra_body`, `enabled`. `SettingsManager` stores the actual key in
+  `<home>/.env` as `SALFA_<ID>_API_KEY` and keeps `${SALFA_<ID>_API_KEY}` in `config.yaml`;
+  a literal `${VAR}` entered by the user stays a literal reference; `api_key = "__clear__"`
+  deletes the stored key (used by Copilot Disconnect).
+- `ProviderSettings.model(id)` returns the model spec dict or `None`; `resolve_model(cfg, id)`
+  in the registry falls back to a synthetic spec `{id, context_window: 128000, max_tokens:
+  8192, reasoning_mode: infer_reasoning(cfg.type, id)}` for models typed by hand.
+- `reasoning_mode` drives the wire dialect (see below). `discover_models` infers it
+  (`infer_reasoning`: names containing reasoner/r1/thinking/o1/o3/o4 → openai/deepseek-ish;
+  default none) and fills limits via `default_model_limits` + context windows reported by the
+  provider's `/models` response when present.
+
+## 3. OpenAI-compatible client (`openai_compat.py`)
+
+Used for `type: openai` — DeepSeek, CommandCode, OpenRouter, OpenAI, Gemini (OpenAI-compatible
+endpoint), Ollama, LM Studio and almost every gateway. Also the engine behind Copilot.
+
+**Request** (`build_body(cfg, model, req)`):
+
+```json
+{
+  "model": "<model id>",
+  "messages": [...],            // via to_wire_messages(req, reasoning_passthrough)
+  "stream": true,
+  "stream_options": {"include_usage": true},
+  "tools": [...],               // only when req.tools is non-empty
+  "max_tokens": 8192,           // cfg.max_tokens_param; req.max_tokens > model.max_tokens
+  "temperature": 0.x,           // only when reasoning_mode == "none"
+  "...": "extra_body merged",   // then reasoning_effort / _extra thinking fields
+}
+```
+
+- **`to_wire_messages`**: prepends `{"role": "system", "content": system}`; user messages as
+  `{role, content}`; assistant messages as `{role, content, tool_calls?, reasoning_content?}`
+  — `reasoning_content` is echoed (when the mode is `deepseek` **and** tools are present) as
+  DeepSeek requires; tool messages as `{role: "tool", tool_call_id, content}`; assistant
+  messages with empty content/tool_calls/reasoning are skipped. Field order is fixed →
+  byte-stable prefix.
+- **`effort_for(mode, effort)`** → wire fields:
+
+  | `reasoning_mode` | `off` | `low` | `medium` | `high` | `max` |
+  | --- | --- | --- | --- | --- | --- |
+  | `deepseek` | `_extra.thinking = {type: "disabled"}` | `reasoning_effort: "low"` | `"high"` | `"high"` | `"max"` |
+  | `openai` / `auto` | – | `"low"` | `"medium"` | `"high"` | `"high"` |
+  | `none` | – | – | – | – | – |
+
+  `_extra` is merged into `extra_body` (`extra.update(extra_merge)`).
+- **Streaming** (`stream_chat`): `POST {base_url}/chat/completions` with `Authorization: Bearer
+  <key>`, `Accept: text/event-stream`; iterates `resp.aiter_lines()`:
+  - `data: [DONE]` ends the stream; other non-`data:` lines ignored;
+  - each JSON chunk: `choices[0].delta.content` → `{"type":"text"}`;
+    `delta.reasoning_content` (or `delta.reasoning`) → `{"type":"reasoning"}`;
+    `delta.tool_calls[]` accumulated by `index` (`id`, `function.name`, `function.arguments`
+    fragments) and optionally yielded as `tool_call_delta`; `choices[0].finish_reason` saved;
+    `chunk.usage` normalised with `normalize_openai_usage` (prompt_tokens, cached tokens,
+    completion tokens, reasoning tokens);
+  - at the end yields one `done` event with `finish_reason` (default `tool_calls` if calls else
+    `stop`), `usage` (or zeros), and assembled `tool_calls: [{id, name, arguments}]`.
+  - Non-2xx → `classify_http_error(status, body, cfg.name)`; httpx timeout/transport errors →
+    retryable `ProviderError`.
+- `complete()` drains the same stream into one result dict (used by aux calls, discovery tests
+  and the provider **Test** button).
+
+## 4. Anthropic client (`anthropic.py`)
+
+`type: anthropic` (`https://api.anthropic.com`, or a proxy base URL; the endpoint is
+`{base}/v1/messages`, tolerating a base that already ends in `/v1` or `/v1/messages`):
+
+- **Request** (`build_body`): headers `x-api-key`, `anthropic-version: 2023-06-01`,
+  `content-type: application/json`. Body: `model`, `max_tokens` (required; `req.max_tokens` or
+  `min(model.max_tokens or 8192, 32000)`), `stream: true`, `system` as a list of text blocks
+  (the block carries `cache_control: {type: "ephemeral"}`), `tools` mapped from the OpenAI
+  function schemas to `{name, description, input_schema}` with `cache_control` on the last
+  tool, `temperature` when set, and `messages`. No OpenAI-style `reasoning_effort`/`thinking`
+  fields are sent; reasoning blocks in the response are still surfaced as reasoning events
+  (see below).
+- **Message conversion** (`to_anthropic_messages`): user messages become text blocks;
+  assistant messages become text + `tool_use` blocks (input parsed from the JSON arguments);
+  tool results become `tool_result` blocks inside a **user** message (`tool_use_id`); adjacent
+  same-role messages are merged (the API requires alternation); the last content block gets
+  `cache_control: {"type": "ephemeral"}` so Anthropic's prompt caching applies to the
+  conversation prefix too.
+- **Streaming** (`stream_chat`): parses Anthropic SSE —
+  `message_start` (input tokens, `cache_read_input_tokens`), `content_block_start`
+  (`text` / `tool_use` / `thinking`), `content_block_delta` (`text_delta` → `text`;
+  `thinking_delta` → `reasoning`; `input_json_delta` → accumulated tool arguments),
+  `content_block_stop`, `message_delta` (stop_reason mapped: `tool_use`→`tool_calls`,
+  `max_tokens`→`length`, `end_turn`/`stop_sequence`→`stop`, + output tokens) →
+  one `done` event with normalised usage and `tool_calls`.
+
+## 5. GitHub Copilot (`copilot.py`)
+
+Auth flow (RFC 8628 device flow against GitHub, using the public Copilot OAuth client id):
+
+```
+POST https://github.com/login/device/code   {client_id, scope: "read:user"}
+  → {device_code, user_code, verification_uri, expires_in, interval}
+POST https://github.com/login/oauth/access_token  {client_id, device_code, grant_type}
+  → {access_token: "ghu_…"} | {error: authorization_pending | slow_down | expired_token | access_denied}
+POST https://api.github.com/copilot_internal/v2/token   Authorization: token ghu_…
+  → {token: "<short-lived copilot token>", expires_at, endpoints: {api: "https://api.githubcopilot.com"}}
+GET  {copilot api}/models   Authorization: Bearer <copilot token> + Copilot headers → model list
+```
+
+- `start_device_flow()` → `{device_code, user_code, verification_uri, expires_in, interval}`;
+  `poll_device_flow(device_code)` → `{status: "ok", access_token}` or
+  `{status: "pending"|"slow_down"|"expired"|"denied"|"error", message}`;
+  `copilot_user(gh_token)` → GitHub login for display.
+- `fetch_copilot_token(gh_token, force=False)` caches `{token, expires_at, base_url}` in a
+  module-level dict with a 60 s safety margin; `clear_token_cache()` drops it.
+- **CopilotClient**: looks like any other client. On each call it derives a `ProviderConfig`
+  (`copilot_config(cfg, token, base_url)`: `type="openai"`, base URL from `endpoints.api` or
+  `https://api.githubcopilot.com`, key = short-lived copilot token, extra headers
+  `COPILOT_HEADERS` — `Copilot-Integration-Id`, `Editor-Version`, `Accept`) and delegates to
+  `OpenAICompatClient`. If the delegated stream fails with an auth error it clears the cache,
+  refreshes the token once and retries. `copilot_models(gh_token)` lists models (id,
+  capabilities → reasoning/context hints) for discovery.
+- REST: `POST /api/providers/copilot/device`, `POST /api/providers/copilot/poll`
+  (`{device_code}`), `GET /api/providers/copilot/status?pid=`, `POST /api/providers/copilot/disconnect`
+  (clears the key with `api_key: "__clear__"`). The provider key stored in `.env` is the GitHub
+  token (`ghu_…`).
+- Tests inject `transport=httpx.MockTransport(...)` into the flow functions or set
+  `copilot._transport_override` so `copilot_models()` in the registry never hits GitHub.
+
+## 6. Mock provider (`mock.py`)
+
+`type: mock` — deterministic, no network, used by every test and the e2e suite. Directives are
+matched on the last user message (or the system prompt for the two markers):
+
+| Directive | Behaviour |
+| --- | --- |
+| `mock:edit <path> <content>` | `write_file` tool call (`\n` escapes become newlines; a trailing newline is added) |
+| `mock:shell <command>` | `shell` tool call |
+| `mock:ask <question>` | `ask_user` tool call |
+| `mock:memory <text>` | `memory` tool call adding `<text>` to `memory` |
+| `mock:workflow <node_id> <summary>` | `workflow_complete` tool call (the appended `<workflow-status>` is stripped first) |
+| `mock:slow <seconds> <text>` | streams `<text>` in 4-char chunks spread over `<seconds>` (steer/queue/stream tests) |
+| `mock:burst [mock:reason] <text>` | one single `text` delta after 0.15 s (smooth reveal/finish tests); `mock:reason` also emits reasoning |
+| `mock:inline <thinking> | <answer>` | streams `<think>…</think><answer>` in 7-char chunks through the content channel (tests `ThinkSplitter`) |
+| `mock:reason` anywhere in the message | adds the reasoning text “Thinking about the request.” streamed in small chunks |
+| `[reflection]` in the system prompt | returns a fixed reflection JSON (learning tests) |
+| `[skill-creator]` in the system prompt | returns a fixed draft inside a fence tagged `skill` (skill assistant tests) |
+
+Fallbacks: after a `tool` result → `Done — <tool>: <preview>`; `purpose="title"` → `Mock: …`;
+otherwise `Mock reply: <last user text ≤ 500 chars>`. Usage is estimated from the text lengths.
+There are no commands for read_file or errors — tests that need those use a fake transport.
+
+## 7. Registry (`providers/registry.py`)
+
+- `get_client(cfg)` → `CopilotClient` (type `copilot`), `AnthropicClient` (`anthropic`),
+  `MockClient` (`mock`), else `OpenAICompatClient`.
+- `fetch_models(cfg)` → list of model ids: OpenAI-style `GET {base}/models` (Bearer key);
+  Anthropic `GET {base}/v1/models` (`x-api-key`); Copilot `copilot_models(key)`; mock returns
+  its fixed list. Errors surface as `ProviderError` with a helpful message (e.g. Copilot without
+  a connected GitHub account).
+- `discover_models(cfg, existing=None)` → candidate list
+  `[{id, label?, context_window?, max_tokens?, reasoning_mode, reasoning?, added?, ...}]`:
+  calls `fetch_models`, reads reported context windows (fields like `context_length`,
+  `context_window`, `top_provider.context_length` in the raw `/models` payload when present),
+  applies `default_model_limits(model_id)` heuristics, `infer_reasoning`, and marks models
+  already in `existing` (so the GUI picker shows what is already added). The API endpoint
+  `POST /api/providers/discover` accepts a draft or saved provider config, fills the Copilot
+  base URL default, and returns the list.
+- `test_provider(cfg, model_id=None)` → performs a tiny `complete()` (“Reply with OK”,
+  max_tokens 5) and returns `{ok, error?}` — backing **Test** in the provider editor.
+- Resolution of the task's model happens in `Runtime.create_task` and `Runtime.set_task_model`
+  (see [02](02-agent-core.md)); the auxiliary routing is in `aux.py`:
+
+```python
+resolve_aux(settings, purpose, task):
+    if auxiliary.<purpose> disabled → None
+    if auxiliary.<purpose>.provider and .model are set and exist → that target
+    elif task has provider_id/model → the task's own model, effort = aux.reasoning_effort or task.reasoning_effort
+    else → None            # aux_complete raises ProviderError(code="no_model")
+
+aux_complete(settings, purpose, task, system, user_text, max_tokens):
+    target = resolve_aux(...)
+    client = get_client(target.provider)
+    req = ChatRequest(system, [user user_text], tools=[], effort=target.effort,
+                      max_tokens=max_tokens or min(model.max_tokens or 4096, 8192), purpose=purpose)
+    out = await client.complete(target.model, req); out += {provider_id, model_id}
+```
+
+Callers: title generation (`max_tokens=40`), compaction (`summary_max_tokens`), reflection
+(`2500`).
+
+## 8. Presets (`presets.py`)
+
+`PRESETS`: CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini, GitHub Copilot
+(`type: copilot`, base `https://api.githubcopilot.com`), Ollama (`http://localhost:11434/v1`),
+LM Studio (`http://localhost:1234/v1`), each with `{id, name, type, base_url, default_models
+[{id, context_window, max_tokens, reasoning_mode, pricing?}], notes?…}`. The GUI's New
+provider flow (ProvidersSettings) shows preset cards and prefills the form; the preset
+`default_models` give a working setup before *Discover models* is used.
+
+## 9. Adding a provider type (checklist)
+
+1. `providers/<name>.py`: implement a client with `stream_chat` (and optionally `complete`),
+   yielding the standard events; raise only `ProviderError` (use `classify_http_error`).
+2. `config.py`: extend the `ProviderSettings.type` Literal and any extra fields.
+3. `providers/registry.py`: branch in `get_client`, `fetch_models`/`discover_models` if it has
+   a model list, and `_copilot_model_list`-style helpers if auth differs.
+4. `providers/base.py`: add handling in `effort_for`/body building only if your dialect needs
+   it — prefer a dedicated client over branching the OpenAI one.
+5. `presets.py`: optional preset.
+6. GUI: `ProvidersSettings.tsx` type select & auth panel (the `copilot` type shows the
+   connect button — copy that pattern for new auth flows).
+7. Tests: `backend/tests/test_providers.py` with `httpx.MockTransport` or a tiny fake
+   SSE server; keep it offline.
+
+Next: [Memory, skills & learning →](07-memory-skills-learning.md)
