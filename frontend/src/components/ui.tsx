@@ -71,13 +71,14 @@ export function Field({ label, hint, children, className }: { label: string; hin
   );
 }
 
-export function Segmented<T extends string>({ options, value, onChange, size = 'sm' }: { options: { value: T; label: string; icon?: LucideIcon; title?: string }[]; value: T; onChange: (v: T) => void; size?: 'xs' | 'sm' | 'md' }) {
+export function Segmented<T extends string>({ options, value, onChange, size = 'sm' }: { options: { value: T; label: string; icon?: LucideIcon; title?: string; testId?: string }[]; value: T; onChange: (v: T) => void; size?: 'xs' | 'sm' | 'md' }) {
   return (
     <div className={cls('segmented', `segmented--${size}`)} role="tablist">
       {options.map((o) => (
         <button
           key={o.value} type="button" role="tab" aria-selected={value === o.value} title={o.title || o.label}
           className={cls('segmented__item', value === o.value && 'is-active')} onClick={() => onChange(o.value)}
+          data-testid={o.testId} data-value={o.value}
         >
           {o.icon ? <o.icon size={13} /> : null}
           <span>{o.label}</span>

@@ -19,7 +19,10 @@ type Item =
   | { kind: 'summary'; msg: Message }
   | { kind: 'live'; streamId: string; text: string; reasoning: string }
   | { kind: 'error'; message: string }
-  | { kind: 'changes' };
+  | { kind: 'changes' }
+  | { kind: 'collapsed'; count: number; names: string[] };
+
+type ChatDetail = 'everything' | 'thinking' | 'answer';
 
 function AssistantOrb({ pulse }: { pulse?: boolean }) {
   return (
@@ -70,7 +73,7 @@ function splitInlineThink(content: string, reasoning?: string | null): { content
 }
 
 /** The streaming assistant message: reasoning block (collapsed) + smoothly revealed markdown. */
-function LiveMessage({ streamId, text, reasoning, onGrow }: { streamId: string; text: string; reasoning: string; onGrow?: (streamId: string, revealed: number) => void }) {
+function LiveMessage({ streamId, text, reasoning, showReasoning, onGrow }: { streamId: string; text: string; reasoning: string; showReasoning: boolean; onGrow?: (streamId: string, revealed: number) => void }) {
   const { text: shown, revealed, total } = useSmoothText(text, true);
   const lastRef = useRef(-1);
   useEffect(() => {
@@ -83,7 +86,7 @@ function LiveMessage({ streamId, text, reasoning, onGrow }: { streamId: string; 
     <div className="msg msg--assistant is-live" data-testid="live-message" data-stream-id={streamId}>
       <div className="msg__orb"><AssistantOrb pulse /></div>
       <div className="msg__col">
-        {reasoning ? <ReasoningBlock text={reasoning} live /> : null}
+        {showReasoning && reasoning ? <ReasoningBlock text={reasoning} live /> : null}
         {total > 0 ? (
           <div className="live-text" data-testid="live-text" data-revealed={revealed} data-total={total}>
             <Markdown text={shown} streaming />
@@ -230,6 +233,7 @@ function ChangesCard({ task, detail }: { task: Task; detail: DetailState }) {
 export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   const refreshDetail = useStore((s) => s.refreshDetail);
   const toast = useStore((s) => s.toast);
+  const level = (useStore((s) => s.settings?.ui.chat_detail) || 'everything') as ChatDetail;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useRef(true);
@@ -278,12 +282,58 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
     if (task.status === 'error' && task.error && dismissedError !== task.error) out.push({ kind: 'error', message: task.error });
     const hasChanges = !!detail.changes && detail.changes.files.length > 0;
     if (hasChanges && lastAssistantFinal && !live && !running) out.push({ kind: 'changes' });
+
+    // Transcript verbosity: in `thinking` / `answer` modes the tool-driven intermediate
+    // assistant steps collapse into one quiet marker per run; answers (and, for `thinking`,
+    // the collapsed reasoning block) stay. Pending approvals/questions are never hidden.
+    if (level === 'everything') {
+      return {
+        items: out,
+        leftoverApprovals: detail.pendingApprovals.filter((a) => !attachedApprovals.has(a.id)),
+        leftoverQuestions: detail.pendingQuestions.filter((q) => !attachedQuestions.has(q.id)),
+      };
+    }
+    const filtered: Item[] = [];
+    let hiddenCount = 0;
+    const hiddenNames: string[] = [];
+    const flushHidden = () => {
+      if (hiddenCount === 0) return;
+      filtered.push({ kind: 'collapsed', count: hiddenCount, names: hiddenNames.slice(0, 6) });
+      hiddenCount = 0;
+      hiddenNames.length = 0;
+    };
+    for (const it of out) {
+      if (it.kind !== 'assistant') {
+        flushHidden();
+        filtered.push(it);
+        continue;
+      }
+      const m = it.msg;
+      const { content, reasoning } = splitInlineThink(m.content, m.reasoning);
+      const hasPending = it.approvals.length > 0 || it.questions.length > 0;
+      const isToolStep = it.calls.length > 0;
+      let hidden = false;
+      if (isToolStep && !hasPending) {
+        // `answer`: every tool-driving step disappears (even if it carried narration or
+        // thoughts). `thinking`: steps collapse only when they have neither text nor a
+        // reasoning block to show — pure tool calls would otherwise be empty shells.
+        hidden = level === 'answer' ? true : !content && !reasoning;
+      }
+      if (hidden) {
+        hiddenCount += 1;
+        for (const c of it.calls) if (!hiddenNames.includes(c.name)) hiddenNames.push(c.name);
+        continue;
+      }
+      flushHidden();
+      filtered.push(it);
+    }
+    flushHidden();
     return {
-      items: out,
+      items: filtered,
       leftoverApprovals: detail.pendingApprovals.filter((a) => !attachedApprovals.has(a.id)),
       leftoverQuestions: detail.pendingQuestions.filter((q) => !attachedQuestions.has(q.id)),
     };
-  }, [detail.messages, detail.live, detail.pendingApprovals, detail.pendingQuestions, detail.changes, task.status, task.error, dismissedError, running]);
+  }, [detail.messages, detail.live, detail.pendingApprovals, detail.pendingQuestions, detail.changes, task.status, task.error, dismissedError, running, level]);
 
   const scrollToBottom = (smooth = false) => {
     const el = scrollRef.current;
@@ -367,11 +417,13 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
               const m = it.msg;
               const interrupted = !!(m.meta && m.meta.interrupted);
               const { content, reasoning } = splitInlineThink(m.content, m.reasoning);
+              const showReasoning = level !== 'answer';
+              const showTools = level === 'everything';
               return (
                 <div key={`a-${m.seq}`} className="msg msg--assistant" data-testid="msg-assistant">
                   <div className="msg__orb"><AssistantOrb /></div>
                   <div className="msg__col">
-                    {reasoning ? <ReasoningBlock text={reasoning} /> : null}
+                    {showReasoning && reasoning ? <ReasoningBlock text={reasoning} /> : null}
                     {content ? (() => {
                       const rev = revealRef.current;
                       const sid = m.meta?.stream_id ? String(m.meta.stream_id) : '';
@@ -382,15 +434,40 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                       return <Markdown text={content} />;
                     })() : (!m.tool_calls?.length ? <div className="muted" style={{ fontSize: 12.5 }}>{interrupted ? '(interrupted)' : '(empty response)'}</div> : null)}
                     {interrupted && <span className="badge badge--amber">interrupted</span>}
-                    {it.calls.map((c) => (
+                    {showTools && it.calls.map((c) => (
                       <div key={c.id} className="msg__tool">
                         <ToolCard call={c} result={it.results.get(c.id)} waitingApproval={it.approvals.some((a) => a.tool_call_id === c.id)} />
                         {it.approvals.filter((a) => a.tool_call_id === c.id).map((a) => <ApprovalCard key={a.id} approval={a} />)}
                         {it.questions.filter((q) => q.tool_call_id === c.id).map((q) => <QuestionCard key={q.id} question={q} />)}
                       </div>
                     ))}
-                    <AssistantMeta msg={m} />
+                    {!showTools && it.calls.map((c) => {
+                      const approvals = it.approvals.filter((a) => a.tool_call_id === c.id);
+                      const questions = it.questions.filter((q) => q.tool_call_id === c.id);
+                      if (!approvals.length && !questions.length) return null;
+                      return (
+                        <div key={c.id} className="msg__tool">
+                          {approvals.map((a) => <ApprovalCard key={a.id} approval={a} />)}
+                          {questions.map((q) => <QuestionCard key={q.id} question={q} />)}
+                        </div>
+                      );
+                    })}
+                    {(showTools || content || (showReasoning && !!reasoning)) && <AssistantMeta msg={m} />}
                   </div>
+                </div>
+              );
+            }
+            if (it.kind === 'collapsed') {
+              return (
+                <div
+                  key={`c-${it.count}-${it.names.join('-')}`}
+                  className="steps-hidden"
+                  data-testid="steps-hidden"
+                  data-count={it.count}
+                  title={`${it.count} intermediate step${it.count === 1 ? '' : 's'} (${it.names.join(', ')}) hidden by the transcript detail setting. Change it in Settings → Appearance → Chat transcript.`}
+                >
+                  <ChevronRight size={12} />
+                  <span>{it.count} step{it.count === 1 ? '' : 's'} hidden{it.names.length ? ` · ${it.names.join(', ')}` : ''}</span>
                 </div>
               );
             }
@@ -398,6 +475,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
               return (
                 <LiveMessage
                   key={`live-${it.streamId}`} streamId={it.streamId} text={it.text} reasoning={it.reasoning}
+                  showReasoning={level !== 'answer'}
                   onGrow={(sid, revealed) => {
                     revealRef.current = { streamId: sid, revealed };
                     if (atBottomRef.current) scrollToBottom();

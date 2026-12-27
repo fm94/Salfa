@@ -76,7 +76,7 @@ export function ProvidersSettings() {
     setDraft({
       id, isNew: true, name: preset.name, type: (preset.type as Draft['type']) || 'openai_chat', base_url: preset.base_url || '',
       api_key: '', api_key_set: false, api_key_hint: '', models: (preset.models || []).map((m) => ({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning })),
-      extra_headers: '{}', extra_body: '{}', timeout_s: 600, max_tokens_param: preset.max_tokens_param || 'max_tokens', enabled: true,
+      extra_headers: JSON.stringify(preset.extra_headers || {}, null, 2), extra_body: JSON.stringify(preset.extra_body || {}, null, 2), timeout_s: 600, max_tokens_param: preset.max_tokens_param || 'max_tokens', enabled: true,
     });
     setPresetsOpen(false);
     setError('');

@@ -93,8 +93,10 @@ export function TaskView({ taskId }: { taskId: string }) {
   const quick = task.kind === 'quick';
   const extraDirs = task.extra_dirs || [];
   const debugEnabled = !!settings?.debug.enabled;
-  // the Debug tab only exists while capture is enabled (and never in quick chats)
-  const effTab: TabId = tab === 'debug' && (!debugEnabled || quick) ? 'chat' : tab;
+  // Debug tab: present in regular tasks and quick chats alike while capture is enabled.
+  const effTab: TabId = quick
+    ? (tab === 'debug' && debugEnabled ? 'debug' : 'chat')
+    : (tab === 'debug' && !debugEnabled ? 'chat' : tab);
 
   // splitRootPath: "other-project/src/a.js" with extra_dirs [other-project] → { root: 'other-project', path: 'src/a.js' }
   const splitRootPath = (path: string): { root: string; path: string } => {
@@ -261,27 +263,36 @@ export function TaskView({ taskId }: { taskId: string }) {
         </div>
       </header>
 
-      {!quick && (
+      {(!quick || debugEnabled) && (
         <nav className="tv__tabs" role="tablist">
-          <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
-            <MessageSquare size={14} /><span>Chat</span>
-          </button>
-          <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
-            <FolderTree size={14} /><span>Files</span>
-          </button>
-          <button role="tab" aria-selected={effTab === 'changes'} className={cls('tv__tab', effTab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
-            <FileDiff size={14} /><span>Changes</span>
-            {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
-          </button>
-          <button role="tab" aria-selected={effTab === 'review'} className={cls('tv__tab', effTab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
-            <GitCompareArrows size={14} /><span>Review</span>
-          </button>
-          <button role="tab" aria-selected={effTab === 'workflow'} className={cls('tv__tab', effTab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} data-testid="tab-workflow">
-            <WorkflowIcon size={14} /><span>Workflow</span>
-            {task.workflow_id && (task.workflow_state?.completed || []).length > 0 && <span className="tv__tab-badge" data-testid="workflow-badge" title="Completed workflow stages">{task.workflow_state!.completed!.length}</span>}
-          </button>
+          {!quick && (
+            <>
+              <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
+                <MessageSquare size={14} /><span>Chat</span>
+              </button>
+              <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
+                <FolderTree size={14} /><span>Files</span>
+              </button>
+              <button role="tab" aria-selected={effTab === 'changes'} className={cls('tv__tab', effTab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
+                <FileDiff size={14} /><span>Changes</span>
+                {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
+              </button>
+              <button role="tab" aria-selected={effTab === 'review'} className={cls('tv__tab', effTab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
+                <GitCompareArrows size={14} /><span>Review</span>
+              </button>
+              <button role="tab" aria-selected={effTab === 'workflow'} className={cls('tv__tab', effTab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} data-testid="tab-workflow">
+                <WorkflowIcon size={14} /><span>Workflow</span>
+                {task.workflow_id && (task.workflow_state?.completed || []).length > 0 && <span className="tv__tab-badge" data-testid="workflow-badge" title="Completed workflow stages">{task.workflow_state!.completed!.length}</span>}
+              </button>
+            </>
+          )}
+          {quick && (
+            <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
+              <MessageSquare size={14} /><span>Chat</span>
+            </button>
+          )}
           {debugEnabled && (
-            <button role="tab" aria-selected={effTab === 'debug'} className={cls('tv__tab', effTab === 'debug' && 'is-active')} onClick={() => setTab('debug')} data-testid="tab-debug" title="Captured model requests & responses (Settings → Debug)">
+            <button role="tab" aria-selected={effTab === 'debug'} className={cls('tv__tab', effTab === 'debug' && 'is-active')} onClick={() => setTab('debug')} data-testid="tab-debug" title="Captured model requests & responses (Settings → Agent & compaction → Debug)">
               <Bug size={14} /><span>Debug</span>
             </button>
           )}
@@ -294,7 +305,7 @@ export function TaskView({ taskId }: { taskId: string }) {
         {!quick && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
         {!quick && effTab === 'review' && <ReviewTab task={task} />}
         {!quick && effTab === 'workflow' && <WorkflowTab task={task} />}
-        {!quick && debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
+        {debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
       </div>
 
       <QuickOpen taskId={taskId} open={quickOpen} onClose={() => setQuickOpen(false)} onPick={pickQuickOpenFile} />

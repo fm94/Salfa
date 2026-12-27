@@ -80,7 +80,7 @@ export interface SettingsData {
   web: WebSettings;
   debug: DebugSettings;
   mcp_servers: Record<string, McpServerConfig>;
-  ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[] };
+  ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[]; chat_detail: 'everything' | 'thinking' | 'answer' };
   update: UpdateSettings;
   home?: string;
 }
@@ -473,6 +473,8 @@ export interface Preset {
   docs: string;
   models: ModelSpec[];
   max_tokens_param?: string;
+  extra_headers?: Record<string, string>;
+  extra_body?: Record<string, unknown>;
 }
 
 export interface Meta {

@@ -152,7 +152,8 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                   </span>
                   {unread && !activeTask && <span className="task-item__unread" title="Finished while you were away" />}
                   <button
-                    className="iconbtn task-item__del" title="Delete task" aria-label="Delete task"
+                    className="iconbtn task-item__del" title={isQuick ? 'Delete quick chat' : 'Delete task'} aria-label={isQuick ? 'Delete quick chat' : 'Delete task'}
+                    data-testid={isQuick ? 'delete-quick-chat' : 'delete-task'}
                     onClick={(e) => { e.stopPropagation(); setConfirmDelete(t); }}
                   >
                     <Trash2 size={13} />
@@ -193,14 +194,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
       <Modal
         open={!!confirmDelete}
         onClose={() => setConfirmDelete(null)}
-        title="Delete this task?"
-        subtitle={confirmDelete ? (confirmDelete.kind === 'quick' ? `“${confirmDelete.title}” and its whole conversation will be removed from Salfa.` : `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`) : ''}
+        title={confirmDelete?.kind === 'quick' ? 'Delete this quick chat?' : 'Delete this task?'}
+        subtitle={confirmDelete ? (confirmDelete.kind === 'quick' ? `“${confirmDelete.title}” and its conversation will be removed from Salfa. Nothing on disk is touched.` : `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`) : ''}
         width={440}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
             <Button
-              variant="danger" loading={deleting}
+              variant="danger" loading={deleting} data-testid="confirm-delete"
               onClick={async () => {
                 if (!confirmDelete) return;
                 setDeleting(true);
@@ -208,11 +209,13 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                 setDeleting(false);
                 setConfirmDelete(null);
               }}
-            >Delete task</Button>
+            >{confirmDelete?.kind === 'quick' ? 'Delete quick chat' : 'Delete task'}</Button>
           </>
         }
       >
-        <div className="muted" style={{ fontSize: 12.5 }}>Running work for this task is stopped immediately.</div>
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          {confirmDelete?.kind === 'quick' ? 'The conversation is deleted permanently.' : 'Running work for this task is stopped immediately.'}
+        </div>
       </Modal>
     </aside>
   );

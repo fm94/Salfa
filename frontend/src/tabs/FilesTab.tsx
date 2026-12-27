@@ -1,5 +1,6 @@
-/* Files tab: lazy directory tree, editable file viewer (CodeMirror), diff mode for changed
-   files, project-wide text search (Ctrl+Shift+F) and jump-to-line from results. */
+/* Files tab: lazy directory tree, multi-tab editable file viewer (CodeMirror), diff mode for
+   changed files, project-wide text search (Ctrl+Shift+F), jump-to-line from results and
+   "reveal the open file in the tree" so neighbouring files stay visible. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -9,7 +10,7 @@ import {
 import { api } from '../lib/api';
 import { cls, fmtTokens, parseErrorText } from '../lib/format';
 import { languageLabel } from '../lib/langs';
-import { useStore, type DetailState } from '../lib/store';
+import { emptyDetail, useStore, type DetailState, type OpenFileTab } from '../lib/store';
 import type { DiffFile, Hunk, SearchResponse, Task } from '../lib/types';
 import { CodeView, type CodeViewHandle } from '../components/CodeView';
 import { DiffView, statusLetter } from '../components/DiffView';
@@ -21,13 +22,22 @@ interface FileData { path: string; content: string; size: number; binary: boolea
 export interface FilesIntent { kind: 'search' | 'find'; nonce: number }
 
 const TREE_INDENT = 14;
+const tabKey = (root: string, path: string) => `${root}\u0000${path}`;
 
-function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, active, changed }: {
+function without<T>(rec: Record<string, T>, k: string): Record<string, T> {
+  if (!(k in rec)) return rec;
+  const copy = { ...rec };
+  delete copy[k];
+  return copy;
+}
+
+function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, activePath, changed }: {
   entry: Entry; depth: number; expanded: boolean; children?: Entry[]; onToggle: (e: Entry) => void; onOpen: (e: Entry) => void;
-  active: boolean; changed?: DiffFile;
+  activePath: string; changed?: DiffFile;
 }) {
   const isDir = entry.type === 'dir';
   const st = changed ? statusLetter(changed.status) : null;
+  const active = !isDir && entry.path === activePath;
   return (
     <>
       <button
@@ -36,6 +46,7 @@ function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, active, c
         style={{ paddingLeft: 8 + depth * TREE_INDENT }}
         onClick={() => (isDir ? onToggle(entry) : onOpen(entry))}
         data-testid={isDir ? 'tree-dir' : 'tree-file'} data-path={entry.path} data-name={entry.name}
+        data-active={active ? '1' : '0'}
         title={entry.path}
       >
         <span className="tree-row__chev">
@@ -53,7 +64,7 @@ function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, active, c
           children.map((c) => (
             <TreeRow
               key={c.path} entry={c} depth={depth + 1} expanded={!!(c as any)._open} children={(c as any)._children}
-              onToggle={onToggle} onOpen={onOpen} active={false} changed={c.type === 'file' ? (c as any)._changed : undefined}
+              onToggle={onToggle} onOpen={onOpen} activePath={activePath} changed={c.type === 'file' ? (c as any)._changed : undefined}
             />
           ))
         )
@@ -66,13 +77,16 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const patchDetail = useStore((s) => s.patchDetail);
   const fetchChanges = useStore((s) => s.fetchChanges);
   const toast = useStore((s) => s.toast);
+  // tree state (local `root` = the folder currently shown in the tree)
   const [rootEntries, setRootEntries] = useState<Entry[] | null>(null);
   const [children, setChildren] = useState<Record<string, Entry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({ '': true });
   const [treeError, setTreeError] = useState('');
+  const [root, setRoot] = useState('');
+  // editor state (per open tab → `drafts[key]` holds the unsaved buffer of that file)
   const [file, setFile] = useState<FileData | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [diskChanged, setDiskChanged] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [diskChanged, setDiskChanged] = useState<Record<string, boolean>>({});
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -89,17 +103,24 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const [searchError, setSearchError] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [focusTick, setFocusTick] = useState(0);
-  const [root, setRoot] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   // editor plumbing
   const codeRef = useRef<CodeViewHandle>(null);
-  const draftRef = useRef<string | null>(null);
-  const [goto, setGoto] = useState<{ path: string; line: number; nonce: number } | null>(null);
+  const treeBodyRef = useRef<HTMLDivElement>(null);
+  const [goto, setGoto] = useState<{ path: string; line: number; nonce: number; root?: string } | null>(null);
   const [wantSearch, setWantSearch] = useState(0);
-  draftRef.current = draft;
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const childrenRef = useRef(children);
+  childrenRef.current = children;
+  const lastRevealedRef = useRef('');
 
   const filePath = detail.filePath;
+  const activeRoot = detail.fileRoot || '';
   const fileMode = detail.fileMode;
+  const openFiles = detail.openFiles || [];
   const changes = detail.changes;
   const extraDirs = task.extra_dirs || [];
   const roots = useMemo(() => [
@@ -109,6 +130,13 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const rootPath = root ? (roots.find((r) => r.name === root)?.path || task.workdir) : task.workdir;
   const rootRef = useRef(root);
   rootRef.current = root;
+
+  const activeKey = filePath ? tabKey(activeRoot, filePath) : '';
+  const draft = filePath ? (drafts[activeKey] ?? null) : null;
+  const dirty = file !== null && draft !== null && draft !== file.content;
+  const activeChanged = filePath ? diskChanged[activeKey] : false;
+
+  const curDetail = useCallback((): DetailState => useStore.getState().details[task.id] || emptyDetail(), [task.id]);
 
   const loadDir = useCallback(async (path: string) => {
     try {
@@ -121,41 +149,52 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     }
   }, [task.id]);
 
-  // full reset when the task changes
+  /** Point the tree at another workspace root and reload it. */
+  const pointTreeAt = useCallback((r: string) => {
+    rootRef.current = r;
+    setRoot(r);
+    setRootEntries(null);
+    setChildren({});
+    setExpanded({ '': true });
+    void loadDir('');
+  }, [loadDir]);
+
+  // full reset when the task changes (open tabs live in the store, drafts are per mount)
   useEffect(() => {
     setRootEntries(null);
     setChildren({});
     setExpanded({ '': true });
     setFile(null);
-    setDraft(null);
-    setDiskChanged(false);
+    setDrafts({});
+    setDiskChanged({});
     setPanel('tree');
     setQ('');
     setResults(null);
     setSearchError('');
     setCollapsed({});
-    setRoot('');
     rootRef.current = '';
+    setRoot('');
+    lastRevealedRef.current = '';
     void loadDir('');
     void fetchChanges(task.id);
   }, [task.id, loadDir, fetchChanges]);
 
-  // a file opened from another root (quick open / changes tab) switches the tree root too
+  // opening a file from another root (quick open / changes tab / tab switch) switches the tree root too
   useEffect(() => {
     const want = detail.fileRoot || '';
-    if (want !== rootRef.current) {
-      rootRef.current = want;
-      setRoot(want);
-      setRootEntries(null);
-      setChildren({});
-      setExpanded({ '': true });
-      void loadDir('');
-    }
-  }, [detail.fileRoot, loadDir]);
+    if (want !== rootRef.current) pointTreeAt(want);
+  }, [detail.fileRoot, pointTreeAt]);
+
+  // any externally-set active file (quick open, changes tab) joins the tab strip
+  useEffect(() => {
+    if (!filePath) return;
+    const cur = curDetail();
+    const tabs = cur.openFiles || [];
+    if (tabs.some((t) => t.root === (cur.fileRoot || '') && t.path === filePath)) return;
+    patchDetail(task.id, { openFiles: [...tabs, { root: cur.fileRoot || '', path: filePath, mode: cur.fileMode }] });
+  }, [filePath, detail.fileRoot, detail.fileMode, task.id, patchDetail, curDetail]);
 
   // live refresh when files change on disk (agent edits, saves, accept/reject): keep the tree expanded
-  const expandedRef = useRef(expanded);
-  expandedRef.current = expanded;
   useEffect(() => {
     if (!detail.fileRefresh) return;
     void loadDir('');
@@ -165,7 +204,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     setReloadTick((t) => t + 1);
   }, [detail.fileRefresh, loadDir]);
 
-  // load the selected file (also on manual reload)
+  // load the active file (also on manual reload)
   useEffect(() => {
     if (!filePath) {
       setFile(null);
@@ -176,28 +215,63 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     let cancelled = false;
     setFileLoading(true);
     setFileError('');
-    api.file(task.id, filePath, root)
+    const k = tabKey(activeRoot, filePath);
+    api.file(task.id, filePath, activeRoot)
       .then((res) => {
         if (cancelled) return;
         setFile(res);
-        const cur = draftRef.current;
-        if (cur !== null) {
-          if (cur === res.content) { setDraft(null); setDiskChanged(false); }
-          else setDiskChanged(true);
+        const cur = draftsRef.current[k];
+        if (cur !== undefined) {
+          if (cur === res.content) setDrafts((d) => without(d, k));
+          else setDiskChanged((d) => ({ ...d, [k]: true }));
         }
       })
       .catch((err) => { if (!cancelled) { setFileError(parseErrorText(err)); setFile(null); } })
       .finally(() => { if (!cancelled) setFileLoading(false); });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task.id, filePath, reloadTick, root]);
+  }, [task.id, filePath, activeRoot, reloadTick]);
 
-  // clear buffer state when switching files (a pending "open at line" targets the new file)
+  // a pending "open at line" targets its own file only
   useEffect(() => {
-    setDraft(null);
-    setDiskChanged(false);
-    setGoto((g) => (g && g.path === filePath && (g as any).root === root ? g : null));
-  }, [filePath, task.id, root]);
+    setGoto((g) => (g && g.path === filePath && (g.root || '') === activeRoot ? g : null));
+  }, [filePath, task.id, activeRoot]);
+
+  // ---- reveal the active file in the tree: expand its ancestor folders, then scroll to it
+  const [revealTick, setRevealTick] = useState(0);
+  useEffect(() => {
+    if (!filePath) return;
+    const parts = filePath.split('/');
+    const anc: string[] = [];
+    for (let i = 1; i < parts.length; i++) anc.push(parts.slice(0, i).join('/'));
+    if (anc.length) {
+      setExpanded((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const a of anc) if (!next[a]) { next[a] = true; changed = true; }
+        return changed ? next : prev;
+      });
+      for (const a of anc) if (!childrenRef.current[a]) void loadDir(a);
+      setRevealTick((t) => t + 1);
+    } else {
+      setRevealTick((t) => t + 1);
+    }
+  }, [filePath, activeRoot, loadDir]);
+
+  useEffect(() => {
+    if (!filePath || root !== activeRoot) return;
+    const rowKey = tabKey(activeRoot, filePath);
+    if (lastRevealedRef.current === rowKey) return;
+    const body = treeBodyRef.current;
+    if (!body) return;
+    for (const el of Array.from(body.querySelectorAll('[data-testid="tree-file"]'))) {
+      if (el.getAttribute('data-path') === filePath) {
+        el.scrollIntoView({ block: 'center' });
+        lastRevealedRef.current = rowKey;
+        break;
+      }
+    }
+  }, [revealTick, filePath, activeRoot, root, rootEntries, children, expanded]);
 
   // intents from global shortcuts (TaskView)
   useEffect(() => {
@@ -209,7 +283,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
       // Defer to the wantSearch effect: it waits until the editor is actually mounted
       // (after the file-load spinner) and switches diff mode to code first.
       if (!filePath) return;
-      if (fileMode !== 'code') patchDetail(task.id, { fileMode: 'code' });
+      if (fileMode !== 'code') setActiveMode('code');
       setWantSearch(intent.nonce);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -232,10 +306,10 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   // spinner to give way to the editor — codeRef is null while the spinner shows)
   useEffect(() => {
     if (!goto || fileLoading || !file || file.path !== goto.path || fileMode !== 'code') return;
-    if (((goto as any).root || '') !== root) return;
+    if ((goto.root || '') !== activeRoot) return;
     setGoto(null);
     codeRef.current?.gotoLine(goto.line);
-  }, [goto, file, fileMode, fileLoading, root]);
+  }, [goto, file, fileMode, fileLoading, activeRoot]);
 
   // project text search (debounced, cancellable)
   useEffect(() => {
@@ -264,15 +338,63 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const changedFor = useCallback((p: string) => (root ? undefined : changes?.files.find((f) => f.path === p || f.path.endsWith('/' + p))), [changes, root]);
   const changedCount = changes?.files.length || 0;
 
-  const switchRoot = (r: string) => {
-    rootRef.current = r;
-    setRoot(r);
-    setRootEntries(null);
-    setChildren({});
-    setExpanded({ '': true });
+  // ---- tab operations ------------------------------------------------------
+
+  /** Open (or re-activate) a tab. Existing tabs keep the mode they already had. */
+  const openTab = (r: string, p: string, mode: 'code' | 'diff', extra?: Partial<DetailState>) => {
+    const cur = curDetail();
+    const tabs = cur.openFiles || [];
+    const existing = tabs.find((t) => t.root === r && t.path === p);
+    const tab: OpenFileTab = existing ?? { root: r, path: p, mode };
+    const next = existing ? tabs : [...tabs, tab];
+    if (r !== rootRef.current) pointTreeAt(r);
+    lastRevealedRef.current = '';
+    patchDetail(task.id, { ...extra, openFiles: next, fileRoot: r, filePath: p, fileMode: tab.mode });
+  };
+
+  const activateTab = (t: OpenFileTab) => {
     setPanel('tree');
-    patchDetail(task.id, { fileRoot: r, filePath: null });
-    void loadDir('');
+    if (t.root !== rootRef.current) pointTreeAt(t.root);
+    lastRevealedRef.current = '';
+    patchDetail(task.id, { fileRoot: t.root, filePath: t.path, fileMode: t.mode });
+  };
+
+  const closeTab = (t: OpenFileTab) => {
+    const cur = curDetail();
+    const tabs = cur.openFiles || [];
+    const idx = tabs.findIndex((x) => x.root === t.root && x.path === t.path);
+    if (idx < 0) return;
+    const next = tabs.filter((_, i) => i !== idx);
+    const k = tabKey(t.root, t.path);
+    setDrafts((d) => without(d, k));
+    setDiskChanged((d) => without(d, k));
+    const wasActive = cur.filePath === t.path && (cur.fileRoot || '') === t.root;
+    if (!wasActive) {
+      patchDetail(task.id, { openFiles: next });
+      return;
+    }
+    // activate the tab to the right, else the one to the left, else show the empty state
+    const fallback = next[idx] || next[idx - 1] || null;
+    if (!fallback) {
+      patchDetail(task.id, { openFiles: next, filePath: null, fileMode: 'code' });
+      return;
+    }
+    if (fallback.root !== rootRef.current) pointTreeAt(fallback.root);
+    lastRevealedRef.current = '';
+    patchDetail(task.id, { openFiles: next, fileRoot: fallback.root, filePath: fallback.path, fileMode: fallback.mode });
+  };
+
+  /** Change the active tab's diff/code mode (also remembered on the tab). */
+  function setActiveMode(m: 'code' | 'diff') {
+    const cur = curDetail();
+    const tabs = (cur.openFiles || []).map((t) => (t.root === (cur.fileRoot || '') && t.path === cur.filePath ? { ...t, mode: m } : t));
+    patchDetail(task.id, { fileMode: m, openFiles: tabs });
+  }
+
+  // switching the tree root browses another folder; the open file tabs stay open
+  const switchRoot = (r: string) => {
+    pointTreeAt(r);
+    setPanel('tree');
   };
 
   // "other-project/src/a.js" → { root: 'other-project', path: 'src/a.js' } when that root exists
@@ -291,55 +413,65 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
 
   const openFile = (entry: Entry) => {
     const changed = !!changedFor(entry.path);
-    patchDetail(task.id, { filePath: entry.path, fileRoot: root, fileMode: changed ? 'diff' : 'code' });
+    setPanel('tree');
+    openTab(root, entry.path, changed ? 'diff' : 'code');
   };
 
   const openFileAt = (path: string, line: number) => {
     const { root: r, path: rel } = splitRootPath(path);
-    patchDetail(task.id, { tab: 'files', fileRoot: r, filePath: rel, fileMode: 'code' });
-    setGoto({ path: rel, line, nonce: Date.now(), root: r } as any);
+    openTab(r, rel, 'code', { tab: 'files' });
+    setGoto({ path: rel, line, nonce: Date.now(), root: r });
   };
 
   const reloadFromDisk = () => {
-    setDraft(null);
-    setDiskChanged(false);
+    setDrafts((d) => without(d, activeKey));
+    setDiskChanged((d) => without(d, activeKey));
     setReloadTick((t) => t + 1);
   };
 
   const refreshAll = () => {
-    setDraft(null);
-    setDiskChanged(false);
+    setDrafts({});
+    setDiskChanged({});
     setChildren({});
     void loadDir('');
     void fetchChanges(task.id);
     setReloadTick((t) => t + 1);
   };
 
-  const diffFile = root ? null : (changes?.files.find((f) => f.path === filePath || f.path.endsWith('/' + (filePath || ''))) || null);
+  const diffFile = activeRoot ? null : (changes?.files.find((f) => f.path === filePath || f.path.endsWith('/' + (filePath || ''))) || null);
   const isEditable = !!file && fileMode === 'code' && !file.binary && !file.truncated;
-  const dirty = draft !== null && file !== null && draft !== file.content;
+
+  const onEdit = (text: string) => {
+    if (!file || !filePath) return;
+    const k = tabKey(activeRoot, filePath);
+    setDrafts((prev) => {
+      if (text === file.content) return without(prev, k);
+      return { ...prev, [k]: text };
+    });
+  };
 
   const save = useCallback(async () => {
-    if (!file || draft === null || saving) return;
+    if (!file || !filePath || draft === null || saving) return;
     if (draft === file.content) {
-      setDraft(null);
+      setDrafts((d) => without(d, tabKey(activeRoot, filePath)));
       return;
     }
     setSaving(true);
     const content = draft;
+    const k = tabKey(activeRoot, filePath);
     try {
-      const res = await api.writeFile(task.id, file.path, content, root);
+      const res = await api.writeFile(task.id, filePath, content, activeRoot);
       setFile((prev) => (prev ? { ...prev, content, size: res.size } : prev));
-      setDraft(null);
-      setDiskChanged(false);
-      toast('success', 'File saved', file.path);
+      setDrafts((d) => without(d, k));
+      setDiskChanged((d) => without(d, k));
+      toast('success', 'File saved', filePath);
       void fetchChanges(task.id);
     } catch (err) {
       toast('error', 'Could not save the file', (err as Error).message);
     } finally {
       setSaving(false);
     }
-  }, [file, draft, saving, task.id, toast, fetchChanges]);
+  }, [file, filePath, draft, saving, activeRoot, task.id, toast, fetchChanges]);
 
   const onHunk = async (f: DiffFile, h: Hunk, action: 'accept' | 'reject') => {
     setBusy(`${f.path}:${h.hash}`);
@@ -379,6 +511,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   });
 
   const decoratedRoot = useMemo(() => (rootEntries ? decorate(rootEntries) : null), [rootEntries, expanded, children, changedFor]);
+  const activeTreePath = filePath && activeRoot === root ? filePath : '';
 
   return (
     <div className="files" data-testid="files-tab">
@@ -480,14 +613,14 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
             </div>
           </div>
         ) : (
-          <div className="files__tree-body">
+          <div className="files__tree-body" ref={treeBodyRef}>
             {treeError && <div style={{ padding: 10 }}><InlineError>{treeError}</InlineError></div>}
             {!decoratedRoot && !treeError && <div className="tree-loading"><Loader2 size={15} className="spin" /></div>}
             {decoratedRoot && decoratedRoot.length === 0 && <div className="tree-empty" style={{ padding: 14 }}>This folder is empty.</div>}
             {decoratedRoot?.map((e) => (
               <TreeRow
                 key={e.path} entry={e} depth={0} expanded={!!e._open} children={e._children}
-                onToggle={toggleDir} onOpen={openFile} active={filePath === e.path}
+                onToggle={toggleDir} onOpen={openFile} activePath={activeTreePath}
                 changed={e.type === 'file' ? e._changed : undefined}
               />
             ))}
@@ -502,13 +635,47 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
       </div>
 
       <div className="files__view">
+        {openFiles.length > 0 && (
+          <div className="files__tabs" role="tablist" data-testid="file-tabs">
+            {openFiles.map((t) => {
+              const active = t.root === activeRoot && t.path === filePath;
+              const name = t.path.split('/').pop() || t.path;
+              const k = tabKey(t.root, t.path);
+              return (
+                <div
+                  key={k}
+                  role="tab"
+                  aria-selected={active}
+                  className={cls('file-tab', active && 'is-active')}
+                  title={`${t.root ? `${t.root}/` : ''}${t.path}`}
+                  onClick={() => activateTab(t)}
+                  onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } }}
+                  data-testid="file-tab" data-path={t.path} data-root={t.root} data-active={active ? '1' : '0'}
+                >
+                  <FileCode2 size={12} className="file-tab__icon" />
+                  <span className="file-tab__name truncate">{name}</span>
+                  {t.root && <span className="file-tab__root">{t.root}</span>}
+                  {drafts[k] !== undefined && <span className="file-tab__dot" data-testid="file-tab-dirty" />}
+                  <button
+                    type="button" className="file-tab__close" title="Close tab" aria-label={`Close ${name}`}
+                    data-testid="file-tab-close"
+                    onClick={(e) => { e.stopPropagation(); closeTab(t); }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {!filePath ? (
           <EmptyState
             icon={FileCode2}
             title="Pick a file to open"
             hint={changedCount > 0
               ? `${changedCount} file${changedCount === 1 ? ' has' : 's have'} changes from the agent — open one to see its diff and accept or reject hunks. Ctrl+Shift+P jumps to any file by name; Ctrl+Shift+F searches the project.`
-              : 'Browse the working directory on the left. Text files open in an editor; changed files open in diff mode with per-hunk review. Ctrl+Shift+P jumps to any file by name.'}
+              : 'Browse the workspace folders on the left. Text files open in an editor (keep several open as tabs); changed files open in diff mode with per-hunk review. Ctrl+Shift+P jumps to any file by name.'}
           />
         ) : (
           <>
@@ -522,7 +689,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
                 <Segmented
                   size="xs"
                   value={fileMode}
-                  onChange={(m) => patchDetail(task.id, { fileMode: m })}
+                  onChange={(m) => setActiveMode(m)}
                   options={[
                     { value: 'diff', label: `Diff (${diffFile.hunks.length})`, icon: GitCompareArrows },
                     { value: 'code', label: 'Code', icon: FileCode2 },
@@ -547,10 +714,10 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
               <button className="iconbtn" onClick={reloadFromDisk} title="Reload from disk" data-testid="reload-file"><RefreshCw size={13} /></button>
             </div>
 
-            {isEditable && diskChanged && draft !== null && (
+            {isEditable && activeChanged && draft !== null && (
               <div className="files__diskchange" data-testid="disk-changed">
                 <span>This file changed on disk while you were editing.</span>
-                <button className="btn btn--secondary btn--xs" onClick={() => setDiskChanged(false)}>Keep my edits</button>
+                <button className="btn btn--secondary btn--xs" onClick={() => setDiskChanged((d) => without(d, activeKey))}>Keep my edits</button>
                 <button className="btn btn--outline btn--xs" onClick={reloadFromDisk}>Reload from disk</button>
               </div>
             )}
@@ -567,19 +734,19 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
                     <DiffView files={[diffFile]} actions={{ onHunk, onFile, busy }} />
                   </div>
                 ) : fileMode === 'diff' && !diffFile ? (
-                  <EmptyState icon={GitCompareArrows} title="No pending changes for this file" hint="Every hunk has been reviewed. Switch to Code to read or edit the current version." action={<Button size="sm" onClick={() => patchDetail(task.id, { fileMode: 'code' })}>Show code</Button>} />
+                  <EmptyState icon={GitCompareArrows} title="No pending changes for this file" hint="Every hunk has been reviewed. Switch to Code to read or edit the current version." action={<Button size="sm" onClick={() => setActiveMode('code')}>Show code</Button>} />
                 ) : file.binary ? (
                   <EmptyState icon={FileIcon} title="Binary file" hint={`${file.size.toLocaleString()} bytes — preview is not available for binary content.`} />
                 ) : (
                   <>
                     {file.truncated && <div className="files__truncated"><WrapText size={12} /> File is large — showing the first 600 KB (read-only).</div>}
                     <CodeView
-                      key={`${file.path}:${isEditable ? 'edit' : 'ro'}`}
+                      key={`${activeKey}:${isEditable ? 'edit' : 'ro'}`}
                       ref={codeRef}
                       path={file.path}
                       content={draft ?? file.content}
                       editable={isEditable}
-                      onChange={(text) => setDraft(text)}
+                      onChange={onEdit}
                       onSave={() => { void save(); }}
                     />
                   </>

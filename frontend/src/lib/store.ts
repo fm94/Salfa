@@ -10,6 +10,12 @@ import type {
 
 export type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
 
+export interface OpenFileTab {
+  root: string;
+  path: string;
+  mode: 'code' | 'diff';
+}
+
 export interface DetailState {
   loaded: boolean;
   messages: Message[];
@@ -21,6 +27,7 @@ export interface DetailState {
   filePath: string | null;
   fileRoot: string;
   fileMode: 'code' | 'diff';
+  openFiles: OpenFileTab[];
   focusChange: { path: string; nonce: number } | null;
   fileRefresh: number;
   unread: boolean;
@@ -45,6 +52,7 @@ export function emptyDetail(): DetailState {
     filePath: null,
     fileRoot: '',
     fileMode: 'code',
+    openFiles: [],
     focusChange: null,
     fileRefresh: 0,
     unread: false,

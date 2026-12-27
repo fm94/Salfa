@@ -661,6 +661,29 @@ function AppearanceSection() {
   };
   return (
     <>
+      <SectionCard
+        title="Chat transcript"
+        description="How much of the agent's working process the Chat tab shows. Your messages, final answers, approvals, questions and error cards are always visible — this only changes what happens to intermediate steps (thinking blocks and tool calls)."
+      >
+        <Field
+          label="Detail level"
+          hint="Everything: every assistant step with its thinking block and tool cards, like a full activity log. Answers + thinking: collapsed thinking blocks stay, but tool-driving steps without text or thoughts collapse into a single “N steps hidden” marker. Answers only: also hides thinking — just the conversation and final answers."
+        >
+          <Segmented
+            size="md"
+            value={ui.chat_detail || 'everything'}
+            onChange={(v) => patch({ chat_detail: v })}
+            options={[
+              { value: 'everything', label: 'Everything', testId: 'chat-detail-everything' },
+              { value: 'thinking', label: 'Answers + thinking', testId: 'chat-detail-thinking' },
+              { value: 'answer', label: 'Answers only', testId: 'chat-detail-answer' },
+            ]}
+          />
+        </Field>
+        <div className="muted" style={{ fontSize: 12, marginTop: 10 }} data-testid="chat-detail-current">
+          Current: <b>{ui.chat_detail === 'answer' ? 'Answers only' : ui.chat_detail === 'thinking' ? 'Answers + thinking' : 'Everything'}</b> — applies immediately to all open chats.
+        </div>
+      </SectionCard>
       <SectionCard title="Theme">
         <div className="grid-3">
           <Field label="Mode">
