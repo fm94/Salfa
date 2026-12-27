@@ -3,7 +3,7 @@
 export type ApprovalMode = 'ask' | 'auto' | 'yolo';
 export type SendMode = 'queue' | 'steer';
 export type TaskStatus = 'idle' | 'running' | 'awaiting_approval' | 'awaiting_input' | 'error' | 'interrupted';
-export type TabId = 'chat' | 'files' | 'changes' | 'review' | 'workflow';
+export type TabId = 'chat' | 'files' | 'changes' | 'review' | 'workflow' | 'debug';
 export type PageId = 'tools' | 'mcp' | 'agents' | 'skills' | 'memory' | 'settings';
 
 export interface Pricing { input_per_m: number; cached_input_per_m: number; output_per_m: number }
@@ -78,6 +78,7 @@ export interface SettingsData {
   standards: { enabled: boolean; files: string[]; max_chars_per_file: number; max_total_chars: number };
   context: ContextSettings;
   web: WebSettings;
+  debug: DebugSettings;
   mcp_servers: Record<string, McpServerConfig>;
   ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[] };
   update: UpdateSettings;
@@ -108,6 +109,31 @@ export interface WebSettings {
   timeout_s: number;
   extract_max_chars: number;
   allow_private_urls: boolean;
+}
+
+export interface DebugSettings {
+  enabled: boolean;
+  max_entries: number;
+  max_chars: number;
+}
+
+export interface DebugEntryMeta {
+  id: string;
+  task_id: string;
+  created_at: number;
+  purpose: string;
+  provider_id: string;
+  model: string;
+  attempt: number;
+  latency_ms: number;
+  status: 'ok' | 'error' | 'cancelled' | string;
+  request_chars: number;
+  response_chars: number;
+}
+
+export interface DebugEntry extends DebugEntryMeta {
+  request: Record<string, unknown> | null;
+  response: Record<string, unknown> | null;
 }
 
 export interface UpdateSettings {

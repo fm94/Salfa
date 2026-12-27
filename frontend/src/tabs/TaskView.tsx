@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot, Check, ChevronDown, FileDiff, Folder, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
+  Bot, Bug, Check, ChevronDown, FileDiff, Folder, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
   ShieldCheck, Sparkles, Workflow as WorkflowIcon, Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -10,6 +10,7 @@ import { approvalLabel, cls, shortenPath, shortModel } from '../lib/format';
 import { emptyDetail, useStore } from '../lib/store';
 import type { ApprovalMode, TabId } from '../lib/types';
 import { useDismissable } from '../components/ui';
+import { EffortPicker } from '../components/EffortPicker';
 import { ModelPicker } from '../components/ModelPicker';
 import { QuickOpen } from '../components/QuickOpen';
 import { ChatTab } from './ChatTab';
@@ -17,6 +18,7 @@ import { FilesTab, type FilesIntent } from './FilesTab';
 import { ChangesTab } from './ChangesTab';
 import { ReviewTab } from './ReviewTab';
 import { WorkflowTab } from './WorkflowTab';
+import { DebugTab } from './DebugTab';
 
 const APPROVAL_INFO: Record<ApprovalMode, { label: string; desc: string; icon: typeof Shield }> = {
   ask: { label: 'Manual approval', desc: 'Every shell command, file write and mutating tool asks first.', icon: ShieldAlert },
@@ -28,6 +30,7 @@ export function TaskView({ taskId }: { taskId: string }) {
   const task = useStore((s) => s.tasks[taskId]);
   const detail = useStore((s) => s.details[taskId]);
   const agents = useStore((s) => s.agents);
+  const settings = useStore((s) => s.settings);
   const patchDetail = useStore((s) => s.patchDetail);
   const toast = useStore((s) => s.toast);
   const refreshDetail = useStore((s) => s.refreshDetail);
@@ -89,6 +92,9 @@ export function TaskView({ taskId }: { taskId: string }) {
 
   const quick = task.kind === 'quick';
   const extraDirs = task.extra_dirs || [];
+  const debugEnabled = !!settings?.debug.enabled;
+  // the Debug tab only exists while capture is enabled (and never in quick chats)
+  const effTab: TabId = tab === 'debug' && (!debugEnabled || quick) ? 'chat' : tab;
 
   // splitRootPath: "other-project/src/a.js" with extra_dirs [other-project] → { root: 'other-project', path: 'src/a.js' }
   const splitRootPath = (path: string): { root: string; path: string } => {
@@ -191,7 +197,7 @@ export function TaskView({ taskId }: { taskId: string }) {
           <div className="tv__meta">
             {quick ? (
               <>
-                <span className="tv__meta-chip tv__meta-chip--quick" title="Quick chat: only the quick-chat system prompt — no workspace, tools, memory or skills">
+                <span className="tv__meta-chip tv__meta-chip--quick" title="Quick chat: just the quick-chat system prompt — no workspace, memory or skills (web search & page reading are available)">
                   <Zap size={12} />Quick chat · no context
                 </span>
                 <span className="tv__meta-chip" title="Model / provider">
@@ -214,6 +220,7 @@ export function TaskView({ taskId }: { taskId: string }) {
 
         <div className="tv__controls">
           <ModelPicker task={task} />
+          <EffortPicker task={task} />
           {!quick && <div className="pop-anchor" ref={approvalRef}>
             <button className={cls('approval-pill', task.approval_mode === 'yolo' && 'is-yolo', task.approval_mode === 'ask' && 'is-ask')} onClick={() => setApprovalOpen((o) => !o)} title="Approval mode" data-testid="approval-pill">
               <approval.icon size={13} />
@@ -256,32 +263,38 @@ export function TaskView({ taskId }: { taskId: string }) {
 
       {!quick && (
         <nav className="tv__tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'chat'} className={cls('tv__tab', tab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
+          <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
             <MessageSquare size={14} /><span>Chat</span>
           </button>
-          <button role="tab" aria-selected={tab === 'files'} className={cls('tv__tab', tab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
+          <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
             <FolderTree size={14} /><span>Files</span>
           </button>
-          <button role="tab" aria-selected={tab === 'changes'} className={cls('tv__tab', tab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
+          <button role="tab" aria-selected={effTab === 'changes'} className={cls('tv__tab', effTab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
             <FileDiff size={14} /><span>Changes</span>
             {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
           </button>
-          <button role="tab" aria-selected={tab === 'review'} className={cls('tv__tab', tab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
+          <button role="tab" aria-selected={effTab === 'review'} className={cls('tv__tab', effTab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
             <GitCompareArrows size={14} /><span>Review</span>
           </button>
-          <button role="tab" aria-selected={tab === 'workflow'} className={cls('tv__tab', tab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} data-testid="tab-workflow">
+          <button role="tab" aria-selected={effTab === 'workflow'} className={cls('tv__tab', effTab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} data-testid="tab-workflow">
             <WorkflowIcon size={14} /><span>Workflow</span>
             {task.workflow_id && (task.workflow_state?.completed || []).length > 0 && <span className="tv__tab-badge" data-testid="workflow-badge" title="Completed workflow stages">{task.workflow_state!.completed!.length}</span>}
           </button>
+          {debugEnabled && (
+            <button role="tab" aria-selected={effTab === 'debug'} className={cls('tv__tab', effTab === 'debug' && 'is-active')} onClick={() => setTab('debug')} data-testid="tab-debug" title="Captured model requests & responses (Settings → Debug)">
+              <Bug size={14} /><span>Debug</span>
+            </button>
+          )}
         </nav>
       )}
 
       <div className="tv__body">
-        {tab === 'chat' && <ChatTab task={task} detail={d} />}
-        {!quick && tab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
-        {!quick && tab === 'changes' && <ChangesTab task={task} detail={d} />}
-        {!quick && tab === 'review' && <ReviewTab task={task} />}
-        {!quick && tab === 'workflow' && <WorkflowTab task={task} />}
+        {effTab === 'chat' && <ChatTab task={task} detail={d} />}
+        {!quick && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
+        {!quick && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
+        {!quick && effTab === 'review' && <ReviewTab task={task} />}
+        {!quick && effTab === 'workflow' && <WorkflowTab task={task} />}
+        {!quick && debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
       </div>
 
       <QuickOpen taskId={taskId} open={quickOpen} onClose={() => setQuickOpen(false)} onPick={pickQuickOpenFile} />

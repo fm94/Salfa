@@ -354,10 +354,15 @@ test('multi-root workspace: extra folder, root switcher and cross-root search', 
 
   await boot(page);
   await page.getByTestId('new-task').click();
+  // workspace folders: add each repo directly — no parent folder
   await page.getByTestId('new-task-workdir').fill(REPO);
-  await page.getByTestId('new-task-extra-input').fill(OTHER);
-  await page.getByTestId('add-extra-dir').click();
-  await expect(page.getByTestId('extra-dir-chip')).toContainText('e2e-other');
+  await page.getByTestId('add-workspace-folder').click();
+  await expect(page.getByTestId('workspace-folder-chip')).toHaveCount(1);
+  await expect(page.getByTestId('workspace-folder-chip').first()).toContainText('main');
+  await page.getByTestId('new-task-workdir').fill(OTHER);
+  await page.getByTestId('add-workspace-folder').click();
+  await expect(page.getByTestId('workspace-folder-chip')).toHaveCount(2);
+  await expect(page.getByTestId('workspace-folders')).toContainText('e2e-other');
   await page.locator('.modal input[placeholder="Auto"]').fill('E2E multi-root');
   await page.getByTestId('create-task').click();
   await expect(page.getByTestId('task-title')).toHaveText('E2E multi-root');
@@ -636,4 +641,132 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toContain('max_results: 8');
   config = fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8');
   expect(config).toMatch(/web:\s*\n\s+enabled: true/);
+});
+
+test('task header: reasoning effort can be changed mid-chat and persists', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E effort');
+  const picker = page.getByTestId('effort-picker');
+  await expect(picker).toContainText('effort: default');
+  // switching effort does not need a new task — it applies from the next turn
+  await send(page, 'hello effort');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello effort');
+  await picker.click();
+  await expect(page.getByTestId('effort-option-off')).toBeVisible();
+  await page.getByTestId('effort-option-high').click();
+  await expect(page.locator('.toast', { hasText: 'Reasoning effort: High' })).toBeVisible();
+  await expect(picker).toContainText('effort: High');
+  // persisted on the backend (PATCH /api/tasks/{id} reasoning_effort)
+  const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
+  await expect.poll(async () => {
+    const res = await page.request.get('/api/tasks', { headers: { 'x-salfa-token': token } });
+    const data = await res.json();
+    const t = (data.tasks as { id: string; title: string; reasoning_effort: string | null }[]).find((x) => x.title === 'E2E effort');
+    return t?.reasoning_effort ?? null;
+  }).toBe('high');
+  // back to the model default
+  await picker.click();
+  await page.getByTestId('effort-option-default').click();
+  await expect(picker).toContainText('effort: default');
+  await expect.poll(async () => {
+    const res = await page.request.get('/api/tasks', { headers: { 'x-salfa-token': token } });
+    const data = await res.json();
+    const t = (data.tasks as { id: string; title: string; reasoning_effort: string | null }[]).find((x) => x.title === 'E2E effort');
+    return t?.reasoning_effort ?? null;
+  }).toBeNull();
+});
+
+test('debug tab: captures requests (system prompt, history) and responses when enabled', async ({ page }) => {
+  await boot(page);
+  // enable capture in Settings → Agent & compaction → Debug
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await expect(page.getByTestId('debug-enabled')).toHaveAttribute('aria-checked', 'false');
+  await page.getByTestId('debug-enabled').click();
+  await page.getByTestId('save-debug-settings').click();
+  await expect(page.locator('.toast', { hasText: 'Debug settings saved' })).toBeVisible();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/debug:\s*\n\s+enabled: true/);
+
+  await createTask(page, 'E2E debug');
+  await expect(page.getByTestId('tab-debug')).toBeVisible();
+  await page.getByTestId('tab-debug').click();
+  await expect(page.getByTestId('debug-tab')).toBeVisible();
+  await expect(page.getByTestId('debug-empty')).toBeVisible();
+
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'hello debug e2e');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello debug e2e');
+
+  await page.getByTestId('tab-debug').click();
+  const mainEntry = page.locator('[data-testid="debug-entry"][data-purpose="main"]').first();
+  await expect(mainEntry).toBeVisible();
+  await expect(mainEntry).toHaveAttribute('data-status', 'ok');
+  await mainEntry.click();
+  // Request view: the exact outbound body — system prompt + messages + tool names
+  const pre = page.getByTestId('debug-json');
+  await expect(pre).toContainText('"system"');
+  await expect(pre).toContainText('Salfa');
+  await expect(pre).toContainText('Operating rules');
+  await expect(pre).toContainText('hello debug e2e');
+  await expect(pre).toContainText('web_search');
+  // Response view: assembled text + usage
+  await page.getByTestId('debug-view-response').click();
+  await expect(page.getByTestId('debug-json')).toContainText('Mock reply: hello debug e2e');
+  await expect(page.getByTestId('debug-json')).toContainText('"finish_reason"');
+  // Raw stream events
+  await page.getByTestId('debug-view-events').click();
+  await expect(page.getByTestId('debug-json')).toContainText('event 1');
+  await expect(page.getByTestId('debug-json')).toContainText('"type"');
+
+  // Clear empties the capture list
+  await page.getByTestId('debug-clear').click();
+  await expect(page.locator('.toast', { hasText: 'Debug log cleared' })).toBeVisible();
+  await expect(page.getByTestId('debug-entry')).toHaveCount(0);
+  await expect(page.getByTestId('debug-empty')).toBeVisible();
+
+  // leave capture off for the remaining runs
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await page.getByTestId('debug-enabled').click();
+  await page.getByTestId('save-debug-settings').click();
+  await expect(page.getByTestId('debug-enabled')).toHaveAttribute('aria-checked', 'false');
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/debug:\s*\n\s+enabled: false/);
+});
+
+test('workflow tab: the node editor modal edits label and stage (default workflow = single Implement node)', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E node editor');
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.getByTestId('workflow-tab')).toBeVisible();
+  // the Default workflow comes first and is a single Implement node
+  const sel = page.getByTestId('wf-select');
+  await expect(sel.locator('option').first()).toContainText('Default');
+  await sel.selectOption('default');
+  const node = page.locator('[data-testid="wf-node"]').first();
+  await expect(page.locator('[data-testid="wf-node"]')).toHaveCount(1);
+  await expect(node).toHaveAttribute('data-stage', 'implement');
+  await expect(sel).toHaveValue('default');
+
+  // click the pencil → a real editor modal opens (this used to show only a tiny bottom strip)
+  await node.hover();
+  await node.getByTestId('wf-edit-node').click();
+  const editor = page.getByTestId('wf-node-editor');
+  await expect(editor).toBeVisible();
+  await expect(page.getByTestId('wf-node-stage')).toHaveValue('implement');
+  await expect(page.getByTestId('wf-node-stage-info')).toContainText('Implement the changes');
+  await page.getByTestId('wf-node-label').fill('Ship the feature');
+  await expect(node).toContainText('Ship the feature');
+  await page.getByTestId('wf-node-stage').selectOption('test');
+  await expect(node).toHaveAttribute('data-stage', 'test');
+  await expect(page.getByTestId('wf-node-stage-info')).toContainText('Run the project');
+  await page.getByTestId('wf-node-done').click();
+  await expect(editor).toHaveCount(0);
+
+  // "Edit stage definition…" jumps from the node editor to the stage editor
+  await node.hover();
+  await node.getByTestId('wf-edit-node').click();
+  await page.getByTestId('wf-edit-stage-from-node').click();
+  await expect(page.getByTestId('wf-stage-instructions')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('wf-stage-instructions')).toHaveCount(0);
 });

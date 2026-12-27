@@ -12,15 +12,14 @@ import { DirBrowser } from './DirBrowser';
 export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const agents = useStore((s) => s.agents);
-  const meta = useStore((s) => s.meta);
   const createTask = useStore((s) => s.createTask);
   const openPage = useStore((s) => s.openPage);
 
   const [agentId, setAgentId] = useState('default');
-  const [workdir, setWorkdir] = useState('');
-  const [extraDirs, setExtraDirs] = useState<string[]>([]);
-  const [extraInput, setExtraInput] = useState('');
-  const [browseTarget, setBrowseTarget] = useState<'primary' | 'extra'>('primary');
+  // Workspace = the folders the task works across (no parent folder). The first folder is the
+  // main one for relative paths/change tracking; the rest are extra roots.
+  const [folders, setFolders] = useState<string[]>([]);
+  const [folderInput, setFolderInput] = useState('');
   const [providerId, setProviderId] = useState('');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
@@ -64,41 +63,47 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
       setApproval(settings?.agent.approval_mode || 'auto');
       resetForAgent(undefined);
     }
-    setWorkdir((w) => w || '');
     api.recentDirs().then((r) => setRecent(r.recent)).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const addExtraDir = (raw: string) => {
-    const path = raw.trim();
+  const normPath = (raw: string) => raw.trim().replace(/\/+$/, '');
+  const addFolder = (raw: string) => {
+    const path = normPath(raw);
     if (!path) return;
-    const norm = path.replace(/\/+$/, '');
-    if (norm === workdir.trim().replace(/\/+$/, '')) {
-      setError('That folder is already the primary working directory.');
+    if (folders.some((f) => normPath(f) === path)) {
+      setFolderInput('');
       return;
     }
-    if (extraDirs.includes(norm)) return;
-    setExtraDirs((cur) => [...cur, norm]);
-    setExtraInput('');
+    setFolders((cur) => [...cur, path]);
+    setFolderInput('');
     setError('');
   };
-  const removeExtraDir = (path: string) => setExtraDirs((cur) => cur.filter((p) => p !== path));
+  const removeFolder = (path: string) => setFolders((cur) => cur.filter((p) => p !== path));
+  // The text currently in the input counts as a folder too, so "paste path → Start task" works.
+  const allFolders = (): string[] => {
+    const list = [...folders];
+    const typed = normPath(folderInput);
+    if (typed && !list.some((f) => normPath(f) === typed)) list.push(typed);
+    return list;
+  };
 
   const currentProvider = settings?.providers[providerId];
   const models = currentProvider?.models || [];
-  const canCreate = !!workdir.trim() && !!providerId && !!model && !creating;
+  const canCreate = allFolders().length > 0 && !!providerId && !!model && !creating;
 
   const submit = async () => {
     setError('');
-    if (!workdir.trim()) {
-      setError('Pick a working directory.');
+    const all = allFolders();
+    if (all.length === 0) {
+      setError('Add at least one workspace folder.');
       return;
     }
     setCreating(true);
     const task = await createTask({
       agent_id: agentId,
-      workdir: workdir.trim(),
-      ...(extraDirs.length ? { extra_dirs: extraDirs } : {}),
+      workdir: all[0],
+      ...(all.length > 1 ? { extra_dirs: all.slice(1) } : {}),
       provider_id: providerId,
       model,
       reasoning_effort: effort || null,
@@ -108,9 +113,8 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
     setCreating(false);
     if (task) {
       setTitle('');
-      setWorkdir('');
-      setExtraDirs([]);
-      setExtraInput('');
+      setFolders([]);
+      setFolderInput('');
       onClose();
     }
   };
@@ -162,48 +166,42 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
           </Field>
         </div>
 
-        <Field label="Working directory" hint="The agent works inside this folder. Git repos get per-hunk change review against the start state.">
-          <div className="row">
-            <Input
-              className="grow mono" placeholder="/home/you/projects/my-app" value={workdir}
-              onChange={(e) => setWorkdir(e.target.value)} data-testid="new-task-workdir"
-            />
-            <Button variant="secondary" icon={FolderOpen} onClick={() => { setBrowseTarget('primary'); setBrowsing(true); }}>Browse…</Button>
-          </div>
-        </Field>
-        {recent.length > 0 && (
-          <div className="row row--wrap" style={{ gap: 6, marginTop: -6 }}>
-            {recent.slice(0, 5).map((r) => (
-              <button key={r} type="button" className="btn btn--ghost btn--xs" onClick={() => setWorkdir(r)} title={r}>
-                <FolderOpen size={12} />{shortenPath(r, 28)}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <Field label="Workspace folders (optional)" hint="Add other projects like a VS Code multi-root workspace — they are listed in the agent's context and browsable in the Files tab.">
-          {extraDirs.length > 0 && (
-            <div className="wsextra" data-testid="extra-dirs">
-              {extraDirs.map((d) => (
-                <span key={d} className="wsextra__chip" title={d} data-testid="extra-dir-chip">
+        <Field
+          label="Workspace folders"
+          hint="The project folders this task works across — add one folder per repo. There is no parent folder: every folder you add is a workspace root. The first folder is the main one for relative paths, standards and change tracking; all folders are listed in the agent's context, searchable and browsable in the Files tab."
+        >
+          {folders.length > 0 && (
+            <div className="wsextra" data-testid="workspace-folders">
+              {folders.map((d, i) => (
+                <span key={d} className="wsextra__chip" title={i === 0 ? `${d}\n(main folder)` : d} data-testid="workspace-folder-chip">
                   <FolderPlus size={12} />
                   <span className="mono truncate">{d}</span>
-                  <button type="button" className="iconbtn" title="Remove folder" onClick={() => removeExtraDir(d)} data-testid="remove-extra-dir"><X size={11} /></button>
+                  {i === 0 && <span className="wsextra__tag" title="Main folder: relative paths, change tracking, project standards">main</span>}
+                  <button type="button" className="iconbtn" title="Remove folder" onClick={() => removeFolder(d)} data-testid="remove-workspace-folder"><X size={11} /></button>
                 </span>
               ))}
             </div>
           )}
           <div className="row">
             <Input
-              className="grow mono" placeholder="/path/to/another/project" value={extraInput}
-              onChange={(e) => setExtraInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExtraDir(extraInput); } }}
-              data-testid="new-task-extra-input"
+              className="grow mono" placeholder="/path/to/project (Enter adds another folder)" value={folderInput}
+              onChange={(e) => setFolderInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addFolder(folderInput); } }}
+              data-testid="new-task-workdir"
             />
-            <Button variant="secondary" icon={FolderPlus} onClick={() => addExtraDir(extraInput)} data-testid="add-extra-dir">Add</Button>
-            <Button variant="secondary" icon={FolderOpen} onClick={() => { setBrowseTarget('extra'); setBrowsing(true); }} data-testid="browse-extra-dir">Browse…</Button>
+            <Button variant="secondary" icon={FolderPlus} onClick={() => addFolder(folderInput)} data-testid="add-workspace-folder">Add folder</Button>
+            <Button variant="secondary" icon={FolderOpen} onClick={() => setBrowsing(true)} data-testid="browse-workspace-folder">Browse…</Button>
           </div>
         </Field>
+        {recent.length > 0 && (
+          <div className="row row--wrap" style={{ gap: 6, marginTop: -6 }}>
+            {recent.slice(0, 5).map((r) => (
+              <button key={r} type="button" className="btn btn--ghost btn--xs" onClick={() => addFolder(r)} title={`Add ${r} to the workspace`} data-testid="recent-dir-chip">
+                <FolderOpen size={12} />{shortenPath(r, 28)}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="grid-2">
           <Field label="Provider">
@@ -255,11 +253,10 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
       <DirBrowser
         open={browsing} onClose={() => setBrowsing(false)}
         onSelect={(p) => {
-          if (browseTarget === 'extra') addExtraDir(p);
-          else setWorkdir(p);
+          addFolder(p);
           setBrowsing(false);
         }}
-        initialPath={meta?.home ? undefined : undefined} title={browseTarget === 'extra' ? 'Add a workspace folder' : 'Choose the working directory'}
+        title="Add a workspace folder"
       />
     </>
   );

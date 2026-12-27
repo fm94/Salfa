@@ -71,6 +71,7 @@ interface Store {
   skillsVersion: number;
   mcpVersion: number;
   workflowsVersion: number;
+  debugVersion: number;
   sidebarOpen: boolean;
 
   boot: () => Promise<void>;
@@ -197,6 +198,7 @@ export const useStore = create<Store>((set, get) => ({
   skillsVersion: 0,
   mcpVersion: 0,
   workflowsVersion: 0,
+  debugVersion: 0,
   sidebarOpen: false,
 
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
@@ -697,6 +699,11 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
         // a bound workflow (or its plan) changed — the backend rebuilt the task's epoch
         void get().refreshDetail(tid);
       }
+      break;
+    }
+    case 'debug.recorded':
+    case 'debug.cleared': {
+      set({ debugVersion: s.debugVersion + 1 });
       break;
     }
     case 'tools.updated': {

@@ -91,7 +91,7 @@ export function StatusBar() {
       </span>
     ),
     cache: (
-      <span key="cache" className={cls('sb-item sb-cache', cacheClass(cacheRate))} title={`Cache hit rate this session: ${fmtPercent(cacheRate, 1)} (${fmtNumber(task.tokens_cached)} cached of ${fmtNumber(task.tokens_in)} input tokens). Last turn: ${fmtPercent(turnCache, 1)}.`} data-testid="sb-cache">
+      <span key="cache" className={cls('sb-item sb-cache', cacheClass(cacheRate))} title={`Cache hit rate this session: ${fmtPercent(cacheRate, 1)} (${fmtNumber(task.tokens_cached)} cached of ${fmtNumber(task.tokens_in)} input tokens). Last turn: ${fmtPercent(turnCache, 1)}.\n\nProviders only cache prompts above a minimum size (a few hundred tokens) and report cached tokens only when they support prompt caching — short conversations can legitimately show 0% until the prefix grows. Regular tasks with a frozen prompt epoch typically hit 90%+ from the second turn on.`} data-testid="sb-cache">
         <Zap size={12} />
         <span>cache {fmtPercent(cacheRate, 0)}</span>
       </span>

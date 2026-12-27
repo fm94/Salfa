@@ -366,6 +366,66 @@ function WebSection() {
   );
 }
 
+/* -------------------------------------------------------------------- debug */
+
+function DebugSection() {
+  const settings = useStore((s) => s.settings)!;
+  const toast = useStore((s) => s.toast);
+  const dbg = settings.debug;
+  const [d, setD] = useState({
+    enabled: dbg.enabled,
+    max_entries: dbg.max_entries,
+    max_chars: Math.round(dbg.max_chars / 1000),
+  });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setD({ enabled: dbg.enabled, max_entries: dbg.max_entries, max_chars: Math.round(dbg.max_chars / 1000) });
+  }, [dbg.enabled, dbg.max_entries, dbg.max_chars]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await applySettingsPatch({
+        debug: {
+          enabled: d.enabled,
+          max_entries: Math.min(500, Math.max(1, Number(d.max_entries) || 30)),
+          max_chars: Math.min(5000, Math.max(2, Number(d.max_chars) || 400)) * 1000,
+        },
+      });
+      toast('success', 'Debug settings saved', d.enabled ? 'A Debug tab now appears in every task — captured requests & responses are kept per task.' : 'Request capture disabled.');
+    } catch { /* handled */ } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SectionCard
+      title="Debug — request & response capture"
+      description="When enabled, every model call of a task is recorded: the exact request body sent to the provider (URL, redacted headers, system prompt with all injected context, full message history, tool schemas, reasoning effort) and what came back (raw SSE events, assembled text/reasoning/tool calls, usage/cache numbers or the error). Inspect captures in the task's Debug tab. API keys are never stored (headers are redacted)."
+    >
+      <div className="row" style={{ justifyContent: 'space-between', padding: '2px 0 12px' }}>
+        <div>
+          <div style={{ fontWeight: 550, fontSize: 13 }}>Capture model requests</div>
+          <div className="muted" style={{ fontSize: 12 }}>Adds a Debug tab to every task. Auxiliary calls (title, compaction, reflection) are captured too.</div>
+        </div>
+        <Switch testId="debug-enabled" checked={d.enabled} onChange={(v) => setD({ ...d, enabled: v })} label="Capture model requests" />
+      </div>
+      <div className="grid-3">
+        <Field label="Captures kept per task" hint="Older captures are pruned beyond this (1–500).">
+          <Input type="number" min={1} max={500} value={d.max_entries} onChange={(e) => setD({ ...d, max_entries: Number(e.target.value) })} data-testid="debug-max-entries" />
+        </Field>
+        <Field label="Max payload size (KB)" hint="Cap per stored request and per response; larger payloads are truncated with a visible marker (2–5000 KB).">
+          <Input type="number" min={2} max={5000} step={50} value={d.max_chars} onChange={(e) => setD({ ...d, max_chars: Number(e.target.value) })} data-testid="debug-max-chars" />
+        </Field>
+      </div>
+      <div className="row" style={{ marginTop: 14 }}>
+        <Button variant="primary" icon={Save} loading={saving} onClick={save} data-testid="save-debug-settings">Save debug settings</Button>
+      </div>
+    </SectionCard>
+  );
+}
+
 /* ---------------------------------------------------------------- approvals */
 
 function ApprovalsSection() {
@@ -1026,7 +1086,7 @@ export function SettingsPage({ section }: { section?: string }) {
           {sec === 'general' && <GeneralSection />}
           {sec === 'providers' && <ProvidersSettings />}
           {sec === 'models' && <ModelsSection />}
-          {sec === 'agent' && <><AgentSection /><WebSection /></>}
+          {sec === 'agent' && <><AgentSection /><WebSection /><DebugSection /></>}
           {sec === 'approvals' && <ApprovalsSection />}
           {sec === 'context' && <ContextSection />}
           {sec === 'appearance' && <AppearanceSection />}

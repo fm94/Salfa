@@ -5,6 +5,7 @@ import type {
   ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
   SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult,
   WorkflowsData, WorkflowDef, WorkflowStage, SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
+  DebugEntry, DebugEntryMeta,
 } from './types';
 
 let TOKEN = '';
@@ -186,6 +187,11 @@ export const api = {
   reviewStatus: (path: string) => get<ReviewStatus>(`/api/review/status${qs({ path })}`),
   reviewDiff: (path: string, mode: string, opts: { base?: string; head?: string; ref?: string } = {}) =>
     get<ReviewDiff>(`/api/review/diff${qs({ path, mode, ...opts })}`),
+
+  // debug (captured model requests/responses)
+  debugEntries: (taskId: string) => get<{ enabled: boolean; entries: DebugEntryMeta[] }>(`/api/tasks/${taskId}/debug`),
+  debugEntry: (taskId: string, entryId: string) => get<{ entry: DebugEntry }>(`/api/tasks/${taskId}/debug/${entryId}`),
+  clearDebug: (taskId: string) => del<{ ok: boolean; cleared: number }>(`/api/tasks/${taskId}/debug`),
 
   // fs browser
   browse: (path?: string) => get<BrowseResult>(`/api/fs/browse${qs({ path })}`),

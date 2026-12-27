@@ -336,7 +336,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
               <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : 'Ready when you are'}</div>
               <div className="chat-empty__sub">
                 {task.kind === 'quick' ? (
-                  <>This conversation has no project context: only the quick-chat system prompt (editable in Settings → Context &amp; learning). No tools, no workspace, no memory.</>
+                  <>No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.</>
                 ) : (
                   <>You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.</>
                 )}
@@ -345,6 +345,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                 {task.kind === 'quick' ? (
                   <>
                     <span><Check size={12} /> Fast answers without loading a repository</span>
+                    <span><Check size={12} /> Web search &amp; page reading when you need current info</span>
                     <span><Check size={12} /> Keep everything else in regular tasks</span>
                   </>
                 ) : (

@@ -66,11 +66,11 @@ export function WorkflowTab({ task }: { task: Task }) {
   const [loading, setLoading] = useState(true);
   const [wf, setWf] = useState<DraftWorkflow | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [editingNode, setEditingNode] = useState<string | null>(null);
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [binding, setBinding] = useState(false);
   const [stageEditor, setStageEditor] = useState<{ stage: Partial<WorkflowStage>; isNew: boolean } | null>(null);
-  const [nodeLabel, setNodeLabel] = useState('');
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const wfRef = useRef<DraftWorkflow | null>(null);
@@ -95,6 +95,7 @@ export function WorkflowTab({ task }: { task: Task }) {
       const found = res.workflows.find((w) => w.id === target) || null;
       setWf(found ? { ...found } : null);
       setSelectedNode(null);
+      setEditingNode(null);
       setLinkFrom(null);
     } catch (err) {
       setError(parseErrorText(err));
@@ -117,6 +118,7 @@ export function WorkflowTab({ task }: { task: Task }) {
       if (found && wf?.id !== activeWfId) {
         setWf({ ...found });
         setSelectedNode(null);
+        setEditingNode(null);
         setLinkFrom(null);
       }
     }
@@ -132,9 +134,22 @@ export function WorkflowTab({ task }: { task: Task }) {
   }, [wf, activeWfId, ordered, completed]);
 
   const selected = wf?.nodes.find((n) => n.id === selectedNode) || null;
-  useEffect(() => setNodeLabel(selected?.label || ''), [selectedNode, selected?.label]);
 
   const patchWf = (patch: Partial<WorkflowDef>) => setWf((cur) => (cur ? { ...cur, ...patch, dirty: true } : cur));
+
+  const updateNode = (id: string, patch: Partial<WorkflowNode>) => setWf((cur) => {
+    if (!cur) return cur;
+    return {
+      ...cur,
+      dirty: true,
+      nodes: cur.nodes.map((n) => {
+        if (n.id !== id) return n;
+        const copy: WorkflowNode = { ...n, ...patch };
+        if (!copy.label) delete copy.label;
+        return copy;
+      }),
+    };
+  });
 
   const addNode = (stage: WorkflowStage) => {
     if (!wf) return;
@@ -420,6 +435,7 @@ export function WorkflowTab({ task }: { task: Task }) {
                     style={{ left: node.x, top: node.y, width: NODE_W, minHeight: NODE_H, ['--stage-color' as any]: st?.color || '#818cf8' }}
                     onPointerDown={(e) => onNodePointerDown(e, node)}
                     onClick={(e) => { e.stopPropagation(); onNodeClick(node.id); }}
+                    onDoubleClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setEditingNode(node.id); }}
                     data-testid="wf-node" data-node-id={node.id} data-stage={node.stage_id} data-done={isDone ? '1' : '0'} data-next={isNext ? '1' : '0'}
                   >
                     <div className="wf-node__strip" />
@@ -438,7 +454,7 @@ export function WorkflowTab({ task }: { task: Task }) {
                     {isDone && notes[node.id] && <div className="wf-node__note truncate" title={notes[node.id]}>{notes[node.id]}</div>}
                     <div className="wf-node__actions">
                       <button className="iconbtn" title="Connect to another node" data-testid="wf-link" onClick={(e) => { e.stopPropagation(); setLinkFrom(linking ? null : node.id); }}><Plus size={12} /></button>
-                      <button className="iconbtn" title="Edit label" onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); }}><Pencil size={11} /></button>
+                      <button className="iconbtn" title="Edit node (label, stage, instructions)" data-testid="wf-edit-node" onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setEditingNode(node.id); }}><Pencil size={11} /></button>
                       <button className="iconbtn" title="Remove from workflow" data-testid="wf-remove-node" onClick={(e) => { e.stopPropagation(); removeNode(node.id); }}><X size={12} /></button>
                     </div>
                   </div>
@@ -453,31 +469,13 @@ export function WorkflowTab({ task }: { task: Task }) {
           </div>
         )}
 
-        {wf && selected && (
-          <div className="wf__inspector" data-testid="wf-inspector">
-            <div className="wf__inspector-row">
-              <span className="wf__inspector-id mono">[{selected.id}]</span>
-              <Field label="Label (optional — shown in the plan instead of the stage name)">
-                <Input
-                  value={nodeLabel} placeholder={stageMap.get(selected.stage_id)?.name || selected.stage_id} data-testid="wf-node-label"
-                  onChange={(e) => {
-                    setNodeLabel(e.target.value);
-                    const v = e.target.value.trim();
-                    setWf((cur) => cur ? {
-                      ...cur, dirty: true,
-                      nodes: cur.nodes.map((n) => {
-                        if (n.id !== selected.id) return n;
-                        const copy = { ...n };
-                        if (v) copy.label = v; else delete copy.label;
-                        return copy;
-                      }),
-                    } : cur);
-                  }}
-                />
-              </Field>
-              <div className="wf__inspector-desc">{stageMap.get(selected.stage_id)?.description || stageMap.get(selected.stage_id)?.instructions}</div>
-              <Button size="xs" variant="secondary" onClick={() => setSelectedNode(null)}>Done</Button>
-            </div>
+        {selectedNode && (
+          <div className="wf__selected-bar" data-testid="wf-selected-bar">
+            <span className="mono">[{selectedNode}] {selected ? (selected.label || stageMap.get(selected.stage_id)?.name || selected.stage_id) : 'missing'}</span>
+            <span className="muted">Click the pencil (or double-click the node) to edit it · drag to move</span>
+            <span className="grow" />
+            {selected && <Button size="xs" variant="secondary" icon={Pencil} onClick={() => setEditingNode(selected.id)} data-testid="wf-edit-selected">Edit node</Button>}
+            <Button size="xs" variant="ghost" onClick={() => setSelectedNode(null)}>Deselect</Button>
           </div>
         )}
       </section>
@@ -486,7 +484,97 @@ export function WorkflowTab({ task }: { task: Task }) {
         state={stageEditor} onClose={() => setStageEditor(null)}
         onSaved={(res) => { setData(res); setStageEditor(null); toast('success', 'Stage saved'); }}
       />
+
+      <NodeEditorModal
+        wf={wf} nodeId={editingNode} stages={stages}
+        onClose={() => setEditingNode(null)}
+        onChange={updateNode}
+        onRemove={(id) => { removeNode(id); setEditingNode(null); }}
+        onEditStage={(stageId) => {
+          const st = stageMap.get(stageId);
+          setEditingNode(null);
+          if (st) setStageEditor({ stage: { ...st }, isNew: false });
+        }}
+      />
     </div>
+  );
+}
+
+/* Node editor: label, stage choice and a peek at the stage definition (editable in place). */
+
+function NodeEditorModal({ wf, nodeId, stages, onClose, onChange, onRemove, onEditStage }: {
+  wf: DraftWorkflow | null;
+  nodeId: string | null;
+  stages: WorkflowStage[];
+  onClose: () => void;
+  onChange: (nodeId: string, patch: Partial<WorkflowNode>) => void;
+  onRemove: (nodeId: string) => void;
+  onEditStage: (stageId: string) => void;
+}) {
+  const node = nodeId && wf ? wf.nodes.find((n) => n.id === nodeId) : null;
+  const [label, setLabel] = useState('');
+  useEffect(() => {
+    setLabel(node?.label || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodeId, node?.label]);
+  if (!wf || !node) return null;
+  const st = stages.find((s) => s.id === node.stage_id);
+  const stageName = st?.name || node.stage_id;
+  return (
+    <Modal
+      open onClose={onClose} title={`Edit node [${node.id}]`}
+      subtitle="Change the label, switch to a different stage, or edit what the stage tells the agent to do."
+      width={560}
+      footer={
+        <>
+          <Button variant="ghost" icon={Trash2} onClick={() => onRemove(node.id)} data-testid="wf-node-remove">Remove node</Button>
+          <Button variant="primary" onClick={onClose} data-testid="wf-node-done">Done</Button>
+        </>
+      }
+    >
+      <div className="wfn" data-testid="wf-node-editor">
+        <Field label="Label" hint={`Shown on the node and in the agent's workflow plan. Leave empty to use the stage name (“${stageName}”).`}>
+          <Input
+            value={label}
+            placeholder={stageName}
+            onChange={(e) => {
+              setLabel(e.target.value);
+              const v = e.target.value.trim();
+              onChange(node.id, v ? { label: v } : { label: undefined });
+            }}
+            data-testid="wf-node-label"
+          />
+        </Field>
+        <Field label="Stage" hint="The stage supplies the instructions, colour and (for skill stages) the skill the agent loads at this step.">
+          <Select value={node.stage_id} onChange={(e) => onChange(node.id, { stage_id: e.target.value })} data-testid="wf-node-stage">
+            {!st && <option value={node.stage_id}>missing stage · {node.stage_id}</option>}
+            {stages.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}{s.kind === 'skill' ? ' (skill)' : ''}</option>
+            ))}
+          </Select>
+        </Field>
+        <div className="wfn__stage">
+          <div className="row">
+            <b>{stageName}</b>
+            {st?.kind === 'skill' && <Badge tone="violet">skill</Badge>}
+            <span className="grow" />
+            {st && (
+              <Button size="xs" variant="secondary" icon={Pencil} onClick={() => onEditStage(node.stage_id)} data-testid="wf-edit-stage-from-node">
+                Edit stage definition…
+              </Button>
+            )}
+          </div>
+          {st ? (
+            <>
+              <div className="muted wfn__desc">{st.description}</div>
+              <pre className="wfn__instr" data-testid="wf-node-stage-info">{st.kind === 'skill' ? `Loads the “${st.skill}” skill with skill_view and follows its instructions.` : st.instructions}</pre>
+            </>
+          ) : (
+            <div className="inline-warn">This stage no longer exists in the palette — pick another stage above or remove the node.</div>
+          )}
+        </div>
+      </div>
+    </Modal>
   );
 }
 
