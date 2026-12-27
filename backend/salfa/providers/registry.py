@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from .anthropic import AnthropicClient
-from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error
+from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error, resolve_reasoning_mode
 from .mock import MockClient
 from .openai_compat import OpenAICompatClient
 
@@ -56,6 +56,47 @@ async def fetch_models(cfg: ProviderConfig) -> list[str]:
         if isinstance(it, dict) and it.get("id"):
             ids.append(str(it["id"]))
     return sorted(set(ids))
+
+
+def infer_reasoning(provider_type: str, model_id: str) -> str:
+    """Suggested reasoning dialect ("auto" resolved) for a model id."""
+    return resolve_reasoning_mode(provider_type, model_id, "auto")
+
+
+def default_model_limits(model_id: str) -> tuple[int, int]:
+    """Heuristic (context_window, max_tokens) for a discovered model id."""
+    low = (model_id or "").lower()
+    if "deepseek" in low:
+        if "v4" in low or "flash" in low:
+            return 1_000_000, 65_536
+        return 131_072, 32_768
+    if "claude" in low:
+        return 200_000, 32_000
+    if "gemini" in low:
+        return 1_000_000, 65_536
+    if any(t in low for t in ("gpt-5", "gpt-6")):
+        return 400_000, 64_000
+    if low.startswith(("o1", "o3", "o4")):
+        return 200_000, 100_000
+    return 128_000, 32_000
+
+
+async def discover_models(cfg: ProviderConfig, *, existing: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Fetch the provider's model list and enrich each id with a suggested reasoning dialect."""
+    ids = await fetch_models(cfg)
+    by_id = {str(m.get("id")): m for m in (existing or []) if isinstance(m, dict) and m.get("id")}
+    out: list[dict[str, Any]] = []
+    for mid in ids:
+        known = by_id.get(mid) or {}
+        cw, mt = default_model_limits(mid)
+        out.append({
+            "id": mid,
+            "reasoning": infer_reasoning(cfg.type, mid),
+            "context_window": int(known.get("context_window") or cw),
+            "max_tokens": int(known.get("max_tokens") or mt),
+            "known": bool(known),
+        })
+    return out
 
 
 async def test_provider(cfg: ProviderConfig, model_id: str | None = None) -> dict[str, Any]:

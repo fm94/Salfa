@@ -176,6 +176,19 @@ class ServerSettings(_Model):
     port: int = 8788
 
 
+class UpdateSettings(_Model):
+    """Self-update from a git checkout (Settings → Update)."""
+
+    enabled: bool = True
+    repo_dir: str = ""  # empty = auto-detect the checkout Salfa is running from
+    remote: str = "origin"
+    branch: str = ""  # empty = current branch
+    install_command: str = ""  # empty = auto (editable install of backend/)
+    build_command: str = ""  # empty = auto (npm install && npm run build in frontend/)
+    restart: bool = True  # restart the backend after a successful update
+    last_update_at: float | None = None
+
+
 class ModelDefaults(_Model):
     provider: str | None = None
     model: str | None = None
@@ -194,6 +207,7 @@ class Settings(_Model):
     standards: StandardsSettings = Field(default_factory=StandardsSettings)
     mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
     ui: UISettings = Field(default_factory=UISettings)
+    update: UpdateSettings = Field(default_factory=UpdateSettings)
 
 
 # ---------------------------------------------------------------------------

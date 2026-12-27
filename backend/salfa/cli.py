@@ -231,6 +231,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     host = args.host or rt.settings.server.host
     port = args.port or rt.settings.server.port
     rt.server_url = f"http://127.0.0.1:{port}"
+    rt.serve_host_port = (host, port)  # remembered for self-update restarts
     local_url = f"http://127.0.0.1:{port}/"
     print(BANNER)
     print(f"  Salfa {__version__} — backend {rt.paths.home}")

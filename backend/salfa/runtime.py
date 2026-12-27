@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -39,6 +40,14 @@ from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, t
 from .util import dumps, ensure_within, new_id, now, sha256_text
 
 logger = logging.getLogger("salfa.runtime")
+
+# Files-tab editor + project search limits (parameters of the product, not secrets).
+WORKFILE_MAX_WRITE = 2_000_000
+SEARCH_SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next", ".nuxt",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".idea", ".vscode", ".cache", ".salfa", "target",
+}
+SEARCH_MAX_FILE_BYTES = 1_500_000
 
 
 class StepLimitExceeded(Exception):
@@ -1148,6 +1157,123 @@ class Runtime:
         if not binary:
             content = raw[:600_000].decode("utf-8", errors="replace")
         return {"path": rel, "size": size, "binary": binary, "truncated": truncated, "content": content}
+
+    def write_workfile(self, task: dict[str, Any], rel: str, content: str) -> dict[str, Any]:
+        """Save an editor buffer into the task's working directory (Files-tab editing)."""
+        wd = self._wd(task)
+        if not rel:
+            raise ValueError("path is required")
+        target = ensure_within(wd, Path(rel))
+        if target.exists() and not target.is_file():
+            raise ValueError("not a file")
+        data = (content or "").encode("utf-8")
+        if len(data) > WORKFILE_MAX_WRITE:
+            raise ValueError("file is larger than the 2 MB editor limit")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        self.emit_files_changed(task["id"])
+        return {"path": self._rel(wd, target), "size": len(data)}
+
+    # --- project search (Ctrl+Shift+F) + quick-open index (Ctrl+Shift+P) ---
+    def list_files(self, task: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:
+        wd = self._wd(task)
+        out: list[str] = []
+        truncated = False
+        for dirpath, dirnames, filenames in os.walk(wd):
+            dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS)
+            for fn in sorted(filenames):
+                p = Path(dirpath) / fn
+                try:
+                    if p.is_symlink():
+                        continue
+                except OSError:
+                    continue
+                out.append(p.relative_to(wd).as_posix())
+                if len(out) >= limit:
+                    truncated = True
+                    break
+            if truncated:
+                break
+        return {"files": out, "truncated": truncated}
+
+    def search_text(
+        self,
+        task: dict[str, Any],
+        query: str,
+        *,
+        case_sensitive: bool = False,
+        regex: bool = False,
+        whole_word: bool = False,
+        max_results: int = 200,
+        max_files: int = 4000,
+    ) -> dict[str, Any]:
+        """Search text across the working directory, grouped by file."""
+        wd = self._wd(task)
+        q = query or ""
+        result: dict[str, Any] = {"query": query, "files": [], "total": 0, "truncated": False}
+        if not q.strip():
+            return result
+        if regex:
+            try:
+                rx = re.compile(q, 0 if case_sensitive else re.IGNORECASE)
+            except re.error as exc:
+                raise ValueError(f"invalid regular expression: {exc}") from exc
+        else:
+            pattern = re.escape(q)
+            if whole_word:
+                pattern = rf"\b{pattern}\b"
+            rx = re.compile(pattern, 0 if case_sensitive else re.IGNORECASE)
+        needle = q if case_sensitive else q.lower()
+        plain_ok = not regex and not whole_word
+        scanned = 0
+        done = False
+        for dirpath, dirnames, filenames in os.walk(wd):
+            dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS)
+            for fn in sorted(filenames):
+                p = Path(dirpath) / fn
+                try:
+                    if p.is_symlink():
+                        continue
+                    st = p.stat()
+                except OSError:
+                    continue
+                if st.st_size > SEARCH_MAX_FILE_BYTES:
+                    continue
+                scanned += 1
+                if scanned > max_files:
+                    result["truncated"] = True
+                    done = True
+                    break
+                try:
+                    raw = p.read_bytes()
+                except OSError:
+                    continue
+                if b"\x00" in raw[:8192]:
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+                if plain_ok and needle not in (text if case_sensitive else text.lower()):
+                    continue
+                matches: list[dict[str, Any]] = []
+                for lineno, line in enumerate(text.splitlines(), start=1):
+                    mo = rx.search(line)
+                    if mo is None:
+                        continue
+                    snippet = line.strip()
+                    if len(snippet) > 260:
+                        snippet = snippet[:260] + "…"
+                    matches.append({"line": lineno, "col": mo.start() + 1, "text": snippet})
+                    result["total"] += 1
+                    if result["total"] >= max_results:
+                        result["truncated"] = True
+                        done = True
+                        break
+                if matches:
+                    result["files"].append({"path": p.relative_to(wd).as_posix(), "matches": matches})
+                if done:
+                    break
+            if done:
+                break
+        return result
 
     # --- review helpers --------------------------------------------------
     def review_status(self, path: str) -> dict[str, Any]:

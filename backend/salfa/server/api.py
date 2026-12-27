@@ -6,17 +6,20 @@ import asyncio
 import os
 import platform
 import secrets
+import signal
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from .. import __version__
+from .. import update as update_mod
 from ..agent.compact import compact_task
 from ..agent.learning import apply_learning, dismiss_learning, undo_learning
 from ..agents import Agent
 from ..presets import PRESETS
-from ..providers.registry import fetch_models, test_provider
+from ..providers.base import ProviderConfig, ProviderError
+from ..providers.registry import discover_models, fetch_models, test_provider
 from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
 from ..tools.schemas import BUILTIN_TOOLS, SAFE_TOOLS
 from ..util import ensure_within, new_id, now, slugify
@@ -132,6 +135,90 @@ async def provider_fetch_models(request: Request, pid: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         raise _bad(str(getattr(exc, "message", exc)))
     return {"models": ids}
+
+
+@router.post("/providers/discover", dependencies=[Depends(require_auth)])
+async def provider_discover(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """List a provider's models with a suggested reasoning dialect — works for unsaved drafts.
+
+    The GUI sends the editor's current values (type, base_url, api_key, models). An empty
+    api_key falls back to the saved key for ``provider_id`` so editing an existing provider
+    keeps working without re-typing the key.
+    """
+    rt = rt_of(request)
+    pid = str(body.get("provider_id") or body.get("id") or "").strip()
+    ps = rt.sm.settings.providers.get(pid) if pid else None
+    ptype = str(body.get("type") or (ps.type if ps else "openai_chat"))
+    base_url = str(body.get("base_url") or (ps.base_url if ps else "")).strip()
+    draft_key = str(body.get("api_key") or "").strip()
+    if not draft_key and ps is not None:
+        draft_key = rt.sm.resolve_secret(ps.api_key)
+    raw_headers = body.get("extra_headers")
+    extra_headers = {str(k): str(v) for k, v in raw_headers.items()} if isinstance(raw_headers, dict) else (dict(ps.extra_headers) if ps else {})
+    existing = [m for m in (body.get("models") or []) if isinstance(m, dict)]
+    if ptype == "mock":
+        if not existing and ps is not None:
+            existing = [m.model_dump(mode="json") for m in ps.models]
+        if not existing:
+            existing = [{"id": "mock", "context_window": 128_000, "max_tokens": 8_000, "reasoning": "none"}]
+    if ptype != "mock" and not base_url:
+        raise _bad("Base URL is required to discover models.")
+    cfg = ProviderConfig(
+        id=pid or "draft", name=str(body.get("name") or (ps.name if ps else "") or "draft"), type=ptype,
+        base_url=base_url, api_key=draft_key, models=existing,
+        extra_headers=extra_headers,
+    )
+    try:
+        models = await discover_models(cfg, existing=existing)
+    except ProviderError as exc:
+        raise _bad(exc.message)
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(f"Could not discover models: {exc}")
+    return {"models": models, "count": len(models), "provider": pid}
+
+
+# ---------------------------------------------------------------------------
+# self-update (git fast-forward + reinstall + rebuild + restart)
+# ---------------------------------------------------------------------------
+
+def _update_repo(rt):
+    return update_mod.locate_repo(rt.sm.settings.update.repo_dir)
+
+
+@router.get("/update/status", dependencies=[Depends(require_auth)])
+async def update_status(request: Request, fetch: bool = True) -> dict[str, Any]:
+    rt = rt_of(request)
+    cfg = rt.sm.settings.update
+    res = await asyncio.to_thread(update_mod.check_status, _update_repo(rt), remote=cfg.remote, branch=cfg.branch, fetch=fetch)
+    res["enabled"] = cfg.enabled
+    res["auto_restart"] = cfg.restart
+    res["last_update_at"] = cfg.last_update_at
+    res["settings"] = {"remote": cfg.remote, "branch": cfg.branch}
+    return res
+
+
+@router.post("/update/apply", dependencies=[Depends(require_auth)])
+async def update_apply(request: Request, body: dict = Body(default={})) -> dict[str, Any]:
+    rt = rt_of(request)
+    cfg = rt.sm.settings.update
+    if not cfg.enabled:
+        raise _bad("Self-update is disabled (Settings → Update).")
+    res = await asyncio.to_thread(update_mod.apply_update, _update_repo(rt), cfg)
+    if res.get("ok"):
+        rt.sm.patch({"update": {"last_update_at": now()}})
+    res["restarting"] = False
+    if res.get("ok") and cfg.restart and body.get("restart", True):
+        host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
+        try:
+            update_mod.spawn_restart(str(rt.paths.home), str(host), int(port))
+            res["restarting"] = True
+            # Give the HTTP response time to flush, then shut down gracefully; the detached
+            # launcher starts a fresh `salfa serve` on the same host/port ~1.5 s later.
+            asyncio.get_running_loop().call_later(0.8, lambda: os.kill(os.getpid(), signal.SIGTERM))
+            res["restart_note"] = f"Restarting on {host}:{port} — the page reconnects automatically."
+        except Exception as exc:  # noqa: BLE001
+            res["restart_error"] = str(exc)
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -791,6 +878,45 @@ async def task_file(request: Request, tid: str, path: str) -> dict[str, Any]:
         return rt.read_workfile(task, path)
     except ValueError as exc:
         raise _bad(str(exc))
+
+
+@router.put("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
+async def task_file_write(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Save the Files-tab editor buffer back to disk (inside the task's working directory)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    path = str(body.get("path") or "")
+    content = body.get("content")
+    if not path or not isinstance(content, str):
+        raise _bad("path and content (string) are required")
+    try:
+        res = await asyncio.to_thread(rt.write_workfile, task, path, content)
+    except ValueError as exc:
+        raise _bad(str(exc))
+    return {"ok": True, **res}
+
+
+@router.get("/tasks/{tid}/search", dependencies=[Depends(require_auth)])
+async def task_search(
+    request: Request, tid: str, q: str = "", case_sensitive: bool = False, regex: bool = False, whole_word: bool = False, limit: int = 200,
+) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    try:
+        return await asyncio.to_thread(
+            rt.search_text, task, q, case_sensitive=case_sensitive, regex=regex, whole_word=whole_word,
+            max_results=max(1, min(int(limit or 200), 500)),
+        )
+    except ValueError as exc:
+        raise _bad(str(exc))
+
+
+@router.get("/tasks/{tid}/file-index", dependencies=[Depends(require_auth)])
+async def task_file_index(request: Request, tid: str) -> dict[str, Any]:
+    """Every file path in the working directory (for the Ctrl+Shift+P quick-open palette)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    return await asyncio.to_thread(rt.list_files, task)
 
 
 # ---------------------------------------------------------------------------

@@ -15,10 +15,11 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Approvals with three modes** — *Manual* (everything asks), *Auto* (reads run freely, edits/commands ask), *YOLO* (everything allowed). Approval cards preview the exact command, diff or replacement; "Always allow" rules are managed in Settings.
 - **Changes tab** — every file the agent touches is diffed against the task's start state (git baseline or snapshot for plain folders). Accept or reject **individual hunks** or whole files; rejected hunks are reverted on disk.
 - **Review tab (SourceTree-style)** — pick any repo folder; see the working copy, compare two branches, browse stashes and commit history, click any file for its diff.
-- **Files tab** — directory tree + CodeMirror 6 preview with VS Code–style syntax colours; changed files open in diff mode.
+- **Files tab — editor and search** — directory tree + CodeMirror 6 editor with VS Code–style syntax colours. Text files are **editable** (`Ctrl+S` saves straight to disk, unsaved badge, discard/reload, warning if the file changes on disk underneath you); changed files open in diff mode. **In-file find** (`Ctrl+F`, with replace and match-case/regex/word options), **project-wide text search** (`Ctrl+Shift+F`, case/word/regex toggles, results grouped by file, click to jump to the line) and **quick open** (`Ctrl+Shift+P`, fuzzy file-name search, arrows + Enter) work like VS Code.
 - **Agents** — a name, a soul (markdown instructions), and a small config: model, reasoning effort, approval default, built-in/custom tools, MCP servers, skills, memory on/off.
 - **Memory & skills that grow** — Hermes-compatible `MEMORY.md` / `USER.md` (`§`-separated entries, char budgets, history + restore) and `SKILL.md` skill folders (built-in pack + install from git/zip/folder). A background reflection pass proposes memory edits and new skills after each turn: **auto**, **suggest** or **off**, with one-click undo. Learned writes never disturb a running task's prompt.
-- **Providers and per-purpose models** — add any OpenAI-compatible endpoint or Anthropic; presets for CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini, Ollama and LM Studio. Route *title generation*, *compaction* and *reflection* to separate providers/models (or follow the task's model). Test connections and fetch model lists from the GUI.
+- **Providers and per-purpose models** — add any OpenAI-compatible endpoint or Anthropic; presets for CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini, Ollama and LM Studio. **Discover models** asks the provider for its full model list (works for unsaved drafts too), suggests each model's reasoning dialect and context/output limits, and lets you tick the ones to add instead of typing ids by hand. Route *title generation*, *compaction* and *reflection* to separate providers/models (or follow the task's model); test connections from the GUI.
+- **Self-update** — Settings → Update checks the checkout's git remote, lists incoming commits, fast-forward pulls, reinstalls the Python package, rebuilds the web UI and restarts the backend; the page waits for the server to come back and reloads. It refuses a dirty tree or a diverged branch, shows a per-step log, and supports custom install/build commands.
 - **Everything is a setting** — loop, compaction thresholds, shell limits, approval rules, AGENTS.md-style standards, memory budgets, learning mode, UI theme/accent/status-bar segments, backend bind address.
 - **Persistent** — close the browser and come back: tasks, chats, approvals, changes and settings are stored in `~/.salfa` (SQLite + YAML + Markdown files). The GUI can connect to a local or remote backend with a token.
 - **Cross-platform** — Linux, macOS and Windows.
@@ -141,9 +142,31 @@ Open `http://<host>:8788` from another computer (or serve the `frontend/dist` fo
 | Context & learning | Standards files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, …), memory budgets & refresh policy, skill index limits, learning mode/trigger/cap |
 | Appearance | Dark/light, density, accent colour, which status-bar segments to show |
 | Backend | Bind host/port, current connection, home path, disconnect |
+| Update | Check the git remote for new commits, pull + reinstall + rebuild + restart, remote/branch, custom install & build commands, enable/disable |
 | About | Version, paths, design notes |
 
 Salfa also reads the project's own standards files (`AGENTS.md`, `CLAUDE.md`, etc. from the working directory and its parents) into the prompt at epoch start — configure names and size limits in Settings → Context & learning.
+
+## Keyboard shortcuts (task view)
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+F` / `Cmd+F` | Find in the current file (opens the editor search panel; switches diff → code first) |
+| `Ctrl+Shift+F` | Search text across all project files |
+| `Ctrl+Shift+P` | Quick open — fuzzy search files by name (`Ctrl+P` also works outside the editor) |
+| `Ctrl+S` / `Cmd+S` | Save the file being edited |
+| `Enter` / `Shift+Enter` | Send / newline in the composer |
+| `Esc` | Close the quick-open palette, search box, dialogs and popovers |
+
+## Self-update
+
+Settings → **Update** works on any git checkout of Salfa that has a remote:
+
+1. *Check for updates* runs `git fetch` and lists what's new (commit sha, subject, author, age) plus ahead/behind/dirty state.
+2. *Update & restart* runs `git merge --ff-only <remote>/<branch>` (never a merge commit), reinstalls the backend (`pip`/`uv` editable install of `backend/`, or your custom command), rebuilds the UI (`npm install && npm run build` in `frontend/`, or your custom command — skipped if npm is missing), and restarts the backend in place. The GUI polls `/api/health` and reloads itself. Running tasks are interrupted and can be continued from their chat.
+3. It refuses to touch a dirty working tree, a diverged branch, or a failed fetch, and always reports per-step output.
+
+Tune the remote/branch, enable or disable it, or replace the install/build commands under *Update settings*. The restart re-uses the host/port the server was started with; if you run Salfa behind systemd/Docker, restart it yourself instead (turn off “Restart the backend after a successful update”).
 
 ## Data layout
 
@@ -163,13 +186,13 @@ Salfa also reads the project's own standards files (`AGENTS.md`, `CLAUDE.md`, et
 ## Development
 
 ```bash
-# Backend tests (96)
+# Backend tests (112)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
 
-# End-to-end tests (9 Playwright specs; starts its own isolated backend + git fixture on :8792)
+# End-to-end tests (14 Playwright specs; starts its own isolated backend + git fixture on :8792)
 cd e2e && npm install && npx playwright test
 ```
 
@@ -187,7 +210,8 @@ backend/salfa/
 ├── cli.py, cli_boot.py, __main__.py     CLI (`serve`, `doctor`, `tool`, `skill`, `learn`)
 ├── paths.py, config.py, presets.py      paths, settings schema/manager, provider presets
 ├── db.py, events.py, approval.py        SQLite state, event bus (REST + WebSocket), approval rules
-├── runtime.py                           tasks, sessions, workers, streaming, steer/queue, compaction, title, context reload
+├── runtime.py                           tasks, sessions, workers, streaming, steer/queue, compaction, title, context reload, workdir files + search
+├── update.py                            self-update: git status/check, fast-forward apply, install/build hooks, detached restart
 ├── agents.py                            markdown agent profiles
 ├── providers/                           base, openai_compat, anthropic, mock, registry
 ├── agent/                               prompt (epoch system prompt), context, compact, learning (reflection)
@@ -200,7 +224,7 @@ backend/salfa/
 frontend/src/
 ├── App.tsx, main.tsx                    shell: boot/connect, sidebar, main view, status bar
 ├── lib/                                 types, api client, ws, zustand store (events), format, CodeMirror langs
-├── components/                          ui primitives, DiffView, CodeView, DirBrowser, NewTaskDialog, ModelPicker, Sidebar, StatusBar…
+├── components/                          ui primitives, DiffView, CodeView (editable + search), QuickOpen, DirBrowser, NewTaskDialog, ModelPicker, Sidebar, StatusBar…
 ├── tabs/                                TaskView + ChatTab, FilesTab, ChangesTab, ReviewTab (+ chat sub-components)
 ├── pages/                               Agents, Tools, MCP, Skills, Memory, Settings (+ settings/ProvidersSettings)
 └── styles/                              design tokens + CSS (no framework magic; themeable via CSS variables)
@@ -224,6 +248,8 @@ scripts/                                 install.sh / run.sh (Linux, macOS) and 
 - **A task stopped with an error** — the chat shows the error card with **Retry** (resumes the turn) — fix the provider/model first.
 - **`salfa` not found inside the agent's shell** — Salfa puts a shim in `~/.salfa/bin` and prepends it to PATH for tool calls; check `salfa doctor`.
 - **Remote GUI can't connect** — start with `--host 0.0.0.0`, open the firewall for the port, and paste the token from the backend host.
+- **Update says “No such git remote” / “not a git checkout”** — self-update needs a git checkout with a configured remote (`git remote add origin <url>`); for local-only checkouts there is nothing to pull.
+- **Search finds nothing in an ignored folder** — project search and quick open skip `.git`, `node_modules`, `dist`, `build`, `.venv` and similar noise folders; files larger than 1.5 MB and binary files are skipped.
 
 ## Credits
 
