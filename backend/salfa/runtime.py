@@ -21,6 +21,7 @@ from .agent.context import build_chat_request, context_snapshot
 from .agent.learning import run_reflection
 from .agent.prompt import build_epoch_payload
 from .agent.refs import MAX_BLOCK_LINES, SKIP_DIRS as REF_SKIP_DIRS, extract_symbols, find_symbol_block, parse_refs
+from .agent.think import ThinkSplitter
 from .approval import add_rule, needs_approval, remember_rule_for
 from .aux import aux_complete
 from .changes import ChangeTracker
@@ -216,17 +217,31 @@ class TaskSession:
             done = None
             self.live = {"stream_id": stream_id, "content": "", "reasoning": ""}
             try:
+                splitter = ThinkSplitter()
+
+                def _route(chan: str, piece: str) -> None:
+                    if not piece:
+                        return
+                    if chan == "reasoning":
+                        reasoning_parts.append(piece)
+                        self.live["reasoning"] += piece
+                        rt.emit(task_id, "message.delta", {"stream_id": stream_id, "channel": "reasoning", "delta": piece}, persist=False)
+                    else:
+                        text_parts.append(piece)
+                        self.live["content"] += piece
+                        rt.emit(task_id, "message.delta", {"stream_id": stream_id, "channel": "text", "delta": piece}, persist=False)
+
                 async for ev in client.stream_chat(model, req):
                     etype = ev.get("type")
                     if etype == "text":
-                        text_parts.append(ev["text"])
-                        self.live["content"] += ev["text"]
-                        rt.emit(task_id, "message.delta", {"stream_id": stream_id, "channel": "text", "delta": ev["text"]}, persist=False)
+                        # gateways that inline <think>…</think> in content → split into the reasoning channel
+                        for chan, piece in splitter.feed(ev["text"]):
+                            _route(chan, piece)
                     elif etype == "reasoning":
-                        reasoning_parts.append(ev["text"])
-                        self.live["reasoning"] += ev["text"]
-                        rt.emit(task_id, "message.delta", {"stream_id": stream_id, "channel": "reasoning", "delta": ev["text"]}, persist=False)
+                        _route("reasoning", ev["text"])
                     elif etype == "done":
+                        for chan, piece in splitter.flush():
+                            _route(chan, piece)
                         done = ev
                 break
             except ProviderError as exc:
@@ -253,7 +268,7 @@ class TaskSession:
                     msg = db.add_message(
                         task_id, "assistant", "".join(text_parts),
                         reasoning="".join(reasoning_parts) or None,
-                        meta={"interrupted": True}, epoch=task.get("prompt_epoch"),
+                        meta={"interrupted": True, "stream_id": stream_id}, epoch=task.get("prompt_epoch"),
                     )
                     rt.emit(task_id, "message.completed", {"message": msg, "stream_id": stream_id})
                 self.live = None
@@ -272,6 +287,7 @@ class TaskSession:
             "latency_ms": latency_ms,
             "provider_id": task["provider_id"],
             "model": task["model"],
+            "stream_id": stream_id,
         }
         msg = db.add_message(
             task_id, "assistant", content,

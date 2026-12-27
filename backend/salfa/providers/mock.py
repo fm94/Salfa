@@ -96,6 +96,8 @@ class MockClient:
     async def stream_chat(self, model: dict[str, Any], req: ChatRequest) -> AsyncIterator[dict[str, Any]]:
         delay = 0.004
         text = ""
+        burst = False      # mock:burst  → deliver the whole answer as ONE text chunk (UI smooth-stream test)
+        inline_chunk = 10  # chunk size for text deltas
         tool_calls: list[dict[str, Any]] = []
         last_user = _last_user_text(req.messages)
         last = req.messages[-1] if req.messages else {"role": "user", "content": ""}
@@ -149,6 +151,17 @@ class MockClient:
                     "arguments": dumps({"operations": [{"action": "add", "target": "memory", "content": last_user[len("mock:memory ") :].strip()}]}),
                 }
             ]
+        elif last_user.startswith("mock:burst "):
+            text = last_user[len("mock:burst "):]
+            if text.startswith("mock:reason "):
+                text = text[len("mock:reason "):]
+            burst = True
+        elif last_user.startswith("mock:inline "):
+            # mock:inline <thinking> | <answer> → streamed as inline <think>…</think> in the content channel
+            rest = last_user[len("mock:inline "):]
+            think, _, answer = rest.partition("|")
+            text = f"<think>{think.strip()}</think>{answer.strip()}"
+            inline_chunk = 7
         elif last_user.startswith("mock:slow "):
             rest = last_user[len("mock:slow ") :]
             secs_raw, _, body = rest.partition(" ")
@@ -194,9 +207,13 @@ class MockClient:
             }
             return
 
-        for c in _chunk_text(text, 10):
-            await asyncio.sleep(delay)
-            yield {"type": "text", "text": c}
+        if burst:
+            await asyncio.sleep(0.15)  # leave a visible live window before the single big chunk lands
+            yield {"type": "text", "text": text}
+        else:
+            for c in _chunk_text(text, inline_chunk):
+                await asyncio.sleep(delay)
+                yield {"type": "text", "text": c}
 
         yield {
             "type": "done",
