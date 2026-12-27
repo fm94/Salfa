@@ -56,11 +56,22 @@ while debug capture is enabled in Settings — **Debug** (see
 [Debugging](13-debugging.md)). Quick chats only have Chat. The selected tab (and the open
 file / search state) is remembered per task for the session.
 
-Footer (status bar) shows server health, task status, context usage, cache rate, tokens
-in/out, **session cost** and latency. The cost segment is present for every task and quick
-chat: `$…` when a cost is known, `—` when the provider reports none and no pricing is
-configured (hover it for the source and token totals). The chat meta line under an answer
-also shows that call's cost when the provider reported it.
+Footer (status bar) shows server health, task status, context usage, cache rate, **cache
+state** (cold / hot), tokens in/out, **session cost** and latency. The cost segment is present
+for every task and quick chat: `$…` when a cost is known, `—` when the provider reports none
+and no pricing is configured (hover it for the source and token totals). The chat meta line
+under an answer shows the model, tokens, that call's cost (when reported) and latency — cache
+numbers live only in the status bar, not under every answer.
+
+**Cache state (cold / hot):** the `cache cold` / `cache hot` segment describes the
+conversation's most recent call: **cold** means none of that prompt came from the provider's
+prefix cache (first turn, prompt epoch/tools changed, or the gateway didn't reuse it); **hot**
+means part (or all) of the prompt prefix was served from cache. Hover it for the exact
+cached/input token counts; `cache —` appears before the first answer. The flag is part of
+`ui.status_bar` (`cache_state`, on by default; toggle it in Settings → Appearance → Status
+bar). A hot/cold flip is normal: the first answer of a conversation is cold, the follow-up
+should be hot, and editing the prompt epoch (reload context, new tools) makes the next call
+cold again.
 
 ## Session cost
 

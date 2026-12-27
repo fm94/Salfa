@@ -41,8 +41,11 @@ Every provider client normalises usage from its wire format into one dict
    pure pricing function.
 
 The GUI status bar computes from `task.last_usage`/totals: cache hit rate =
-`cached_tokens / input_tokens`, tokens in/out, session cost (`task.cost_usd`, always rendered
-for tasks and quick chats; tooltip shows `last_usage.cost_source`), latency. `context_tokens` is also taken
+`cached_tokens / input_tokens`, **cache state** (`cache_state` segment: `hot` when the last
+call's `last_usage.cached_tokens > 0`, `cold` when 0, `unknown` before any call), tokens
+in/out, session cost (`task.cost_usd`, always rendered for tasks and quick chats; tooltip
+shows `last_usage.cost_source`), latency. Per-answer chat meta lines show model, tokens, cost
+and latency only (not cache %). `context_tokens` is also taken
 from the main call's `input_tokens` — the real size of the last prompt.
 
 ## 2. The context meter

@@ -144,7 +144,10 @@ Switches controlling what enters a task's system prompt (all default **on**):
 | Theme | `ui.theme` | `dark` (or `light`) |
 | Accent | `ui.accent` | `indigo` (violet, sky, emerald, amber, rose) |
 | Density | `ui.density` | `comfortable` (or `compact`) |
-| Status bar segments | `ui.status_bar` | status, model, context, tokens, cache, cost, latency, backend |
+| Status bar segments | `ui.status_bar` | status, model, context, tokens, cache, cache_state, cost, latency, backend |
+
+`cache_state` is the **cache cold / cache hot** flag for the last call (added to existing
+configurations once by the `cache-state-segment` migration, inserted right after `cache`).
 | Chat transcript detail | `ui.chat_detail` | `everything` — or `thinking` (Answers + thinking) / `answer` (Answers only) |
 
 Theme/accent/density are applied immediately when changed on the Appearance page. The status

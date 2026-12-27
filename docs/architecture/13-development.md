@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 178 tests, ~20 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 181 tests, ~20 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 

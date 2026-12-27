@@ -22,7 +22,7 @@ frontend/src/
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, Spinner…
 │   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot (desktop only; hidden ≤ 860 px)
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats + Tasks list, New task / Quick chat, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
-│   ├── StatusBar.tsx     segments per settings.ui.status_bar
+│   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, model, context, tokens, cache, cache_state, cost, latency, backend); `sb-cache-state` = cold/hot/unknown from last_usage
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title
 │   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent

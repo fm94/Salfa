@@ -101,7 +101,12 @@ database, config, frontend build, token and reports readable answers.
   epoch usually hit 90 %+ from the second turn. Quick chats now carry the web tool schemas
   (~600 tokens), so they start hitting the cache once the conversation grows. Check the raw
   numbers in the **Debug** tab (Response → `usage.cached_tokens`); see
-  [Debugging](13-debugging.md#why-does-the-cache-rate-show-0).
+  [Debugging](13-debugging.md#why-does-the-cache-rate-show-0). The status bar's **cache
+  cold / cache hot** flag tells you about the *last* call specifically: cold = 0 cached tokens
+  on that call (first turn, epoch changed, or cache miss), hot = some of the prompt prefix was
+  served from cache. A cold first answer followed by hot follow-ups is the expected pattern;
+  cold on every turn means the prefix keeps changing (new `prompt_epoch`) or the provider
+  isn't reusing the cache for that model/upstream.
 - **A workflow node's edit didn't seem to do anything** — click the node's **pencil** (or
   double-click the node, or select it and press **Edit node** in the bar under the canvas):
   an **Edit node** dialog opens with the label, the stage selector and a shortcut to the stage
