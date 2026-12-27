@@ -160,6 +160,28 @@ database, config, frontend build, token and reports readable answers.
 - **Custom tool rejected** — the YAML must have a valid `name`, a `description`, and either
   `argv` (list) or `command` (string); `params` must be a JSON Schema object.
 
+## Web search and extraction
+
+- **`web_search` says the ddgs package is not installed** — install it in the backend venv
+  (`backend/.venv/bin/python -m pip install ddgs`, or `uv pip install --python
+  backend/.venv/bin/python ddgs`), or switch the backend to **SearXNG** with your instance URL.
+- **Search returns “timed out” or “no results”** — DuckDuckGo and friends rate-limit busy or
+  datacenter IPs. Wait a moment and retry; if it keeps failing, set `web.search_engines` to an
+  explicit list (e.g. `brave,startpage,mojeek`) or use a SearXNG instance.
+- **SearXNG returns HTTP 403 / “did not return JSON”** — enable the JSON output in the
+  instance's `settings.yml` (`search.formats: [html, json]`) and make sure it accepts requests
+  from the Salfa host (rate limiter / `limiter.toml`).
+- **`web_extract` refuses a URL with “private/internal address”** — that's the SSRF guard:
+  localhost, LAN and private IPs are blocked by default (redirects included). Turn on *Local
+  pages* in Settings → Agent & compaction → Web access if you really need local pages; cloud
+  metadata endpoints stay blocked.
+- **`web_extract` returns “PDF documents are not supported”** — PDFs are out of scope for the
+  free extractor; let the agent download them with `shell` (`curl -L -o file.pdf URL`) and use
+  a local tool, or open the page in a browser.
+- **The agent never searches** — check Settings → Agent & compaction → Web access is enabled,
+  the agent's **Tools** allowlist includes `web_search`/`web_extract`, and for an existing task
+  press *Reload context* so the prompt epoch picks up a settings change.
+
 ## Updating
 
 - **Update says “uncommitted local changes”** — commit or stash them in the checkout, or

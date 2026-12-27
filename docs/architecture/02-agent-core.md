@@ -183,6 +183,8 @@ finish(ok, content, meta={}) =
 
 1. name == "workflow_complete" → _handle_workflow_complete(...)   (see 08)
 2. name not in BUILTIN_TOOL_NAMES → finish(False, "Unknown tool … use the salfa CLI …")
+2b. name in WEB_TOOL_NAMES (web_search | web_extract) and not settings.web.enabled
+       → finish(False, "Web access is disabled — enable it in Settings …")
 3. not agent.allows_tool(name) → finish(False, "Tool `x` is not enabled for agent …")
 4. name == "ask_user":
        create question row (question, options ≤ 8)
@@ -193,7 +195,7 @@ finish(ok, content, meta={}) =
        None (cancelled) → finish(False, "cancelled", {cancelled})
        else → answer_question(q.id, answer); finish(True, "User answered: …")
 5. approval gate:
-       read_only = name in READ_ONLY_TOOLS = {read_file, skill_view}
+       read_only = name in READ_ONLY_TOOLS = {read_file, skill_view, web_search, web_extract}
        if needs_approval(settings, task.approval_mode, name, args, read_only):   (approval.py)
            preview = await asyncio.to_thread(rt.build_preview, task, name, args)
            decision = await rt.request_approval(task, tool_call_id, name, args, preview)
@@ -213,9 +215,10 @@ finish(ok, content, meta={}) =
 ### Approval policy (`approval.py`)
 
 ```python
-MUTATING_TOOLS = {"write_file", "edit_file", "shell"}
-SAFE_TOOLS     = {"read_file", "skill_view", "ask_user", "memory"}
-READ_ONLY_TOOLS = {"read_file", "skill_view"}
+MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                 # approval.py
+SAFE_TOOLS     = {"read_file", "skill_view", "ask_user", "memory",  # tools/schemas.py
+                  "workflow_complete", "web_search", "web_extract"}
+READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}   # tools/schemas.py
 
 def needs_approval(settings, mode, tool, args, *, read_only):
     if mode == "yolo": return False
@@ -227,7 +230,9 @@ def needs_approval(settings, mode, tool, args, *, read_only):
 ```
 
 So: **Manual** (`ask`) asks for every write/edit/shell; **Auto** additionally lets
-`read_file`/`skill_view` through; **YOLO** never asks. `remember_rule_for` derives the
+read-only tools (`read_file`, `skill_view`, `web_search`, `web_extract`) through; **YOLO**
+never asks. Both web tools sit in `SAFE_TOOLS`, so they never trigger an approval card in any
+mode — and `GET /api/tools` reports them with `read_only: true` from `READ_ONLY_TOOLS`. `remember_rule_for` derives the
 “Always allow” rule: for `shell` it is `{tool: "shell", prefix: <the exact command>}`, for
 anything else `{tool: <name>}` (this is also how `salfa tool call …` gets whitelisted via its
 shell command prefix).

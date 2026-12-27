@@ -23,8 +23,9 @@ cd salfa
 ```
 
 The installer verifies Python ≥ 3.11, creates `backend/.venv`, installs the `salfa` package
-in editable mode, runs `npm install && npm run build` in `frontend/` and symlinks
-`~/.local/bin/salfa → backend/.venv/bin/salfa`.
+in editable mode (including the `ddgs` dependency used by the free web search), runs
+`npm install && npm run build` in `frontend/` and symlinks `~/.local/bin/salfa →
+backend/.venv/bin/salfa`. If `uv` is installed it is used for the venv and the install.
 
 ### Windows (PowerShell 5+ or 7+)
 

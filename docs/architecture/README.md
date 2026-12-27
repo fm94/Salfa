@@ -11,7 +11,7 @@ injected into a model call.
 | 2 | [The agent core](02-agent-core.md) | `TaskSession`, the worker loop, one model step, tool handling, approvals & questions, steering/queue promotion, stop/resume/interrupts, retries, background jobs |
 | 3 | [Prompt & context assembly](03-prompt-and-context.md) | The prompt epoch, every system-prompt section and the setting that gates it, the quick-chat prompt, per-message injected blocks (`<referenced-context>`, `<workflow-status>`), wire-format message conversion, cache invariants |
 | 4 | [Tokens, usage & compaction](04-tokens-and-compaction.md) | Usage normalisation, cache accounting, cost, the context meter, the auto-compaction algorithm and handoff summary |
-| 5 | [Tools](05-tools.md) | Fixed tool schemas, `tools_for_task`, builtin executor, shell environment, approval policy & previews, the `salfa` CLI bridge, custom YAML tools, MCP manager |
+| 5 | [Tools](05-tools.md) | Fixed tool schemas, `tools_for_task` + `web.enabled` gate, builtin executor, **free web access implementation** (`web.py`: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown), shell environment, approval policy & previews, the `salfa` CLI bridge, custom YAML tools, MCP manager |
 | 6 | [Providers & models](06-providers.md) | The client protocol, OpenAI-compatible client (SSE, reasoning dialects, tool calls), Anthropic client, Copilot auth/transport, mock provider, registry & discovery, auxiliary routing, error classification |
 | 7 | [Memory, skills & learning](07-memory-skills-learning.md) | Memory store (entries, budgets, history), skill store (layout, index, `skill_view`, install, assistant), the reflection pipeline, apply/undo |
 | 8 | [Workflows engine](08-workflows-engine.md) | Store format, builtin stages/workflows, validation, topological order, plan & status text, `workflow_complete`, epoch rebuilds |
@@ -42,13 +42,14 @@ injected into a model call.
 │  TaskSession (per task, asyncio.Task)                                                       │
 │    _main loop → _step_once → provider.stream_chat → persist message → _handle_tool_call     │
 │      approval gate ⇄ pending_approvals futures        ask_user ⇄ pending_questions futures  │
-│      execute_builtin (shell/read/write/edit/memory/skill_view)                              │
+│      execute_builtin (shell/read/write/edit/memory/skill_view/web_search/web_extract)       │
 └───────────┬───────────────────────────────┬───────────────────────────────┬────────────────┘
             │                               │                               │
    SQLite state.db                 SALFA_HOME files                 outbound HTTPS
  (tasks, messages, approvals,   (memory/*.md, skills/, tools/,   provider APIs (OpenAI-compat,
-  learnings, usage, kv, …)       workflows.json, agents/, .env,   Anthropic, Copilot) +
-                                  snapshots/, bin/)              your project files (tools)
+  learnings, usage, kv, …)       workflows.json, agents/, .env,   Anthropic, Copilot) + web search
+                                  snapshots/, bin/)              engines / SearXNG + pages (web.py)
+                                                                 + your project files (tools)
 ```
 
 - **One Python process** (`salfa serve`) runs everything backend-side. No worker queues, no

@@ -9,7 +9,7 @@
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`), Pydantic settings, and 129 backend tests + 24 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`), Pydantic settings, and 147 backend tests + 25 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -26,7 +26,7 @@
 | Editor | **CodeMirror 6** (`@codemirror/*`, `@codemirror/search`) | `components/CodeView.tsx`. |
 | Markdown | **react-markdown** + `remark-gfm` + `rehype-highlight` | Streaming-aware in `tabs/chat/Markdown.tsx`. |
 | Icons | **lucide-react** | |
-| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (129), `e2e/` (24). |
+| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (147), `e2e/` (25). |
 
 No ORM, no state framework on the server, no build step for the backend.
 
@@ -66,9 +66,10 @@ backend/salfa/
 │   ├── mock.py                deterministic test provider (mock:… directives)
 │   └── registry.py            get_client, model resolution, discovery
 ├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), custom.py (YAML tools)
+├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
 ├── server/                    app.py (FastAPI app, WS, SPA), api.py (all REST handlers)
 ├── builtin_skills/            6 read-only SKILL.md packages
-└── tests → backend/tests/     129 pytest tests
+└── tests → backend/tests/     147 pytest tests
 frontend/src/
 ├── main.tsx, App.tsx          entry; app shell, mobile bar, routing between task view and pages
 ├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts
@@ -76,7 +77,7 @@ frontend/src/
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
 ├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/ProvidersSettings
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (24 specs)
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (25 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1
 ```
 

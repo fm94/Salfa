@@ -48,9 +48,9 @@ just start a new one to pick up edits).
 
 ## What quick chats do *not* do
 
-- No tools at all: no shell, file reads/writes, `ask_user`, `memory`, `skill_view` or
-  `workflow_complete` — the model isn't offered any tool schemas, and a hallucinated tool call
-  is rejected as unknown.
+- No tools at all: no shell, file reads/writes, `ask_user`, `memory`, `skill_view`,
+  `web_search`, `web_extract` or `workflow_complete` — the model isn't offered any tool
+  schemas, and a hallucinated tool call is rejected as unknown.
 - No memory reads or writes (no snapshot injected, no `memory` tool) and no learning
   reflection is scheduled after a quick chat turn.
 - No workflow binding, no workspace folders, no approvals.

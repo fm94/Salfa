@@ -81,7 +81,8 @@ When an action needs permission an **approval card** appears in the chat and the
 - **Deny…** — deny the action, optionally with a reason the model will see (it then adjusts
   its approach or asks you).
 
-Read-only tools (`read_file`, `skill_view`) and `ask_user` / `memory` never ask. In **Manual**
+Read-only tools (`read_file`, `skill_view`, `web_search`, `web_extract`) and `ask_user` /
+`memory` never ask. In **Manual**
 mode `write_file`, `edit_file`, `shell` and the `salfa` CLI bridge ask; in **Auto** mode only
 mutating tools do; in **YOLO** nothing asks (only the same always-safe tools are auto-allowed
 otherwise).

@@ -106,6 +106,10 @@ Generated in `build_system_prompt`; the list always contains (when `context.rule
   `skill_view(name)` first; manage skills with `salfa skill list|view|create|patch`;
 - memory guidance: use the `memory` tool for durable facts, `memory` vs `user` targets, keep
   entries short, replace stale ones, changes apply to new tasks;
+- *(only while `settings.web.enabled`)* **web guidance**: the `web_search` / `web_extract`
+  tools exist and are free — search when the answer depends on current or external information
+  and you are not certain, read the most relevant pages with `web_extract` before relying on
+  them, mention the URLs used, and synthesise instead of dumping raw results;
 - the **approval policy copy** for the task's `approval_mode` (three variants in
   `APPROVAL_COPY`);
 - never print secrets from `.env`/env vars, do not exfiltrate private data;
@@ -137,18 +141,23 @@ an agent's `skills` restriction (`all` or a name list) filters the index — and
 
 ## 4. Building the model request
 
-`build_chat_request(task, agent, messages, purpose="main")` (`agent/context.py`):
+`build_chat_request(task, agent, messages, purpose="main", settings=None)` (`agent/context.py`):
 
 ```python
 ChatRequest(
     system   = task["system_prompt"],              # the frozen epoch prompt
     messages = to_wire_internal(messages),          # active rows, DB shape → wire-ish dicts
-    tools    = task_tools(task, agent),             # builtin (agent-filtered) + WORKFLOW_COMPLETE_TOOL if bound
+    tools    = task_tools(task, agent, settings),   # builtin (agent-filtered; web pair only while
+                                                    # web.enabled) + WORKFLOW_COMPLETE_TOOL if bound
     effort   = task["reasoning_effort"],            # None = provider default
     max_tokens = None, temperature = None,
     purpose  = "main",
 )
 ```
+
+`build_epoch_payload` and `_step_once` pass `settings`, so the `tools` parameter of every
+request in an epoch matches the `tools_hash` stored at epoch build. Without `settings` (tests,
+direct callers) `task_tools` includes the web tools.
 
 `to_wire_internal(rows)` maps DB rows to the internal message dicts all clients accept:
 
@@ -234,8 +243,9 @@ reset to an estimate after a compaction and updated by `record_usage`. See
 3. **Per-message extras are appended to the new message**, at the tail (`@refs` block,
    `<workflow-status>`).
 4. **Deterministic serialisation.** `build_chat_request` produces the same JSON for the same
-   inputs — no random ids, no dict-order drift, stable tool order (`BUILTIN_TOOLS` order plus
-   `workflow_complete` last), stable message key sets.
+   inputs — no random ids, no dict-order drift, stable tool order (`BUILTIN_TOOLS` order —
+   web tools skipped while `web.enabled` is false — plus `workflow_complete` last), stable
+   message key sets.
 5. **Volatile facts are stamped once** (date/time, git branch, host, memory, skills,
    standards, workflow plan). They change only on `Reload context` or another epoch bump.
 6. **Tools never live in the system prompt** — they are the separate `tools` parameter, which

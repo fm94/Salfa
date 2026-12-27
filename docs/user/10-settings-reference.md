@@ -54,6 +54,26 @@ reference.
 | Shell timeout (seconds) | `agent.shell.timeout_s` | 120 |
 | Max shell output (chars) | `agent.shell.max_output_chars` | 60 000 |
 
+### Web access
+
+The card below *Loop & shell* controls the free web tools (`web_search`, `web_extract`). See
+[Tools, custom tools & MCP](09-tools-mcp-custom.md#web-search--extraction-free-no-api-keys) for
+how they work.
+
+| Setting | Key | Default |
+| --- | --- | --- |
+| Enable web tools | `web.enabled` | on |
+| Search backend | `web.search_backend` | `auto` (`auto` = ddgs → SearXNG · `ddgs` · `searxng`) |
+| SearXNG URL | `web.searxng_url` | empty (optional self-hosted instance; JSON API must be enabled) |
+| Results per search | `web.max_results` | 8 (1–20) |
+| Timeout (seconds) | `web.timeout_s` | 20 (search subprocess cap is timeout + 10 s; per page fetch) |
+| Page budget (chars) | `web.extract_max_chars` | 15 000 per page (1 000–100 000) |
+| Local pages | `web.allow_private_urls` | off (SSRF guard; cloud metadata stays blocked even when on) |
+
+Config-file-only keys (no GUI field, edit `config.yaml` and restart): `web.search_engines`
+(`auto` or a comma list such as `brave,duckduckgo,startpage,yahoo,mojeek`), `web.region`
+(`us-en`, `de-de`, …) and `web.safesearch` (`on` · `moderate` · `off`).
+
 ## Approvals
 
 - Explains the three modes (Manual: every side-effect action asks; Auto: reads run freely,

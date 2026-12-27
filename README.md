@@ -15,7 +15,8 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 ## Highlights
 
 - **Cache-first agent loop** — a frozen "prompt epoch" (system prompt + tool schemas) reused byte-for-byte, strictly append-only history, late compaction, and frozen memory/skill snapshots. DeepSeek reasoning (`reasoning_content`, thinking effort, cache hit/miss usage) is first-class.
-- **Tiny fixed tool schema** — 7 function tools (`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`). `shell` is bash on Linux/macOS and PowerShell on Windows. Everything else (MCP servers, custom tools) is reached through the `salfa` CLI bridge, so the prompt stays small and stable.
+- **Tiny fixed tool schema** — 9 function tools (`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`; the web pair follows Settings → Web access). `shell` is bash on Linux/macOS and PowerShell on Windows. Everything else (MCP servers, custom tools) is reached through the `salfa` CLI bridge, so the prompt stays small and stable.
+- **Free web search & page reading** — `web_search` runs keyless metasearch (DuckDuckGo, Brave, Startpage, … through the `ddgs` package, isolated in a hard-capped subprocess) with an optional self-hosted **SearXNG** fallback; `web_extract` fetches up to 5 pages and turns them into clean readable markdown (stdlib parser, no third-party reader), truncated head+tail with a clear footer. Both are read-only and never ask for approval; a strict SSRF guard blocks private/internal addresses and cloud-metadata endpoints on every redirect hop. No API keys anywhere — backed by a prompt rule telling the agent when to search and cite URLs, and switchable in Settings → Agent & compaction → Web access.
 - **Parallel tasks** — every task has its own worker. Switch tasks while one is working; the sidebar shows a spinner while it runs, a "done" marker and an unread dot when it finishes in the background.
 - **Steering and queueing** — while the agent is working, send a follow-up either *queued* (runs after the current turn) or as a *steer* (injected at the next step of the current run). Pending messages are visible chips you can promote or remove.
 - **Approvals with three modes** — *Manual* (everything asks), *Auto* (reads run freely, edits/commands ask), *YOLO* (everything allowed). Approval cards preview the exact command, diff or replacement; "Always allow" rules are managed in Settings.
@@ -124,11 +125,11 @@ Open `http://<host>:8788` from another computer (or serve the `frontend/dist` fo
 
 ## How the agent works
 
-**Prompt epochs (cache-first).** When a task starts (or you press *Reload context*), Salfa builds the system prompt once — agent soul, operating rules, AGENTS.md-style standards, the memory snapshot, the skill index and the 7 tool schemas — stores it on the task and reuses it byte-for-byte. Message history is strictly append-only (steering/queued messages are physically moved to the transcript tail, never injected mid-history). Tool results arrive as normal tool messages. That keeps the provider's prefix cache valid turn after turn; the status bar's **cache** segment shows the session hit rate.
+**Prompt epochs (cache-first).** When a task starts (or you press *Reload context*), Salfa builds the system prompt once — agent soul, operating rules, AGENTS.md-style standards, the memory snapshot, the skill index and the 9 tool schemas — stores it on the task and reuses it byte-for-byte. Message history is strictly append-only (steering/queued messages are physically moved to the transcript tail, never injected mid-history). Tool results arrive as normal tool messages. That keeps the provider's prefix cache valid turn after turn; the status bar's **cache** segment shows the session hit rate.
 
 **Compaction** runs only when context use crosses the threshold (default 85%): earlier messages are summarized into a handoff note plus a recent tail, starting a new epoch. You can also compact manually from the task header.
 
-**Tools.** Fixed schemas: `shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`. Per agent you can allow all or a subset. Extra capabilities go through the `salfa` CLI which is on the agent's PATH inside `shell`:
+**Tools.** Fixed schemas: `shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`. Per agent you can allow all or a subset; the two web tools are also gated by Settings → Agent & compaction → **Web access** (on by default). If `ddgs` is missing from the environment, install it with `pip install ddgs` — or point `web.searxng_url` at your own SearXNG instance (JSON format enabled). Extra capabilities go through the `salfa` CLI which is on the agent's PATH inside `shell`:
 
 - `salfa tool list` / `salfa tool schema <name>` / `salfa tool call <name> '<json>'` — custom tools and MCP tools.
 - `salfa skill list|view|create|patch|delete|install` — skill management.
@@ -201,13 +202,13 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ## Development
 
 ```bash
-# Backend tests (129)
+# Backend tests (147)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
 
-# End-to-end tests (24 Playwright specs; starts its own isolated backend + git fixture on :8792)
+# End-to-end tests (25 Playwright specs; starts its own isolated backend + git fixture on :8792)
 cd e2e && npm install && npx playwright test
 ```
 

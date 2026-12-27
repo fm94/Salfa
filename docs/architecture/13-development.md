@@ -10,7 +10,7 @@
 └── docs/             README.md, user/, architecture/
 ```
 
-Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,aux,agents,workflows,changes,review,update,presets,util}.py`,
+Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,aux,agents,workflows,changes,review,update,presets,web,web_worker,util}.py`,
 `salfa/agent/{prompt,context,compact,learning,refs,think}.py`,
 `salfa/providers/{base,openai_compat,anthropic,copilot,mock,registry}.py`,
 `salfa/tools/{schemas,executor,custom}.py`, `salfa/server/{app,api}.py`,
@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 129 tests, ~25 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 147 tests, ~25 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -75,7 +75,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 24 specs, ~1–2 min (serial, 1 worker)
+npx playwright test                  # 25 specs, ~1–2 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```

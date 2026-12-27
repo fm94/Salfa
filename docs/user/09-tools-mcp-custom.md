@@ -4,7 +4,8 @@ Salfa is deliberately frugal with tool schemas, because every tool definition si
 front of every request and costs tokens/cache:
 
 - **Built-in tools** are a tiny fixed set, always offered in the same order (except when the
-  agent disables some or the task is a quick chat, which gets none).
+  agent disables some, the task is a quick chat (which gets none), or Web access is turned off
+  (which removes `web_search` and `web_extract`)).
 - **Extra tools** — custom YAML tools and MCP server tools — are *not* in the model's schema
   list. The agent discovers and calls them through the **`salfa` CLI** inside the `shell`
   tool (`salfa tool list`, `salfa tool schema <name>`, `salfa tool call <name> '<json>'`),
@@ -24,6 +25,8 @@ MCP servers (managed on the **MCP servers** page).
 | `ask_user` | Ask you a question (`question`, optional `options`); the task pauses with a question card until you answer. | never asks |
 | `memory` | Add / replace / remove entries in `MEMORY.md` or `USER.md`, with budget enforcement. | never asks |
 | `skill_view` | Load a skill's `SKILL.md` (or a linked file) by name. | never asks |
+| `web_search` | Free, keyless web search (DuckDuckGo metasearch via `ddgs`, or your own SearXNG). Returns JSON results with title, URL and snippet. Needs Web access enabled. | never asks |
+| `web_extract` | Fetch up to 5 URLs and return clean readable markdown/text (long pages truncated head+tail). Needs Web access enabled. | never asks |
 | `workflow_complete` | Only when a workflow is bound: mark the current stage complete with a one-line summary. | never asks |
 
 The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORKDIR`,
@@ -32,7 +35,59 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
 *Tools* list; a call to a disabled/unknown tool returns an explanatory error to the model.
 
 > Quick chats get **zero** tools. `workflow_complete` is added only while a workflow is bound
-> to the task.
+> to the task, and `web_search` / `web_extract` only while **Web access** is enabled in
+> Settings (see below).
+
+## Web search & extraction (free, no API keys)
+
+The agent can look things up on the web with two read-only tools that need no account or key:
+
+- **`web_search(query, limit?)`** — runs keyless metasearch through the
+  [`ddgs`](https://pypi.org/project/ddgs/) package (DuckDuckGo, Brave, Startpage, Yahoo,
+  Mojeek, Wikipedia — whichever answer from your network) in an isolated child process with a
+  hard time cap, so a slow search engine can never freeze a task. Results come back as JSON:
+  `position`, `title`, `url`, `description` (default 8, `limit` up to 20). Operators like
+  `site:docs.python.org`, `"exact phrase"` and `-exclude` work when the engines support them.
+- **`web_extract(urls, char_limit?)`** — fetches up to **5** URLs and converts the pages to
+  readable markdown (headings, paragraphs, lists, links, code fences, quotes, simple tables).
+  Scripts, styles, navigation and hidden elements are dropped; a substantial `<article>`,
+  `<main>` or `role="main"` region is preferred over the whole page. Plain-text, JSON and XML
+  pages come back as text. Long pages are truncated **head + tail** with a footer telling the
+  model to call `web_extract` again with a larger `char_limit` (1 000 – 100 000; default
+  15 000 per page, 60 000 chars across one call). Up to 2 MB of each page are downloaded.
+  **PDFs are not supported** — the result says so and suggests downloading with `shell`.
+- Both tools show up as tool cards in the Chat tab with their results; the agent is
+  instructed (in its operating rules) to search when the answer depends on current or external
+  information, read the relevant pages before relying on them, and mention the URLs it used.
+
+**Search backends** (Settings → Agent & compaction → Web access):
+
+| Backend | What it is | Notes |
+| --- | --- | --- |
+| **Auto** (default) | `ddgs` first, SearXNG as fallback | If `ddgs` returns nothing or is not installed and a SearXNG URL is set, the SearXNG instance is tried. |
+| **ddgs only** | DuckDuckGo metasearch via the `ddgs` package | Free, no key. On cloud/datacenter IPs DuckDuckGo may rate-limit — `ddgs` rotates engines; the worker retries once with an explicit engine list. |
+| **SearXNG only** | Your own (or a trusted public) SearXNG instance | Set **SearXNG URL** (e.g. `http://localhost:8080`). The instance must allow the JSON API: `search.formats: [html, json]` in its `settings.yml`. |
+
+`ddgs` is a normal dependency of Salfa (`pip install ddgs` in the backend venv if you installed
+some other way). If it is missing, `web_search` returns a clear message instead of failing
+silently.
+
+**Safety.** `web_extract` only fetches public internet addresses by default. Localhost,
+private/LAN ranges and link-local addresses are refused on the initial URL *and on every
+redirect hop* (DNS is re-checked each time). Cloud-metadata endpoints (`169.254.169.254`,
+`metadata.google.internal`, …) are blocked even when you allow local pages
+(`web.allow_private_urls`). URLs with embedded credentials (`https://user:pass@…`) and
+non-http(s) schemes are rejected. To let the agent read a local dev server, turn on **Local
+pages** in Settings (or set `web.allow_private_urls: true` for one task via `config.yaml`).
+
+**Privacy.** With `ddgs`, your search queries go to the public search engines the package
+queries (no Salfa/DeepSeek involvement); with SearXNG they go to your instance. Extracted
+page content is sent to the task's model like any other tool result.
+
+**Turning it off.** Settings → Agent & compaction → Web access → *Enable web tools* off. New
+tasks (and existing ones after *Reload context*) no longer get the two schemas or the web
+prompt rule; a call made from an old epoch is refused with an explanatory error. Individual
+agents can also exclude the tools via their **Tools** allowlist (Agents page).
 
 ## The `salfa` CLI bridge
 
@@ -133,7 +188,8 @@ call is still a shell command, so the approval system applies as described above
 
 On the **Agents** page, each agent chooses:
 
-- **Tools** — which of the seven fixed built-ins it may call (default All).
+- **Tools** — which of the nine fixed built-ins it may call (default All). The two web tools
+  are additionally gated by Settings → Agent & compaction → Web access.
 - **MCP servers** — which configured MCP servers are usable via `salfa tool call mcp.…`
   (default All).
 - **Custom tools** — which custom YAML tools are usable via `salfa tool call <name>`

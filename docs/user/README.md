@@ -13,7 +13,7 @@ No programming required — though Salfa is aimed at people who work on code.
 | 6 | [Workflows](06-workflows.md) | Designing stage graphs and having the agent follow them |
 | 7 | [Agents, providers & models](07-agents-models-providers.md) | Agents, provider setup, model discovery, GitHub Copilot sign-in, reasoning effort, per-purpose models |
 | 8 | [Skills, memory & learning](08-skills-memory-learning.md) | Skills (incl. the skill creator assistant), memory files & history, the learning inbox |
-| 9 | [Tools, custom tools & MCP](09-tools-mcp-custom.md) | Built-in tools, the `salfa` CLI bridge, custom YAML tools, MCP servers |
+| 9 | [Tools, custom tools & MCP](09-tools-mcp-custom.md) | Built-in tools, **free web search & page extraction** (`web_search`, `web_extract`, SearXNG), the `salfa` CLI bridge, custom YAML tools, MCP servers |
 | 10 | [Settings reference](10-settings-reference.md) | Every setting, section by section |
 | 11 | [Shortcuts & phone UI](11-shortcuts-mobile.md) | Keyboard shortcuts and using Salfa from a phone |
 | 12 | [Troubleshooting](12-troubleshooting.md) | Common problems and how to fix them |

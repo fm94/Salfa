@@ -2,33 +2,48 @@
 
 Salfa exposes a **small fixed set** of function tools to the model and routes everything else
 through the `salfa` CLI. Files: `tools/schemas.py` (schemas), `tools/executor.py` (builtin
-implementations), `tools/custom.py` (YAML tools), `mcp/manager.py` (MCP), `approval.py`
-(policy), `runtime.py` (orchestration, CLI bridge, previews, catalog).
+implementations), `web.py` + `web_worker.py` (free web search & page extraction),
+`tools/custom.py` (YAML tools), `mcp/manager.py` (MCP), `approval.py` (policy), `runtime.py`
+(orchestration, CLI bridge, previews, catalog).
 
 ## 1. The tool schema list
 
 `tools/schemas.py` defines `BUILTIN_TOOLS` in a fixed order (`BUILTIN_TOOL_NAMES`):
 
-`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`
-(plus `WORKFLOW_COMPLETE_TOOL`, appended last only while a workflow is bound).
+`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`,
+`web_search`, `web_extract` — the web pair is filtered out whenever `settings.web.enabled` is
+false (`WEB_TOOL_NAMES`, appended last so the historical order is unchanged) — plus
+`WORKFLOW_COMPLETE_TOOL`, appended last only while a workflow is bound.
 
 ```python
-def tools_for_task(agent, *, kind="task", workflow_active=False):
+def tools_for_task(agent, *, kind="task", workflow_active=False, web_enabled=True):
     if kind == "quick": return []
-    tools = [t for t in BUILTIN_TOOLS if agent.allows_tool(t["function"]["name"])]
+    tools = tools_for_agent(agent, web_enabled=web_enabled)
     if workflow_active: tools = tools + [WORKFLOW_COMPLETE_TOOL]
     return tools
+
+def tools_for_agent(agent, *, web_enabled=True):
+    return [t for t in BUILTIN_TOOLS
+            if agent.allows_tool(t["function"]["name"])
+            and (web_enabled or t["function"]["name"] not in WEB_TOOL_NAMES)]
 ```
 
 - **Agent filter**: `agent.tools` is `"all"` (default) or a list of names
   (`agent.allows_tool`); the same `_allows` logic governs `mcp_servers`, `custom_tools` and
   `skills` (`"all"`, or a list; an empty list means none).
+- **Setting gate**: `web.enabled` (default true) decides whether the two web schemas are
+  offered. It is read at epoch build (`build_epoch_payload` → `tools_spec_for(...,
+  web_enabled=settings.web.enabled)`) and on every request (`task_tools(task, agent, settings)`
+  in `_step_once` / `estimate_prompt_tokens`), so the epoch's `tools_hash` matches the request.
+  Toggling it starts a different tool list — for an existing task press *Reload context* to
+  rebuild the epoch; until then a call is rejected by the runtime gate (`WEB_TOOL_NAMES` check
+  in `_handle_tool_call`). Without a `settings` argument, `task_tools` includes the web tools.
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the seven schemas are ~2 KB of JSON; MCP/custom tools never enter the schema list
-  (their existence is mentioned in the operating rules, and the agent calls them through the
-  `shell` tool using the CLI).
+- **Size**: the nine schemas are ~5.6 KB of JSON (~1.4k tokens, counted once in the cached
+  prefix); MCP/custom tools never enter the schema list (their existence is mentioned in the
+  operating rules, and the agent calls them through the `shell` tool using the CLI).
 
 Each schema is a standard OpenAI function definition:
 `{"type": "function", "function": {name, description, parameters}}`; the Anthropic client
@@ -101,6 +116,117 @@ converts them to `input_schema` tool blocks.
 Handled by `TaskSession._handle_tool_call` (needs the question/answer futures), not by
 `execute_builtin` (calling it there returns an error).
 
+### `web_search` — `run_web_search` (free, keyless)
+
+- Args: `query` (required, non-empty after whitespace squash, ≤ 500 chars), optional `limit`
+  (clamped 1–20; default `web.max_results` = 8).
+- Returns JSON `{"query", "backend", "results": [{position, title, url, description}]}`
+  (`meta`: `backend`, `engine`, `results` count). Empty results come back `ok=True` with a
+  `note` telling the model to retry with a shorter query. `WebError`s → `_err(message)`.
+- Gated twice: `settings.web.enabled` (executor returns a clear error) and the runtime's
+  `WEB_TOOL_NAMES` check.
+- Backend: `salfa/web.py: web_search()` with `web.search_backend` = `auto` (ddgs → SearXNG) /
+  `ddgs` / `searxng` (details in §2.1 below).
+
+### `web_extract` — `run_web_extract` (free, no API key)
+
+- Args: `urls` (required: list of 1–5 URL strings; a bare string is accepted; extras are
+  dropped and reported in `dropped`), optional `char_limit` (default
+  `web.extract_max_chars` = 15 000, clamped 1 000–100 000).
+- Returns compact JSON `{"results": [...]}` — each entry either
+  `{url (final URL after redirects), title, content, chars, truncated}` or `{url, error}`.
+  `meta = {urls, ok, errors}`; `ok=False` when every URL failed (the model still gets the
+  per-URL error messages in `content`).
+- Per-URL failures never raise; only a missing/empty `urls` list is an error.
+
+## 2.1. Free web access implementation (`web.py`, `web_worker.py`)
+
+The design mirrors Hermes' free web stack (keyless metasearch package + optional SearXNG) and
+adds Salfa's own extractor.
+
+**Search — `web_search(query, *, limit, cfg, transport=None, ddgs_runner=None)`**
+
+- `_run_ddgs_subprocess` spawns `sys.executable -m salfa.web_worker` (stdin JSON request →
+  stdout JSON envelope, `asyncio.create_subprocess_exec`, new session/process group) and waits
+  at most `web.timeout_s + 10` s; on timeout it kills the whole process group. The subprocess
+  isolation exists because `ddgs`' native HTTP client (`primp`) can block while holding the GIL
+  — a thread timeout would never fire. If `ddgs` is not importable the error message says so
+  and suggests `pip install ddgs` or SearXNG.
+- `web_worker._search` runs `DDGS(timeout=min(12, timeout-2)).text(query, max_results=limit,
+  backend=web.search_engines or "auto", region, safesearch)`; results must have absolute
+  `http(s)` URLs (relative engine redirect stubs are dropped); when the first strategy yields
+  nothing usable it retries once with an explicit engine list
+  (`duckduckgo,brave,startpage,yahoo,mojeek`). Errors are returned as `{"ok": false, "error"}`.
+- `_searxng_search` — `GET {web.searxng_url}/search?q=…&format=json&pageno=1` via httpx
+  (`transport` injectable), results sorted by `score` desc; HTTP 403 and non-JSON responses get
+  tailored messages (enable `search.formats: [html, json]`); the SearXNG URL is the user's own
+  instance so it is *not* subject to the public-URL guard.
+- `auto` mode tries ddgs and, if it fails or is not installed and `searxng_url` is set, falls
+  back to SearXNG; `ddgs` / `searxng` raise with the collected reasons when their backend
+  fails. `_clean_results` normalises (squash whitespace, title ≤ 300, description ≤ 600,
+  dedupe by URL, `position` 1..n, cut to `limit`).
+- Tests: `ddgs_runner` fakes the subprocess; `httpx.MockTransport` fakes SearXNG.
+
+**Extraction — `web_extract(urls, *, cfg, char_limit, transport=None, resolver=None)` →
+`extract_url`**
+
+1. **SSRF guard** — `validate_public_url(url, allow_private=cfg.allow_private_urls,
+   resolver=None)`: `normalize_http_url` (adds `https://` to bare hosts, IDNA, drops
+   fragments, rejects non-http(s) schemes and URLs with embedded credentials); hostnames are
+   resolved via `socket.getaddrinfo` (in a thread; injectable `resolver` for tests) and every
+   resolved IP must be global unicast — loopback, private, link-local, multicast, reserved,
+   unspecified and IPv4-mapped IPv6 addresses are refused. Cloud metadata hosts
+   (`metadata.google.internal`, `metadata.goog`, …) and IPs (`169.254.169.254`, `169.254.170.2`,
+   `100.100.100.200`, `fd00:ec2::254`, …) are refused **even when `allow_private_urls` is on**;
+   `localhost`/`*.localhost` need `allow_private_urls`.
+2. **Fetch** — one `httpx.AsyncClient(follow_redirects=False, transport=transport)`; redirects
+   are followed manually up to `MAX_REDIRECTS = 5`, and **every hop is re-validated** by the
+   SSRF guard (a public page redirecting to `http://10.0.0.7/` is refused as
+   `redirect blocked: …`). Timeout `web.timeout_s`; body read from `aiter_bytes` capped at
+   `MAX_PAGE_BYTES = 2 MB` (`clipped` note appended); HTTP ≥ 400 → error entry with `status`;
+   charset from the `Content-Type` header, then a `<meta charset>` sniff, then UTF-8.
+3. **Convert** — `text/html` → `html_to_markdown(html, base_url)`; `text/*`, JSON, XML,
+   `+json`/`+xml` → text as-is; missing content type → sniff (`<html>` → markdown else text);
+   `application/pdf` (or `%PDF-` magic) → error “PDF documents are not supported … download
+   with the shell tool”; other binaries → “unsupported content type”.
+4. **Truncate** — `head_tail(text, limit)`: ≤ limit → unchanged; otherwise 70 % head + 30 %
+   tail of `limit − 180` chars with an explicit footer (`…[truncated: showing A+B of N chars —
+   call web_extract with a larger char_limit (max 100000) for more]`); `chars` is the full
+   length, `truncated` the flag. `web_extract` also enforces a `MAX_TOTAL_CHARS = 60 000`
+   budget across the 5 URLs (per-page budgets shrink to the remainder; a tiny remainder yields
+   a “budget reached” entry).
+
+`html_to_markdown` (stdlib `html.parser`, no third-party parser): `_TreeBuilder` builds a small
+dom (`_Node` tag/attrs/children, void tags, tolerant end-tag matching), then picks the
+container — a non-hidden `<article>` with ≥ 200 chars of text, else `<main>` or `[role=main]`
+≥ 200 chars, else `<body>` — and renders markdown blocks: headings (`#`…), paragraphs,
+`strong`/`em`/`del`, links (`` `[text](https://example.com/path)` ``, in-page/`javascript:`
+links degrade to text), images (`` `![alt](https://example.com/img.png)` ``, src resolved
+against the page URL), inline `code`, fenced `pre` (language from
+`class="language-x"`), blockquotes (`> `), nested ordered/unordered lists, simple tables (first
+`th` row gets the `| --- |` separator), `hr`, `dl`. Dropped entirely: `script`, `style`,
+`nav`, `footer`, `aside`, `form` controls, `iframe`/media/`svg`, `head` metadata and anything
+`hidden`, `aria-hidden="true"` or `display:none`/`visibility:hidden`. Text nodes collapse
+whitespace; blank lines collapse to one; trailing spaces are stripped. Title comes from
+`<title>` (fallback: first `<h1>`).
+
+**Why the SSRF guard matters:** the model can be tricked (prompt injection in a page, a user
+message) into extracting `http://169.254.169.254/…` or an internal admin URL; refusing
+private answers and re-checking redirects keeps `web_extract` from becoming an internal
+network probe.
+
+**Limits summary**: 5 URLs/call · 2 MB/page · 60 000 chars/call · redirects ≤ 5 · search
+results ≤ 20 · search subprocess cap `web.timeout_s + 10` s · PDFs unsupported.
+
+**Tests** (`tests/test_web.py`, 18 cases): URL normalisation, SSRF guard (literal IPs,
+hostnames, metadata with `allow_private`, localhost, DNS failure), HTML→markdown structure and
+`article`/`main` preference, extract with `httpx.MockTransport` (HTML, plain, JSON, PDF, 404,
+image, >budget truncation, 2 MB clip), redirect following & private-redirect blocking, extract
+limits/budget, `head_tail`, `_clean_results`, ddgs runner injection & clamping, SearXNG
+parsing/403/non-JSON, auto fallback order, worker envelope parsing, executor JSON payloads,
+disabled-setting errors, schema/approval/prompt gating. Live-network behaviour was verified
+manually (real ddgs search + docs.python.org extraction).
+
 ### `workflow_complete`
 
 Handled by `TaskSession._handle_workflow_complete` (see [08](08-workflows-engine.md)).
@@ -119,9 +245,11 @@ tabs reload.
 `approval.py` (details in [02 §4](02-agent-core.md#4-tool-handling-taskSession_handle_tool_call)):
 
 ```python
-MUTATING_TOOLS = {"write_file", "edit_file", "shell"}
-SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory"}   # never ask
-READ_ONLY_TOOLS = {"read_file", "skill_view"}                    # auto mode lets these through
+MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                       # approval.py
+# both sets live in tools/schemas.py (imported by approval.py and server/api.py):
+SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory",
+              "workflow_complete", "web_search", "web_extract"}             # never ask
+READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}  # auto mode lets these through
 needs_approval(settings, mode, tool, args, read_only=…)
     mode == "yolo" → False
     tool in SAFE_TOOLS → False
@@ -260,16 +388,26 @@ and the MCP page manages them. New/changed servers emit `mcp.updated`.
 ## 7. Adding a builtin tool (checklist)
 
 1. `tools/schemas.py`: add the definition to `BUILTIN_TOOLS` (order matters for cache
-   stability — append at the end unless you bump every epoch) and to `BUILTIN_TOOL_NAMES`.
+   stability — append at the end unless you bump every epoch) and to `BUILTIN_TOOL_NAMES`; put
+   it in `SAFE_TOOLS` if it never needs approval and in `READ_ONLY_TOOLS` if it has no side
+   effects. If it should be conditionally offered (like the web tools), add it to a
+   `*_TOOL_NAMES` set, extend `tools_for_agent/tools_for_task` with a flag, and thread that
+   flag through `task_tools`, `build_chat_request`, `estimate_prompt_tokens`,
+   `build_epoch_payload` (`tools_spec_for`) plus a runtime execution gate in
+   `_handle_tool_call`.
 2. `tools/executor.py`: implement `run_<tool>` / `<tool>_sync` and dispatch it in
-   `execute_builtin`; return `_ok(content, **meta)` / `_err(message, **meta)`.
-3. `approval.py`: classify it (`SAFE_TOOLS`, `READ_ONLY_TOOLS`, `MUTATING_TOOLS`) — an
-   unclassified tool asks for approval in Manual and Auto modes; add a preview branch in
-   `Runtime.build_preview`.
-4. `agent/prompt.py`: mention it in the operating rules only if the model needs guidance.
+   `execute_builtin`; return `_ok(content, **meta)` / `_err(message, **meta)`. Long-running
+   or network work should use the async form (`async def run_<tool>`), like the web tools.
+3. `approval.py`: `MUTATING_TOOLS` for side-effecting ones (anything not in `SAFE_TOOLS` asks
+   in Manual/Auto modes); add a preview branch in `Runtime.build_preview` if the arguments
+   deserve a rendered preview.
+4. `agent/prompt.py`: mention it in the operating rules only if the model needs guidance (the
+   web rule is emitted only while `settings.web.enabled`).
 5. `runtime.py`: handle it in `_handle_tool_call` only if it needs runtime state (futures,
-   files-changed emissions); otherwise nothing to do.
-6. Tests: `backend/tests/test_workspace_tools.py` style tests on the executor + an API test if
-   the approval/preview path matters; update `docs/user/09-tools-mcp-custom.md` and this file.
+   files-changed emissions, feature gates); otherwise nothing to do.
+6. Tests: `tests/test_workspace_tools.py` style tests on the executor (+ `tests/test_web.py`
+   for the web pattern: pure helpers with fake transport/resolver/runner, then wiring) + an
+   API test if the approval/preview path matters; update `docs/user/09-tools-mcp-custom.md`
+   and this file.
 
 Next: [Providers & models →](06-providers.md)

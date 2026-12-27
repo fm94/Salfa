@@ -19,11 +19,22 @@ EOF
 say "Using $($PY --version)"
 
 say "Creating virtual environment at backend/.venv"
-"$PY" -m venv backend/.venv
+if [ ! -x backend/.venv/bin/python ] && command -v uv >/dev/null 2>&1; then
+  uv venv --quiet backend/.venv
+else
+  "$PY" -m venv backend/.venv
+fi
 VENV_PY="$ROOT/backend/.venv/bin/python"
-"$VENV_PY" -m pip install --quiet --upgrade pip
+[ -x "$VENV_PY" ] || fail "Could not create backend/.venv — install Python 3.11+ with the venv module."
 say "Installing the salfa package (editable)"
-"$VENV_PY" -m pip install --quiet -e "$ROOT/backend"
+if "$VENV_PY" -m pip --version >/dev/null 2>&1; then
+  "$VENV_PY" -m pip install --quiet --upgrade pip
+  "$VENV_PY" -m pip install --quiet -e "$ROOT/backend"
+elif command -v uv >/dev/null 2>&1; then
+  uv pip install --quiet --python "$VENV_PY" -e "$ROOT/backend"
+else
+  fail "No pip inside backend/.venv and uv is not installed. Install pip or uv (https://docs.astral.sh/uv/) and re-run."
+fi
 say "Installed: $("$VENV_PY" -m salfa --version 2>/dev/null || echo salfa)"
 
 # --- Frontend -------------------------------------------------------------
