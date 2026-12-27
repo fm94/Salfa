@@ -126,11 +126,11 @@ export function ToolsPage() {
         <div className="page-body">
           <SectionCard
             title={<span className="row"><SquareTerminal size={14} /> Built-in tools <Badge>{builtin.length}</Badge></span>}
-            description="Always available to the model as function calls (filtered per agent)."
+            description="Always available to the model as function calls (filtered per agent; web_search and web_extract follow Settings → Web access)."
           >
             <div className="tool-grid">
               {builtin.map((t) => (
-                <div key={t.name} className="tool-tile">
+                <div key={t.name} className="tool-tile" data-testid="builtin-tool" data-tool={t.name}>
                   <div className="tool-tile__head">
                     <span className="mono tool-tile__name">{t.name}</span>
                     {t.read_only && <Badge tone="green">read-only</Badge>}

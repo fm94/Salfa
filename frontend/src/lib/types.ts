@@ -77,6 +77,7 @@ export interface SettingsData {
   skills: { enabled: boolean; disabled: string[]; max_index_items: number; index_desc_limit: number };
   standards: { enabled: boolean; files: string[]; max_chars_per_file: number; max_total_chars: number };
   context: ContextSettings;
+  web: WebSettings;
   mcp_servers: Record<string, McpServerConfig>;
   ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[] };
   update: UpdateSettings;
@@ -94,6 +95,19 @@ export interface ContextSettings {
   skills: boolean;
   custom_instructions: string;
   quick_chat_prompt: string;
+}
+
+export interface WebSettings {
+  enabled: boolean;
+  search_backend: 'auto' | 'ddgs' | 'searxng';
+  searxng_url: string;
+  search_engines: string;
+  region: string;
+  safesearch: 'on' | 'moderate' | 'off';
+  max_results: number;
+  timeout_s: number;
+  extract_max_chars: number;
+  allow_private_urls: boolean;
 }
 
 export interface UpdateSettings {

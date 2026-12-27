@@ -601,3 +601,39 @@ test('gateway inline <think> blocks become a collapsed reasoning block', async (
   await rb.getByTestId('reasoning-toggle').click();
   await expect(rb.getByTestId('reasoning-body')).toContainText('hidden chain of thought');
 });
+
+test('web tools: listed on the Tools page and gated from Settings → Web access', async ({ page }) => {
+  await boot(page);
+  // Tools page lists the two free web tools as read-only, never-gated built-ins
+  await page.locator('.navitem', { hasText: 'Tools' }).click();
+  const tiles = page.getByTestId('builtin-tool');
+  await expect(tiles).toHaveCount(9);
+  const searchTile = page.locator('[data-testid="builtin-tool"][data-tool="web_search"]');
+  await expect(searchTile).toContainText('read-only');
+  await expect(searchTile).toContainText('never gated');
+  await expect(searchTile).toContainText('Search the web');
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="web_extract"]')).toContainText('readable content');
+
+  // Settings → Agent & compaction → Web access card: toggle, edit and save
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await expect(page.getByTestId('web-enabled')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('web-backend')).toHaveValue('auto');
+  await expect(page.getByTestId('web-allow-private')).toHaveAttribute('aria-checked', 'false');
+  await page.getByTestId('web-max-results').fill('5');
+  await page.getByTestId('web-enabled').click();
+  await expect(page.getByTestId('web-enabled')).toHaveAttribute('aria-checked', 'false');
+  await page.getByTestId('save-web-settings').click();
+  await expect(page.locator('.toast', { hasText: 'Web access settings saved' })).toBeVisible();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toContain('max_results: 5');
+  let config = fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8');
+  expect(config).toMatch(/web:\s*\n\s+enabled: false/);
+
+  // restore defaults for the remaining tests
+  await page.getByTestId('web-enabled').click();
+  await page.getByTestId('web-max-results').fill('8');
+  await page.getByTestId('save-web-settings').click();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toContain('max_results: 8');
+  config = fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8');
+  expect(config).toMatch(/web:\s*\n\s+enabled: true/);
+});

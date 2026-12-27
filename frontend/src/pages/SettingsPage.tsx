@@ -12,13 +12,13 @@ import { useStore } from '../lib/store';
 import { STATUS_ITEMS } from '../components/StatusBar';
 import { Badge, Button, Field, InlineError, Input, Modal, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
 import { ProvidersSettings } from './settings/ProvidersSettings';
-import type { ApprovalMode, AuxTask, SendMode, UpdateApplyResult, UpdateStatus } from '../lib/types';
+import type { ApprovalMode, AuxTask, SendMode, UpdateApplyResult, UpdateStatus, WebSettings } from '../lib/types';
 
 const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal, desc: 'Defaults for new tasks' },
   { id: 'providers', label: 'Providers', icon: KeyRound, desc: 'Endpoints, keys, models' },
   { id: 'models', label: 'Models & auxiliary', icon: Cpu, desc: 'Default model + per-purpose routing' },
-  { id: 'agent', label: 'Agent & compaction', icon: Bot, desc: 'Loop, shell, context compaction' },
+  { id: 'agent', label: 'Agent & compaction', icon: Bot, desc: 'Loop, shell, compaction, web access' },
   { id: 'approvals', label: 'Approvals', icon: ShieldCheck, desc: 'Modes and allow rules' },
   { id: 'context', label: 'Context & learning', icon: Brain, desc: 'Standards, memory, skills, reflection' },
   { id: 'appearance', label: 'Appearance', icon: Palette, desc: 'Theme, accent, status bar' },
@@ -267,6 +267,102 @@ function AgentSection() {
         </div>
       </SectionCard>
     </>
+  );
+}
+
+/* ---------------------------------------------------------------------- web */
+
+function WebSection() {
+  const settings = useStore((s) => s.settings)!;
+  const toast = useStore((s) => s.toast);
+  const w = settings.web;
+  const draft = () => ({
+    enabled: w.enabled,
+    search_backend: w.search_backend,
+    searxng_url: w.searxng_url,
+    max_results: w.max_results,
+    timeout_s: w.timeout_s,
+    extract_max_chars: w.extract_max_chars,
+    allow_private_urls: w.allow_private_urls,
+  });
+  const [d, setD] = useState(draft);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setD({
+      enabled: w.enabled,
+      search_backend: w.search_backend,
+      searxng_url: w.searxng_url,
+      max_results: w.max_results,
+      timeout_s: w.timeout_s,
+      extract_max_chars: w.extract_max_chars,
+      allow_private_urls: w.allow_private_urls,
+    });
+  }, [w.enabled, w.search_backend, w.searxng_url, w.max_results, w.timeout_s, w.extract_max_chars, w.allow_private_urls]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await applySettingsPatch({
+        web: {
+          enabled: d.enabled,
+          search_backend: d.search_backend,
+          searxng_url: d.searxng_url.trim(),
+          max_results: Math.min(20, Math.max(1, Number(d.max_results) || 8)),
+          timeout_s: Math.min(120, Math.max(5, Number(d.timeout_s) || 20)),
+          extract_max_chars: Math.min(100000, Math.max(1000, Number(d.extract_max_chars) || 15000)),
+          allow_private_urls: d.allow_private_urls,
+        },
+      });
+      toast('success', 'Web access settings saved');
+    } catch { /* handled */ } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SectionCard
+      title="Web access"
+      description="Free, keyless web tools for the agent: web_search (DuckDuckGo metasearch through the ddgs package — or your own SearXNG instance) and web_extract (clean page content as markdown). Both are read-only and never ask for approval. Turning this off removes them from new tasks and the prompt rule; existing tasks pick it up after “Reload context” (a call made anyway is refused)."
+    >
+      <div className="row" style={{ justifyContent: 'space-between', padding: '2px 0 12px' }}>
+        <div>
+          <div style={{ fontWeight: 550, fontSize: 13 }}>Enable web tools</div>
+          <div className="muted" style={{ fontSize: 12 }}>Offer web_search and web_extract to agents with web access allowed.</div>
+        </div>
+        <Switch testId="web-enabled" checked={d.enabled} onChange={(v) => setD({ ...d, enabled: v })} label="Enable web tools" />
+      </div>
+      <div className="grid-3">
+        <Field label="Search backend" hint="Auto uses ddgs and falls back to SearXNG when an instance URL is set.">
+          <Select value={d.search_backend} onChange={(e) => setD({ ...d, search_backend: e.target.value as WebSettings['search_backend'] })} data-testid="web-backend">
+            <option value="auto">Auto (ddgs → SearXNG)</option>
+            <option value="ddgs">ddgs only (DuckDuckGo, free)</option>
+            <option value="searxng">SearXNG only</option>
+          </Select>
+        </Field>
+        <Field label="SearXNG URL" hint="Optional self-hosted instance with the JSON API enabled, e.g. http://localhost:8080.">
+          <Input placeholder="http://localhost:8080" value={d.searxng_url} onChange={(e) => setD({ ...d, searxng_url: e.target.value })} className="mono" data-testid="web-searxng-url" />
+        </Field>
+        <Field label="Results per search" hint="Default for web_search (1–20).">
+          <Input type="number" min={1} max={20} value={d.max_results} onChange={(e) => setD({ ...d, max_results: Number(e.target.value) })} data-testid="web-max-results" />
+        </Field>
+        <Field label="Timeout (seconds)" hint="Cap per search and per page fetch.">
+          <Input type="number" min={5} max={120} value={d.timeout_s} onChange={(e) => setD({ ...d, timeout_s: Number(e.target.value) })} data-testid="web-timeout" />
+        </Field>
+        <Field label="Page budget (chars)" hint="Default per-page budget for web_extract; long pages are truncated head+tail.">
+          <Input type="number" min={1000} max={100000} step={1000} value={d.extract_max_chars} onChange={(e) => setD({ ...d, extract_max_chars: Number(e.target.value) })} data-testid="web-extract-chars" />
+        </Field>
+        <Field label="Local pages" hint="Allow web_extract to fetch localhost/LAN addresses. Cloud metadata endpoints stay blocked. Off by default (SSRF guard).">
+          <div className="row" style={{ justifyContent: 'space-between', padding: '4px 0' }}>
+            <span className="muted" style={{ fontSize: 12.5 }}>{d.allow_private_urls ? 'allowed' : 'blocked — public URLs only'}</span>
+            <Switch testId="web-allow-private" checked={d.allow_private_urls} onChange={(v) => setD({ ...d, allow_private_urls: v })} label="Allow local URLs" />
+          </div>
+        </Field>
+      </div>
+      <div className="row" style={{ marginTop: 14 }}>
+        <Button variant="primary" icon={Save} loading={saving} onClick={save} data-testid="save-web-settings">Save web settings</Button>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -930,7 +1026,7 @@ export function SettingsPage({ section }: { section?: string }) {
           {sec === 'general' && <GeneralSection />}
           {sec === 'providers' && <ProvidersSettings />}
           {sec === 'models' && <ModelsSection />}
-          {sec === 'agent' && <AgentSection />}
+          {sec === 'agent' && <><AgentSection /><WebSection /></>}
           {sec === 'approvals' && <ApprovalsSection />}
           {sec === 'context' && <ContextSection />}
           {sec === 'appearance' && <AppearanceSection />}
