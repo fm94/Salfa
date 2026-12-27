@@ -363,7 +363,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
               ]}
             />
             <span className="composer__hint">
-              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? 'No context · just the quick-chat prompt' : 'Enter to send · @ references · Shift+Enter for a new line')}
+              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? '' : 'Enter to send · @ references · Shift+Enter for a new line')}
             </span>
           </div>
           <div className="composer__right">

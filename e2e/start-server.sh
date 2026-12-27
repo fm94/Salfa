@@ -47,6 +47,10 @@ providers:
         context_window: 128000
         max_tokens: 8000
         reasoning: none
+        pricing:
+          input_per_m: 1.0
+          cached_input_per_m: 0.1
+          output_per_m: 2.0
 YAML
 
 export SALFA_HOME="$HOME_DIR"

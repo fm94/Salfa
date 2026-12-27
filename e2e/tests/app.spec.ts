@@ -18,8 +18,14 @@ async function boot(page: Page) {
   await expect.poll(() => fs.existsSync(tokenPath), { timeout: 10_000 }).toBe(true);
   const token = fs.readFileSync(tokenPath, 'utf8').trim();
   await page.goto('/#token=' + encodeURIComponent(token));
-  await expect(page.locator('.sidebar')).toBeVisible();
-  await expect(page.getByTestId('task-list')).toBeVisible();
+  await expect(page.locator('.app')).toBeVisible();
+  // desktop shows the sidebar; phones land on the home list instead
+  if ((page.viewportSize()?.width || 1280) > 860) {
+    await expect(page.locator('.sidebar')).toBeVisible();
+    await expect(page.getByTestId('task-list')).toBeVisible();
+  } else {
+    await expect(page.getByTestId('home-list')).toBeVisible();
+  }
 }
 
 async function createTask(page: Page, title: string) {
@@ -307,7 +313,10 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
   await boot(page);
   await page.getByTestId('quick-chat').click();
   await expect(page.getByTestId('task-view')).toBeVisible();
-  await expect(page.locator('.tv__meta')).toContainText('Quick chat · no context');
+  // the quick-chat header is clean: no meta chips (model + effort live in the right-hand controls)
+  await expect(page.locator('.tv__meta')).toHaveCount(0);
+  // …and no "No context · just the quick-chat prompt" hint under the composer
+  await expect(page.getByText('No context · just the quick-chat prompt')).toHaveCount(0);
   // quick chats expose no Files / Changes / Review / Workflow tabs and no approval pill
   await expect(page.locator('.tv__tabs')).toHaveCount(0);
   await expect(page.getByTestId('approval-pill')).toHaveCount(0);
@@ -320,6 +329,12 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
   await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello quick');
   // no tool calls happen in a quick chat
   await expect(page.getByTestId('tool-card')).toHaveCount(0);
+  // the placeholder title "Quick chat" is auto-titled from the first message
+  await expect(page.getByTestId('task-title')).toHaveText('Mock: hello quick');
+  await expect(page.locator('[data-testid=task-item][data-kind=quick]').first()).toContainText('Mock: hello quick');
+  // the session cost is shown in the status bar (from provider-reported cost or model pricing)
+  await expect(page.getByTestId('sb-cost')).toBeVisible();
+  await expect(page.getByTestId('sb-cost')).toContainText('$');
 });
 
 test('context injection settings can be toggled and persisted', async ({ page }) => {
@@ -504,29 +519,53 @@ test('provider editor offers GitHub Copilot sign-in', async ({ page }) => {
   await page.locator('.modal button', { hasText: 'Cancel' }).click();
 });
 
-test('phone layout: drawer navigation, quick chat and task view at 390px', async ({ page }) => {
+test('phone home: clean task list first, pages behind an icon, back button — at 390px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await boot(page);
-  // sidebar starts off-canvas, the mobile bar is visible
-  await expect(page.getByTestId('mobilebar')).toBeVisible();
-  await expect(page.locator('.app')).not.toHaveClass(/is-sidebar-open/);
-  // open the drawer and start a quick chat
-  await page.getByTestId('mobile-menu').click();
-  await expect(page.locator('.app')).toHaveClass(/is-sidebar-open/);
-  await page.getByTestId('quick-chat').click();
+  // phones land on the task list (home), not inside a task; the desktop sidebar is gone
+  await expect(page.getByTestId('home-list')).toBeVisible();
+  await expect(page.getByTestId('task-view')).toHaveCount(0);
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await expect(page.getByTestId('mobilebar')).toHaveCount(0);
+  // pages (Tools, MCP, …) are NOT on the main screen — they live behind the page-menu icon
+  await expect(page.locator('.navitem:visible')).toHaveCount(0);
+  await expect(page.getByTestId('pages-sheet')).toHaveCount(0);
+  // quick chats and tasks are listed; tapping a task opens it with its tabs + composer
+  await expect(page.getByTestId('home-quick-section')).toBeVisible();
+  await expect(page.getByTestId('home-task-section')).toBeVisible();
+  await page.locator('[data-testid="home-row"][data-kind="task"]').first().click();
   await expect(page.getByTestId('task-view')).toBeVisible();
-  await expect(page.locator('.app')).not.toHaveClass(/is-sidebar-open/);
-  await expect(page.getByTestId('mobilebar')).toContainText('Quick chat');
-  await send(page, 'hello phone');
-  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello phone');
-  // open a regular task from the drawer: tabs + composer work, no horizontal overflow
-  await page.getByTestId('mobile-menu').click();
-  await page.locator('[data-testid=task-item][data-kind=task]').first().click();
-  await expect(page.locator('.app')).not.toHaveClass(/is-sidebar-open/);
+  await expect(page.getByTestId('mobilebar')).toBeVisible();
   await expect(page.getByTestId('tab-workflow')).toBeVisible();
   await expect(page.getByTestId('composer-input')).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
+
+  // the top-bar back button returns to the list
+  await page.getByTestId('mobile-home').click();
+  await expect(page.getByTestId('home-list')).toBeVisible();
+  await expect(page.getByTestId('task-view')).toHaveCount(0);
+
+  // start a quick chat from the home screen, send a message, go back: the row shows the auto title
+  await page.getByTestId('home-quick-chat').click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  await expect(page.getByTestId('mobilebar')).toContainText('Quick chat');
+  await send(page, 'hello phone');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello phone');
+  await page.getByTestId('mobile-home').click();
+  await expect(page.getByTestId('home-list')).toBeVisible();
+  await expect(page.locator('[data-testid="home-row"][data-kind="quick"]').first()).toContainText('Mock: hello phone');
+
+  // the page-menu icon opens the pages sheet; Settings is one tap away and back returns home
+  await page.getByTestId('home-pages').click();
+  await expect(page.getByTestId('pages-sheet')).toBeVisible();
+  await expect(page.getByTestId('home-page-tools')).toBeVisible();
+  await expect(page.getByTestId('home-page-mcp')).toBeVisible();
+  await page.getByTestId('home-page-settings').click();
+  await expect(page.getByTestId('pages-sheet')).toHaveCount(0);
+  await expect(page.getByTestId('settings-nav-agent')).toBeVisible();
+  await page.getByTestId('mobile-home').click();
+  await expect(page.getByTestId('home-list')).toBeVisible();
 });
 
 

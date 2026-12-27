@@ -245,6 +245,7 @@ export interface Usage {
   reasoning_tokens?: number;
   latency_ms?: number;
   cost_usd?: number;
+  cost_source?: 'provider' | 'pricing' | 'catalog' | 'unknown' | string;
   cache_rate?: number;
 }
 

@@ -104,6 +104,9 @@ interface Store {
   answerQuestion: (q: Question, answer: string) => Promise<void>;
   applyUi: (settings: SettingsData) => void;
   setSidebarOpen: (open: boolean) => void;
+  mobile: boolean;
+  setMobile: (mobile: boolean) => void;
+  openHome: () => void;
 }
 
 let wsHandle: WsHandle | null = null;
@@ -208,6 +211,9 @@ export const useStore = create<Store>((set, get) => ({
   workflowsVersion: 0,
   debugVersion: 0,
   sidebarOpen: false,
+  mobile: typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(max-width: 860px)').matches
+    : false,
 
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
 
@@ -296,7 +302,10 @@ export const useStore = create<Store>((set, get) => ({
         savedActive = localStorage.getItem(LS_ACTIVE) || '';
       } catch { /* ignore */ }
       const active = get().active;
-      if (active && active.kind === 'task' && tasks[active.id]) {
+      if (get().mobile) {
+        // Phones land on the task list (home) instead of jumping straight into a task.
+        set({ active: { kind: 'home' } });
+      } else if (active && active.kind === 'task' && tasks[active.id]) {
         get().openTask(active.id);
       } else if (savedActive && tasks[savedActive]) {
         get().openTask(savedActive);
@@ -351,6 +360,12 @@ export const useStore = create<Store>((set, get) => ({
 
   openPage: (page, param) => {
     set({ active: { kind: 'page', page, param }, sidebarOpen: false });
+  },
+
+  setMobile: (mobile) => set({ mobile }),
+
+  openHome: () => {
+    set({ active: { kind: 'home' }, sidebarOpen: false });
   },
 
   refreshDetail: async (id) => {

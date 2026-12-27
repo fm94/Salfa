@@ -12,10 +12,19 @@ export const STATUS_ITEMS: { id: string; label: string }[] = [
   { id: 'context', label: 'Context usage' },
   { id: 'tokens', label: 'Tokens in / out' },
   { id: 'cache', label: 'Cache hit rate' },
-  { id: 'cost', label: 'Estimated cost' },
+  { id: 'cost', label: 'Session cost' },
   { id: 'latency', label: 'Latency / speed' },
   { id: 'backend', label: 'Backend' },
 ];
+
+function costSourceText(task: { tokens_in: number; last_usage?: { cost_source?: string } | null }): string {
+  const src = task.last_usage?.cost_source;
+  if (src === 'provider') return 'reported by the provider';
+  if (src === 'pricing') return 'estimated from the model\u2019s pricing';
+  if (src === 'catalog') return 'estimated from the provider\u2019s model pricing catalog (models.dev)';
+  if (src === 'unknown') return 'the provider reports no cost and the model has no pricing configured';
+  return task.tokens_in > 0 ? 'cost unknown' : 'no model calls yet';
+}
 
 function cacheClass(rate: number): string {
   if (rate >= 0.9) return 'good';
@@ -96,9 +105,14 @@ export function StatusBar() {
         <span>cache {fmtPercent(cacheRate, 0)}</span>
       </span>
     ),
-    cost: task.cost_usd > 0 ? (
-      <span key="cost" className="sb-item" title="Estimated cost for this session (from per-model pricing)"><Coins size={12} />{fmtCost(task.cost_usd)}</span>
-    ) : null,
+    cost: (
+      <span
+        key="cost" className="sb-item" data-testid="sb-cost"
+        title={`Session cost: ${fmtCost(task.cost_usd)} — ${costSourceText(task)}.\nProvider-reported when the API returns the cost of each request (GitHub Copilot's copilot_usage.total_nano_aiu, gateways with usage.cost / total_cost); otherwise estimated from the model's pricing in Settings → Providers, or from the provider\u2019s model catalog (models.dev: CommandCode pricing and Copilot fallback, refreshed daily); \u201c—\u201d means the cost is unknown.\nTokens in ${fmtNumber(task.tokens_in)}, out ${fmtNumber(task.tokens_out)}.`}
+      >
+        <Coins size={12} />{fmtCost(task.cost_usd)}
+      </span>
+    ),
     latency: latency > 0 ? (
       <span key="latency" className="sb-item" title={`Last model call: ${latency} ms${tps ? `, ~${tps} tok/s` : ''}`}>
         <Timer size={12} />{(latency / 1000).toFixed(1)}s{tps ? ` · ${tps} tok/s` : ''}

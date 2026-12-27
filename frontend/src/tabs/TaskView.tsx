@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot, Bug, Check, ChevronDown, FileDiff, Folder, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
-  ShieldCheck, Sparkles, Workflow as WorkflowIcon, Zap,
+  ShieldCheck, Sparkles, Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { approvalLabel, cls, shortenPath, shortModel } from '../lib/format';
+import { approvalLabel, cls, shortenPath } from '../lib/format';
 import { emptyDetail, useStore } from '../lib/store';
 import type { ApprovalMode, TabId } from '../lib/types';
 import { useDismissable } from '../components/ui';
@@ -196,28 +196,17 @@ export function TaskView({ taskId }: { taskId: string }) {
               {task.title}
             </button>
           )}
-          <div className="tv__meta">
-            {quick ? (
-              <>
-                <span className="tv__meta-chip tv__meta-chip--quick" title="Quick chat: just the quick-chat system prompt — no workspace, memory or skills (web search & page reading are available)">
-                  <Zap size={12} />Quick chat · no context
-                </span>
-                <span className="tv__meta-chip" title="Model / provider">
-                  <Bot size={12} />{shortModel(task.model)}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
-                  <Bot size={12} />{agent?.name || task.agent_id}
-                </span>
-                <span className="tv__meta-chip mono" title={[task.workdir, ...extraDirs.map((e) => `${e.name}: ${e.path}`)].join('\n')}>
-                  <Folder size={12} />{shortenPath(task.workdir, 34)}
-                  {extraDirs.length > 0 && <b className="tv__meta-plus" title={extraDirs.map((e) => e.name).join(', ')}>+{extraDirs.length}</b>}
-                </span>
-              </>
-            )}
-          </div>
+          {!quick && (
+            <div className="tv__meta">
+              <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
+                <Bot size={12} />{agent?.name || task.agent_id}
+              </span>
+              <span className="tv__meta-chip mono" title={[task.workdir, ...extraDirs.map((e) => `${e.name}: ${e.path}`)].join('\n')}>
+                <Folder size={12} />{shortenPath(task.workdir, 34)}
+                {extraDirs.length > 0 && <b className="tv__meta-plus" title={extraDirs.map((e) => e.name).join(', ')}>+{extraDirs.length}</b>}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="tv__controls">

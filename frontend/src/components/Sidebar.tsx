@@ -88,7 +88,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           disabled={creatingQuick}
           onClick={async () => {
             setCreatingQuick(true);
-            await createTask({ kind: 'quick', title: 'Quick chat' });
+            await createTask({ kind: 'quick' }); // placeholder title "Quick chat"; auto-titled from the first message
             setCreatingQuick(false);
           }}
         >

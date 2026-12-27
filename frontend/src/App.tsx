@@ -1,11 +1,12 @@
 /* App shell: boot gate, connect screen, sidebar + main area + status bar. */
 
 import { useEffect, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
 import { SalfaMark } from './components/SalfaMark';
 import { ConnectScreen } from './components/ConnectScreen';
+import { HomeScreen } from './components/HomeScreen';
 import { Landing } from './components/Landing';
 import { NewTaskDialog } from './components/NewTaskDialog';
 import { Toasts } from './components/ui';
@@ -20,10 +21,22 @@ export default function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const tasks = useStore((s) => s.tasks);
+  const mobile = useStore((s) => s.mobile);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
 
   useEffect(() => {
     void useStore.getState().boot();
+  }, []);
+
+  // Track the phone breakpoint (<= 860px): phones land on the task list and use the
+  // back button in the top bar instead of the desktop sidebar.
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 860px)');
+    const onChange = () => useStore.getState().setMobile(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
 
   if (!booted) {
@@ -47,16 +60,23 @@ export default function App() {
       <Sidebar onNewTask={() => setNewTaskOpen(true)} />
       {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
       <main className="app__main">
-        <div className="mobilebar" data-testid="mobilebar">
-          <button className="iconbtn mobilebar__menu" onClick={() => setSidebarOpen(true)} aria-label="Open menu" data-testid="mobile-menu">
-            <Menu size={18} />
-          </button>
-          <span className="mobilebar__title truncate">{title}</span>
-        </div>
+        {active?.kind !== 'home' && (
+          <div className="mobilebar" data-testid="mobilebar">
+            <button
+              className="iconbtn mobilebar__menu" onClick={() => useStore.getState().openHome()}
+              aria-label="Back to tasks" title="Back to tasks" data-testid="mobile-home"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <span className="mobilebar__title truncate">{title}</span>
+          </div>
+        )}
         {active?.kind === 'task' ? (
           <TaskView key={active.id} taskId={active.id} />
         ) : active?.kind === 'page' ? (
           <Pages page={active.page} param={active.param} />
+        ) : mobile ? (
+          <HomeScreen onNewTask={() => setNewTaskOpen(true)} />
         ) : (
           <Landing onNewTask={() => setNewTaskOpen(true)} />
         )}
