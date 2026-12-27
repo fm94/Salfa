@@ -1,20 +1,24 @@
-/* Files tab: lazy directory tree + file preview (CodeMirror) + diff mode for changed files. */
+/* Files tab: lazy directory tree, editable file viewer (CodeMirror), diff mode for changed
+   files, project-wide text search (Ctrl+Shift+F) and jump-to-line from results. */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, File as FileIcon, FileCode2, Folder, FolderOpen, GitCompareArrows, Loader2, RefreshCw, WrapText,
+  ChevronDown, ChevronRight, File as FileIcon, FileCode2, Folder, FolderOpen, GitCompareArrows, Loader2, RefreshCw,
+  Save, Search, Undo2, WrapText, X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, fmtTokens, parseErrorText } from '../lib/format';
 import { languageLabel } from '../lib/langs';
 import { useStore, type DetailState } from '../lib/store';
-import type { DiffFile, Hunk, Task } from '../lib/types';
-import { CodeView } from '../components/CodeView';
+import type { DiffFile, Hunk, SearchResponse, Task } from '../lib/types';
+import { CodeView, type CodeViewHandle } from '../components/CodeView';
 import { DiffView, statusLetter } from '../components/DiffView';
 import { Button, EmptyState, InlineError, Segmented } from '../components/ui';
 
 interface Entry { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }
 interface FileData { path: string; content: string; size: number; binary: boolean; truncated: boolean }
+
+export interface FilesIntent { kind: 'search' | 'find'; nonce: number }
 
 const TREE_INDENT = 14;
 
@@ -58,22 +62,44 @@ function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, active, c
   );
 }
 
-export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) {
+export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailState; intent?: FilesIntent | null }) {
   const patchDetail = useStore((s) => s.patchDetail);
   const fetchChanges = useStore((s) => s.fetchChanges);
   const toast = useStore((s) => s.toast);
   const [rootEntries, setRootEntries] = useState<Entry[] | null>(null);
   const [children, setChildren] = useState<Record<string, Entry[]>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({ '': true });
   const [treeError, setTreeError] = useState('');
   const [file, setFile] = useState<FileData | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [diskChanged, setDiskChanged] = useState(false);
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [panel, setPanel] = useState<'tree' | 'search'>('tree');
+  // project search
+  const [q, setQ] = useState('');
+  const [optCase, setOptCase] = useState(false);
+  const [optWord, setOptWord] = useState(false);
+  const [optRegex, setOptRegex] = useState(false);
+  const [results, setResults] = useState<SearchResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [focusTick, setFocusTick] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  // editor plumbing
+  const codeRef = useRef<CodeViewHandle>(null);
+  const draftRef = useRef<string | null>(null);
+  const [goto, setGoto] = useState<{ path: string; line: number; nonce: number } | null>(null);
+  const [wantSearch, setWantSearch] = useState(0);
+  draftRef.current = draft;
+
   const filePath = detail.filePath;
   const fileMode = detail.fileMode;
   const changes = detail.changes;
-  const [reloadTick, setReloadTick] = useState(0);
 
   const loadDir = useCallback(async (path: string) => {
     try {
@@ -86,29 +112,128 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
     }
   }, [task.id]);
 
+  // full reset when the task changes
   useEffect(() => {
     setRootEntries(null);
     setChildren({});
     setExpanded({ '': true });
     setFile(null);
+    setDraft(null);
+    setDiskChanged(false);
+    setPanel('tree');
+    setQ('');
+    setResults(null);
+    setSearchError('');
+    setCollapsed({});
     void loadDir('');
     void fetchChanges(task.id);
-  }, [task.id, detail.fileRefresh, loadDir, fetchChanges]);
+  }, [task.id, loadDir, fetchChanges]);
 
+  // live refresh when files change on disk (agent edits, saves, accept/reject): keep the tree expanded
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  useEffect(() => {
+    if (!detail.fileRefresh) return;
+    void loadDir('');
+    for (const [dir, open] of Object.entries(expandedRef.current)) {
+      if (open && dir) void loadDir(dir);
+    }
+    setReloadTick((t) => t + 1);
+  }, [detail.fileRefresh, loadDir]);
+
+  // load the selected file (also on manual reload)
   useEffect(() => {
     if (!filePath) {
       setFile(null);
+      setFileError('');
+      setFileLoading(false);
       return;
     }
     let cancelled = false;
     setFileLoading(true);
     setFileError('');
     api.file(task.id, filePath)
-      .then((res) => { if (!cancelled) setFile(res); })
+      .then((res) => {
+        if (cancelled) return;
+        setFile(res);
+        const cur = draftRef.current;
+        if (cur !== null) {
+          if (cur === res.content) { setDraft(null); setDiskChanged(false); }
+          else setDiskChanged(true);
+        }
+      })
       .catch((err) => { if (!cancelled) { setFileError(parseErrorText(err)); setFile(null); } })
       .finally(() => { if (!cancelled) setFileLoading(false); });
     return () => { cancelled = true; };
   }, [task.id, filePath, reloadTick]);
+
+  // clear buffer state when switching files (a pending "open at line" targets the new file)
+  useEffect(() => {
+    setDraft(null);
+    setDiskChanged(false);
+    setGoto((g) => (g && g.path === filePath ? g : null));
+  }, [filePath, task.id]);
+
+  // intents from global shortcuts (TaskView)
+  useEffect(() => {
+    if (!intent) return;
+    if (intent.kind === 'search') {
+      setPanel('search');
+      setFocusTick((t) => t + 1);
+    } else if (intent.kind === 'find') {
+      // Defer to the wantSearch effect: it waits until the editor is actually mounted
+      // (after the file-load spinner) and switches diff mode to code first.
+      if (!filePath) return;
+      if (fileMode !== 'code') patchDetail(task.id, { fileMode: 'code' });
+      setWantSearch(intent.nonce);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent?.nonce]);
+
+  // focus the search box once the panel has mounted (effects run after the DOM commit)
+  useEffect(() => {
+    if (panel !== 'search') return;
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  }, [panel, focusTick]);
+
+  useEffect(() => {
+    if (!wantSearch || fileLoading || !file || fileMode !== 'code') return;
+    setWantSearch(0);
+    codeRef.current?.openSearch();
+  }, [wantSearch, file, fileMode, fileLoading]);
+
+  // jump to a line once the target file is rendered in code mode (wait for the loading
+  // spinner to give way to the editor — codeRef is null while the spinner shows)
+  useEffect(() => {
+    if (!goto || fileLoading || !file || file.path !== goto.path || fileMode !== 'code') return;
+    setGoto(null);
+    codeRef.current?.gotoLine(goto.line);
+  }, [goto, file, fileMode, fileLoading]);
+
+  // project text search (debounced, cancellable)
+  useEffect(() => {
+    if (panel !== 'search') return;
+    if (!q.trim()) {
+      setResults(null);
+      setSearching(false);
+      setSearchError('');
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.searchText(task.id, q, { case_sensitive: optCase, whole_word: optWord, regex: optRegex, limit: 200 });
+        if (!cancelled) { setResults(res); setSearchError(''); }
+      } catch (err) {
+        if (!cancelled) { setResults(null); setSearchError(parseErrorText(err)); }
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 220);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [q, optCase, optWord, optRegex, panel, task.id]);
 
   const changedFor = useCallback((p: string) => changes?.files.find((f) => f.path === p || f.path.endsWith('/' + p)), [changes]);
   const changedCount = changes?.files.length || 0;
@@ -124,9 +249,51 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
     patchDetail(task.id, { filePath: entry.path, fileMode: changed ? 'diff' : 'code' });
   };
 
-  const reloadFile = () => setReloadTick((t) => t + 1);
+  const openFileAt = (path: string, line: number) => {
+    patchDetail(task.id, { tab: 'files', filePath: path, fileMode: 'code' });
+    setGoto({ path, line, nonce: Date.now() });
+  };
+
+  const reloadFromDisk = () => {
+    setDraft(null);
+    setDiskChanged(false);
+    setReloadTick((t) => t + 1);
+  };
+
+  const refreshAll = () => {
+    setDraft(null);
+    setDiskChanged(false);
+    setChildren({});
+    void loadDir('');
+    void fetchChanges(task.id);
+    setReloadTick((t) => t + 1);
+  };
 
   const diffFile = changes?.files.find((f) => f.path === filePath || f.path.endsWith('/' + (filePath || ''))) || null;
+  const isEditable = !!file && fileMode === 'code' && !file.binary && !file.truncated;
+  const dirty = draft !== null && file !== null && draft !== file.content;
+
+  const save = useCallback(async () => {
+    if (!file || draft === null || saving) return;
+    if (draft === file.content) {
+      setDraft(null);
+      return;
+    }
+    setSaving(true);
+    const content = draft;
+    try {
+      const res = await api.writeFile(task.id, file.path, content);
+      setFile((prev) => (prev ? { ...prev, content, size: res.size } : prev));
+      setDraft(null);
+      setDiskChanged(false);
+      toast('success', 'File saved', file.path);
+      void fetchChanges(task.id);
+    } catch (err) {
+      toast('error', 'Could not save the file', (err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }, [file, draft, saving, task.id, toast, fetchChanges]);
 
   const onHunk = async (f: DiffFile, h: Hunk, action: 'accept' | 'reject') => {
     setBusy(`${f.path}:${h.hash}`);
@@ -134,7 +301,7 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
       const res = await api.hunkAction(task.id, f.path, h.hash, action);
       if (!res.result.ok) toast('error', action === 'reject' ? 'Could not revert the hunk' : 'Could not accept the hunk', res.result.error || '');
       patchDetail(task.id, { changes: res.changes });
-      reloadFile();
+      reloadFromDisk();
     } catch (err) {
       toast('error', 'Change review failed', (err as Error).message);
     } finally {
@@ -148,7 +315,7 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
       const res = await api.fileAction(task.id, f.path, action);
       if (!res.result.ok) toast('error', action === 'reject' ? 'Could not revert the file' : 'Could not accept the file', res.result.error || '');
       patchDetail(task.id, { changes: res.changes });
-      reloadFile();
+      reloadFromDisk();
     } catch (err) {
       toast('error', 'Change review failed', (err as Error).message);
     } finally {
@@ -171,23 +338,105 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
     <div className="files" data-testid="files-tab">
       <div className="files__tree">
         <div className="files__tree-head">
-          <span className="truncate" title={task.workdir}>{task.workdir.split(/[\\/]/).filter(Boolean).pop() || task.workdir}</span>
-          <button className="iconbtn" onClick={() => { setReloadTick((t) => t + 1); setChildren({}); void loadDir(''); void fetchChanges(task.id); }} title="Refresh files">
-            <RefreshCw size={13} />
-          </button>
+          {panel === 'tree' ? (
+            <>
+              <span className="truncate grow" title={task.workdir}>{task.workdir.split(/[\\/]/).filter(Boolean).pop() || task.workdir}</span>
+              <button
+                className="iconbtn" title="Search in project (Ctrl+Shift+F)" data-testid="open-search"
+                onClick={() => { setPanel('search'); setFocusTick((t) => t + 1); }}
+              >
+                <Search size={13} />
+              </button>
+              <button className="iconbtn" onClick={refreshAll} title="Refresh files" data-testid="refresh-files">
+                <RefreshCw size={13} />
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="truncate grow">Search</span>
+              <button className="iconbtn" title="Back to files (Esc)" data-testid="close-search" onClick={() => setPanel('tree')}>
+                <X size={13} />
+              </button>
+            </>
+          )}
         </div>
-        <div className="files__tree-body">
-          {treeError && <div style={{ padding: 10 }}><InlineError>{treeError}</InlineError></div>}
-          {!decoratedRoot && !treeError && <div className="tree-loading"><Loader2 size={15} className="spin" /></div>}
-          {decoratedRoot && decoratedRoot.length === 0 && <div className="tree-empty" style={{ padding: 14 }}>This folder is empty.</div>}
-          {decoratedRoot?.map((e) => (
-            <TreeRow
-              key={e.path} entry={e} depth={0} expanded={!!e._open} children={e._children}
-              onToggle={toggleDir} onOpen={openFile} active={filePath === e.path}
-              changed={e.type === 'file' ? e._changed : undefined}
-            />
-          ))}
-        </div>
+
+        {panel === 'search' ? (
+          <div className="search-panel" data-testid="search-panel">
+            <div className="search-panel__form">
+              <input
+                ref={searchInputRef} className="input search-panel__input" placeholder="Search in all files…" value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    if (q) setQ('');
+                    else setPanel('tree');
+                  }
+                }}
+                data-testid="search-input"
+              />
+              <div className="search-panel__opts">
+                <button type="button" className={cls('sopt', optCase && 'is-on')} title="Match case" onClick={() => setOptCase((v) => !v)} data-testid="search-case">Aa</button>
+                <button type="button" className={cls('sopt', optWord && 'is-on')} title="Match whole word" onClick={() => setOptWord((v) => !v)} data-testid="search-word">ab</button>
+                <button type="button" className={cls('sopt', optRegex && 'is-on')} title="Use regular expression" onClick={() => setOptRegex((v) => !v)} data-testid="search-regex">.*</button>
+                <span className="grow" />
+                {searching && <Loader2 size={13} className="spin" />}
+              </div>
+            </div>
+            <div className="search-panel__results scroll-y">
+              {searchError && <div style={{ padding: 8 }}><InlineError>{searchError}</InlineError></div>}
+              {!q.trim() && (
+                <div className="search-panel__hint">
+                  Search text across every file in the project.<br />Results group by file — click one to open it at that line.
+                </div>
+              )}
+              {q.trim() && !searching && results && results.total === 0 && !searchError && (
+                <div className="search-panel__hint" data-testid="search-empty">No results for “{q}”.</div>
+              )}
+              {results && results.total > 0 && (
+                <>
+                  <div className="search-panel__summary" data-testid="search-summary">
+                    {results.total} result{results.total === 1 ? '' : 's'} in {results.files.length} file{results.files.length === 1 ? '' : 's'}
+                    {results.truncated ? ' · first 200 shown' : ''}
+                  </div>
+                  {results.files.map((f) => {
+                    const isCollapsed = !!collapsed[f.path];
+                    return (
+                      <div key={f.path} className="sfile" data-testid="search-file" data-path={f.path}>
+                        <button type="button" className="sfile__head" onClick={() => setCollapsed((c) => ({ ...c, [f.path]: !c[f.path] }))} title={f.path}>
+                          {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                          <span className="mono truncate grow">{f.path}</span>
+                          <span className="sfile__count">{f.matches.length}</span>
+                        </button>
+                        {!isCollapsed && f.matches.map((m, i) => (
+                          <button key={i} type="button" className="smatch" onClick={() => openFileAt(f.path, m.line)} data-testid="search-match" data-line={m.line}>
+                            <span className="smatch__line mono">{m.line}</span>
+                            <span className="smatch__text mono truncate">{m.text}</span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="files__tree-body">
+            {treeError && <div style={{ padding: 10 }}><InlineError>{treeError}</InlineError></div>}
+            {!decoratedRoot && !treeError && <div className="tree-loading"><Loader2 size={15} className="spin" /></div>}
+            {decoratedRoot && decoratedRoot.length === 0 && <div className="tree-empty" style={{ padding: 14 }}>This folder is empty.</div>}
+            {decoratedRoot?.map((e) => (
+              <TreeRow
+                key={e.path} entry={e} depth={0} expanded={!!e._open} children={e._children}
+                onToggle={toggleDir} onOpen={openFile} active={filePath === e.path}
+                changed={e.type === 'file' ? e._changed : undefined}
+              />
+            ))}
+          </div>
+        )}
+
         {changedCount > 0 && (
           <div className="files__tree-foot">
             <span className="tg tg--awaiting" /> {changedCount} changed file{changedCount === 1 ? '' : 's'} pending review
@@ -199,8 +448,10 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
         {!filePath ? (
           <EmptyState
             icon={FileCode2}
-            title="Pick a file to preview"
-            hint={changedCount > 0 ? `${changedCount} file${changedCount === 1 ? ' has' : 's have'} changes from the agent — open one to see its diff and accept or reject hunks.` : 'Browse the working directory on the left. Changed files open in diff mode with per-hunk review.'}
+            title="Pick a file to open"
+            hint={changedCount > 0
+              ? `${changedCount} file${changedCount === 1 ? ' has' : 's have'} changes from the agent — open one to see its diff and accept or reject hunks. Ctrl+Shift+P jumps to any file by name; Ctrl+Shift+F searches the project.`
+              : 'Browse the working directory on the left. Text files open in an editor; changed files open in diff mode with per-hunk review. Ctrl+Shift+P jumps to any file by name.'}
           />
         ) : (
           <>
@@ -209,6 +460,7 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
               <span className="mono truncate grow" title={filePath}>{filePath}</span>
               {file && <span className="badge">{languageLabel(filePath)}</span>}
               {file && <span className="muted" style={{ fontSize: 11.5 }}>{fmtTokens(file.size)}B</span>}
+              {dirty && <span className="badge badge--amber" data-testid="unsaved-badge">Unsaved</span>}
               {diffFile && (
                 <Segmented
                   size="xs"
@@ -220,8 +472,32 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
                   ]}
                 />
               )}
-              <button className="iconbtn" onClick={reloadFile} title="Reload file"><RefreshCw size={13} /></button>
+              {isEditable && (
+                <button className="iconbtn" onClick={() => codeRef.current?.openSearch()} title="Find in file (Ctrl+F)" data-testid="find-in-file">
+                  <Search size={13} />
+                </button>
+              )}
+              {isEditable && dirty && (
+                <button className="iconbtn" onClick={reloadFromDisk} title="Discard changes and reload from disk" data-testid="revert-file">
+                  <Undo2 size={13} />
+                </button>
+              )}
+              {isEditable && (
+                <Button size="xs" variant={dirty ? 'primary' : 'secondary'} icon={Save} loading={saving} disabled={!dirty} onClick={() => { void save(); }} data-testid="save-file" title="Save (Ctrl+S)">
+                  Save
+                </Button>
+              )}
+              <button className="iconbtn" onClick={reloadFromDisk} title="Reload from disk" data-testid="reload-file"><RefreshCw size={13} /></button>
             </div>
+
+            {isEditable && diskChanged && draft !== null && (
+              <div className="files__diskchange" data-testid="disk-changed">
+                <span>This file changed on disk while you were editing.</span>
+                <button className="btn btn--secondary btn--xs" onClick={() => setDiskChanged(false)}>Keep my edits</button>
+                <button className="btn btn--outline btn--xs" onClick={reloadFromDisk}>Reload from disk</button>
+              </div>
+            )}
+
             <div className="files__view-body">
               {fileError && <div style={{ padding: 16 }}><InlineError>{fileError}</InlineError></div>}
               {fileLoading && <div className="tree-loading"><Loader2 size={18} className="spin" /></div>}
@@ -234,13 +510,21 @@ export function FilesTab({ task, detail }: { task: Task; detail: DetailState }) 
                     <DiffView files={[diffFile]} actions={{ onHunk, onFile, busy }} />
                   </div>
                 ) : fileMode === 'diff' && !diffFile ? (
-                  <EmptyState icon={GitCompareArrows} title="No pending changes for this file" hint="Every hunk has been reviewed. Switch to Code to read the current version." action={<Button size="sm" onClick={() => patchDetail(task.id, { fileMode: 'code' })}>Show code</Button>} />
+                  <EmptyState icon={GitCompareArrows} title="No pending changes for this file" hint="Every hunk has been reviewed. Switch to Code to read or edit the current version." action={<Button size="sm" onClick={() => patchDetail(task.id, { fileMode: 'code' })}>Show code</Button>} />
                 ) : file.binary ? (
                   <EmptyState icon={FileIcon} title="Binary file" hint={`${file.size.toLocaleString()} bytes — preview is not available for binary content.`} />
                 ) : (
                   <>
-                    {file.truncated && <div className="files__truncated"><WrapText size={12} /> File is large — showing the first 600 KB.</div>}
-                    <CodeView path={file.path} content={file.content} />
+                    {file.truncated && <div className="files__truncated"><WrapText size={12} /> File is large — showing the first 600 KB (read-only).</div>}
+                    <CodeView
+                      key={`${file.path}:${isEditable ? 'edit' : 'ro'}`}
+                      ref={codeRef}
+                      path={file.path}
+                      content={draft ?? file.content}
+                      editable={isEditable}
+                      onChange={(text) => setDraft(text)}
+                      onSave={() => { void save(); }}
+                    />
                   </>
                 )
               )}

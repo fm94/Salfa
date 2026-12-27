@@ -2,13 +2,13 @@
 
 import { useState } from 'react';
 import {
-  CheckCircle2, ChevronDown, FlaskConical, KeyRound, Pencil, Plus, Save, Trash2, XCircle,
+  CheckCircle2, ChevronDown, FlaskConical, KeyRound, Pencil, Plus, Save, Sparkles, Trash2, XCircle,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { cls } from '../../lib/format';
 import { applySettingsPatch } from '../../lib/settings';
 import { useStore } from '../../lib/store';
-import type { ProviderSettings } from '../../lib/types';
+import type { DiscoveredModel, ProviderSettings } from '../../lib/types';
 import { Badge, Button, Field, InlineError, Input, Modal, SectionCard, Select, Switch, Textarea } from '../../components/ui';
 
 interface ModelDraft { id: string; context_window: number; max_tokens: number; reasoning: 'auto' | 'deepseek' | 'openai' | 'none' }
@@ -52,7 +52,10 @@ export function ProvidersSettings() {
   const [saving, setSaving] = useState(false);
   const [tests, setTests] = useState<Record<string, { ok: boolean; message: string; loading?: boolean }>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [fetchingModels, setFetchingModels] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [found, setFound] = useState<DiscoveredModel[] | null>(null);
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [discoverFilter, setDiscoverFilter] = useState('');
 
   const providers = settings?.providers || {};
 
@@ -158,21 +161,60 @@ export function ProvidersSettings() {
     }
   };
 
-  const fetchModels = async () => {
-    if (!draft || draft.isNew) return;
-    setFetchingModels(true);
+  const discover = async () => {
+    if (!draft) return;
+    setDiscovering(true);
     try {
-      const res = await api.fetchModels(draft.id);
-      const have = new Set(draft.models.map((m) => m.id));
-      const added = res.models.filter((m) => !have.has(m)).map((m) => ({ id: m, context_window: 128000, max_tokens: 32000, reasoning: 'auto' as const }));
-      setDraft({ ...draft, models: [...draft.models, ...added] });
-      toast('success', `Fetched ${res.models.length} model${res.models.length === 1 ? '' : 's'}`, added.length ? `${added.length} added to the list.` : 'All were already listed.');
+      let extra_headers: Record<string, string> | undefined;
+      try {
+        const parsed = JSON.parse(draft.extra_headers || '{}');
+        if (parsed && typeof parsed === 'object') extra_headers = parsed;
+      } catch { /* save validates the JSON; discovery just ignores it */ }
+      const existing = draft.models
+        .filter((m) => m.id.trim())
+        .map((m) => ({ id: m.id.trim(), context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning }));
+      const res = await api.discoverModels({
+        provider_id: draft.isNew ? undefined : draft.id,
+        name: draft.name,
+        type: draft.type,
+        base_url: draft.base_url,
+        ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
+        models: existing,
+        ...(extra_headers ? { extra_headers } : {}),
+      });
+      const have = new Set(existing.map((m) => m.id));
+      const pre: Record<string, boolean> = {};
+      for (const m of res.models) pre[m.id] = existing.length === 0 || !have.has(m.id);
+      setPicked(pre);
+      setDiscoverFilter('');
+      setFound(res.models);
+      if (res.models.length === 0) {
+        toast('info', 'No models returned', 'The provider did not list any models — add the model id manually.');
+      }
     } catch (err) {
-      toast('error', 'Could not fetch models', (err as Error).message);
+      toast('error', 'Model discovery failed', (err as Error).message);
     } finally {
-      setFetchingModels(false);
+      setDiscovering(false);
     }
   };
+
+  const addDiscovered = () => {
+    if (!draft || !found) return;
+    const have = new Set(draft.models.map((m) => m.id.trim()));
+    const additions = found
+      .filter((m) => picked[m.id] && !have.has(m.id))
+      .map((m) => ({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning }));
+    if (additions.length === 0) {
+      toast('info', 'Nothing to add', 'Select models that are not in the list yet.');
+      return;
+    }
+    setDraft({ ...draft, models: [...draft.models, ...additions] });
+    toast('success', `Added ${additions.length} model${additions.length === 1 ? '' : 's'}`, additions.map((a) => a.id).slice(0, 3).join(', '));
+    setFound(null);
+  };
+
+  const pickedCount = found ? found.filter((m) => picked[m.id] && !(draft?.models || []).some((x) => x.id.trim() === m.id)).length : 0;
+  const fmtLim = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
   const updateModel = (i: number, patch: Partial<ModelDraft>) => {
     if (!draft) return;
@@ -276,9 +318,9 @@ export function ProvidersSettings() {
             <div>
               <div className="row" style={{ marginBottom: 6 }}>
                 <span className="field__label grow">Models</span>
-                {!draft.isNew && (
-                  <Button size="xs" variant="ghost" loading={fetchingModels} onClick={fetchModels} data-testid="fetch-models">Fetch from provider</Button>
-                )}
+                <Button size="xs" variant="secondary" icon={Sparkles} loading={discovering} onClick={discover} data-testid="discover-models" title="Ask the provider for its model list, pick the ones you want">
+                  Discover models
+                </Button>
                 <Button size="xs" variant="secondary" icon={Plus} onClick={() => setDraft({ ...draft, models: [...draft.models, { id: '', context_window: 128000, max_tokens: 32000, reasoning: 'auto' }] })} data-testid="add-model">Add model</Button>
               </div>
               <div className="model-rows">
@@ -299,7 +341,7 @@ export function ProvidersSettings() {
                 ))}
               </div>
               <div className="field__hint" style={{ marginTop: 6 }}>
-                DeepSeek preset uses <span className="mono">deepseek-flash</span> (V4.1-Flash): 1M context, automatic prefix cache. CommandCode uses <span className="mono">deepseek/deepseek-v4.1-flash</span>.
+                Use <b>Discover models</b> to fetch the provider’s list (each entry shows the reasoning dialect Salfa will use). DeepSeek preset: <span className="mono">deepseek-flash</span> (V4.1-Flash) — 1M context, automatic prefix cache; CommandCode: <span className="mono">deepseek/deepseek-v4.1-flash</span>.
               </div>
             </div>
 
@@ -321,6 +363,51 @@ export function ProvidersSettings() {
                 {tests[draft.id].ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}<span>{tests[draft.id].message}</span>
               </div>
             )}
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!found} onClose={() => setFound(null)} width={660}
+        title="Discovered models"
+        subtitle="Pick the models to add. The badge shows the reasoning dialect Salfa will use for that model (you can change it in the table afterwards)."
+        footer={
+          <>
+            <span className="grow muted" style={{ fontSize: 12 }}>{found ? `${found.length} listed · ${pickedCount} selected` : ''}</span>
+            <Button variant="ghost" onClick={() => setFound(null)}>Cancel</Button>
+            <Button variant="primary" icon={Plus} disabled={pickedCount === 0} onClick={addDiscovered} data-testid="discover-add">
+              Add selected{pickedCount ? ` (${pickedCount})` : ''}
+            </Button>
+          </>
+        }
+      >
+        {found && (
+          <>
+            <Input placeholder="Filter models…" value={discoverFilter} onChange={(e) => setDiscoverFilter(e.target.value)} data-testid="discover-filter" />
+            {found.length === 0 && (
+              <div className="muted" style={{ fontSize: 12.5 }}>The provider returned no models. Add a model id manually or check the base URL / key.</div>
+            )}
+            <div className="discover-list">
+              {found
+                .filter((m) => !discoverFilter.trim() || m.id.toLowerCase().includes(discoverFilter.trim().toLowerCase()))
+                .map((m) => {
+                  const have = (draft?.models || []).some((x) => x.id.trim() === m.id);
+                  const on = have || !!picked[m.id];
+                  return (
+                    <label key={m.id} className={cls('discover-row', on && 'is-on', have && 'is-have')}>
+                      <input
+                        type="checkbox" checked={on} disabled={have}
+                        onChange={(e) => setPicked((p) => ({ ...p, [m.id]: e.target.checked }))}
+                        data-testid="discover-check"
+                      />
+                      <span className="mono truncate grow">{m.id}</span>
+                      <Badge tone={m.reasoning === 'deepseek' ? 'blue' : m.reasoning === 'openai' ? 'violet' : 'neutral'}>{m.reasoning}</Badge>
+                      <span className="discover-row__lim muted">{fmtLim(m.context_window)} ctx · {fmtLim(m.max_tokens)} out</span>
+                      {have && <Badge tone="green">in list</Badge>}
+                    </label>
+                  );
+                })}
+            </div>
           </>
         )}
       </Modal>

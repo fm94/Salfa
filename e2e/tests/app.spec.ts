@@ -213,3 +213,91 @@ test('appearance settings apply instantly', async ({ page }) => {
   await page.getByTestId('status-item-cost').click();
   await expect(page.getByTestId('status-item-cost')).toHaveClass(/is-on/);
 });
+
+test('files tab: edit a file and save with Ctrl+S', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E edit file');
+  await page.getByTestId('tab-files').click();
+  await page.locator('[data-testid="tree-dir"][data-name="src"]').click();
+  await page.locator('[data-testid="tree-file"][data-path="src/math.js"]').click();
+  await expect(page.locator('.cm-content')).toBeVisible();
+
+  // append a line at the end of the file, then save with Ctrl+S
+  await page.locator('.cm-line').last().click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\n// e2e edit');
+  await expect(page.getByTestId('unsaved-badge')).toBeVisible();
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('unsaved-badge')).toHaveCount(0);
+  await expect(page.locator('.toast', { hasText: 'File saved' })).toBeVisible();
+  await expect.poll(() => fs.readFileSync(path.join(REPO, 'src', 'math.js'), 'utf8')).toContain('// e2e edit');
+  // the edited file is now a pending change against the task baseline
+  await expect(page.locator('[data-testid="tree-file"][data-path="src/math.js"] .dfile__status')).toHaveText('M');
+});
+
+test('Ctrl+Shift+F searches the project and jumps to the matching line', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E project search');
+  await page.keyboard.press('Control+Shift+F');
+  const input = page.getByTestId('search-input');
+  await expect(input).toBeFocused();
+  await input.fill('return a + b');
+  await expect(page.getByTestId('search-summary')).toContainText('1 result in 1 file');
+  const match = page.getByTestId('search-match').first();
+  await expect(match).toContainText('return a + b');
+  await match.click();
+  await expect(page.getByTestId('files-tab')).toBeVisible();
+  await expect(page.locator('.files__view-head')).toContainText('src/math.js');
+  await expect(page.locator('.cm-activeLine')).toContainText('return a + b');
+
+  // options: case sensitivity toggle narrows results (the search panel stays open beside the file)
+  await page.getByTestId('search-input').fill('RETURN A + B');
+  await expect(page.getByTestId('search-summary')).toContainText('1 result in 1 file');
+  await page.getByTestId('search-case').click();
+  await expect(page.getByTestId('search-empty')).toBeVisible();
+});
+
+test('Ctrl+Shift+P quick-opens a file by name', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E quick open');
+  await page.keyboard.press('Control+Shift+P');
+  const input = page.getByTestId('quick-open-input');
+  await expect(input).toBeFocused();
+  await input.fill('readme');
+  await expect(page.getByTestId('quick-open-row').first()).toContainText('README.md');
+  await input.press('Enter');
+  await expect(page.getByTestId('quick-open')).toHaveCount(0);
+  await expect(page.locator('.files__view-head')).toContainText('README.md');
+  await expect(page.locator('.cm-content')).toContainText('# E2E Repo');
+});
+
+test('provider editor discovers models and adds the selected one', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-providers').click();
+  await page.getByTestId('add-provider').click();
+  await page.locator('[data-testid="preset-card"][data-preset="custom"]').click();
+  await page.getByTestId('provider-type').selectOption('mock');
+  await page.getByTestId('provider-name').fill('E2E Discovered');
+  await page.getByTestId('discover-models').click();
+  await expect(page.getByTestId('discover-check')).toHaveCount(1);
+  await expect(page.locator('.discover-row')).toContainText('mock');
+  await expect(page.getByTestId('discover-add')).toContainText('Add selected (1)');
+  await page.getByTestId('discover-add').click();
+  await expect(page.getByTestId('model-id-input')).toHaveValue('mock');
+  await page.getByTestId('save-provider').click();
+  await expect(page.locator('.toast', { hasText: 'Provider saved' })).toBeVisible();
+  await expect(page.locator('[data-testid="provider-row"][data-provider="my-provider"]')).toContainText('E2E Discovered');
+});
+
+test('settings update section reports the checkout status', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-update').click();
+  await expect(page.getByTestId('update-status')).toBeVisible();
+  await expect(page.getByTestId('update-status')).toContainText('main');
+  await expect(page.getByTestId('update-check')).toBeVisible();
+  await page.getByTestId('update-branch').fill('main');
+  await page.getByTestId('save-update-settings').click();
+  await expect(page.locator('.toast', { hasText: 'Update settings saved' })).toBeVisible();
+});

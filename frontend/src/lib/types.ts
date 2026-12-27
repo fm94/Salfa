@@ -78,7 +78,100 @@ export interface SettingsData {
   standards: { enabled: boolean; files: string[]; max_chars_per_file: number; max_total_chars: number };
   mcp_servers: Record<string, McpServerConfig>;
   ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[] };
+  update: UpdateSettings;
   home?: string;
+}
+
+export interface UpdateSettings {
+  enabled: boolean;
+  repo_dir: string;
+  remote: string;
+  branch: string;
+  install_command: string;
+  build_command: string;
+  restart: boolean;
+  last_update_at?: number | null;
+}
+
+export interface UpdateCommit {
+  sha: string;
+  short: string;
+  subject: string;
+  author: string;
+  date: string;
+}
+
+export interface UpdateStatus {
+  available: boolean;
+  enabled: boolean;
+  version: string;
+  repo: string;
+  error: string;
+  reason: string;
+  branch?: string;
+  current_branch?: string;
+  detached?: boolean;
+  remote?: string;
+  upstream?: string;
+  sha?: string;
+  sha_full?: string;
+  remote_sha?: string;
+  ahead: number;
+  behind: number;
+  commits: UpdateCommit[];
+  can_update: boolean;
+  dirty: boolean;
+  dirty_files: string[];
+  dirty_count: number;
+  fetched?: boolean;
+  auto_restart?: boolean;
+  last_update_at?: number | null;
+  checked_at?: number;
+  settings?: { remote: string; branch: string };
+}
+
+export interface UpdateStep {
+  name: string;
+  ok: boolean;
+  output: string;
+}
+
+export interface UpdateApplyResult {
+  ok: boolean;
+  error: string;
+  before: string;
+  after: string;
+  steps: UpdateStep[];
+  status: UpdateStatus;
+  restarting: boolean;
+  restart_error?: string;
+  restart_note?: string;
+}
+
+export interface SearchMatch {
+  line: number;
+  col: number;
+  text: string;
+}
+
+export interface SearchFile {
+  path: string;
+  matches: SearchMatch[];
+}
+
+export interface SearchResponse {
+  query: string;
+  files: SearchFile[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface DiscoveredModel {
+  id: string;
+  reasoning: 'auto' | 'deepseek' | 'openai' | 'none';
+  context_window: number;
+  max_tokens: number;
+  known?: boolean;
 }
 
 export interface ToolCall { id: string; name: string; arguments: string }

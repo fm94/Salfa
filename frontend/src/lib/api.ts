@@ -3,6 +3,7 @@
 import type {
   Agent, BrowseResult, BuiltinTool, ChangesData, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
   ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
+  SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult,
 } from './types';
 
 let TOKEN = '';
@@ -64,7 +65,7 @@ const put = <T,>(path: string, body?: unknown) => request<T>('PUT', path, body ?
 const patch = <T,>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {});
 const del = <T,>(path: string) => request<T>('DELETE', path);
 
-const qs = (params: Record<string, string | number | undefined | null>): string => {
+const qs = (params: Record<string, string | number | boolean | undefined | null>): string => {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) sp.set(k, String(v));
   const s = sp.toString();
@@ -82,6 +83,8 @@ export const api = {
   patchSettings: (patchBody: Record<string, unknown>) => patch<SettingsData>('/api/settings', patchBody),
   testProvider: (pid: string, model?: string) => post<{ ok: boolean; message: string; latency_ms: number; fetched_models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/test`, model ? { model } : {}),
   fetchModels: (pid: string) => post<{ models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/fetch-models`),
+  discoverModels: (draft: { provider_id?: string; name?: string; type: string; base_url: string; api_key?: string; models?: unknown[]; extra_headers?: Record<string, string> }) =>
+    post<{ models: DiscoveredModel[]; count: number; provider: string }>('/api/providers/discover', draft),
 
   // agents
   agents: () => get<{ agents: Agent[] }>('/api/agents'),
@@ -154,6 +157,14 @@ export const api = {
   // files
   files: (taskId: string, path = '') => get<{ path: string; entries: { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }[] }>(`/api/tasks/${taskId}/files${qs({ path })}`),
   file: (taskId: string, path: string) => get<{ path: string; content: string; size: number; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path })}`),
+  writeFile: (taskId: string, path: string, content: string) => put<{ ok: boolean; path: string; size: number }>(`/api/tasks/${taskId}/file`, { path, content }),
+  searchText: (taskId: string, q: string, opts: { case_sensitive?: boolean; regex?: boolean; whole_word?: boolean; limit?: number } = {}) =>
+    get<SearchResponse>(`/api/tasks/${taskId}/search${qs({ q, ...opts })}`),
+  fileIndex: (taskId: string) => get<{ files: string[]; truncated: boolean }>(`/api/tasks/${taskId}/file-index`),
+
+  // self-update
+  updateStatus: (fetch = true) => get<UpdateStatus>(`/api/update/status${qs({ fetch })}`),
+  updateApply: (restart = true) => post<UpdateApplyResult>('/api/update/apply', { restart }),
 
   // review
   reviewStatus: (path: string) => get<ReviewStatus>(`/api/review/status${qs({ path })}`),

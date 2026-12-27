@@ -11,8 +11,9 @@ import { emptyDetail, useStore } from '../lib/store';
 import type { ApprovalMode, TabId } from '../lib/types';
 import { useDismissable } from '../components/ui';
 import { ModelPicker } from '../components/ModelPicker';
+import { QuickOpen } from '../components/QuickOpen';
 import { ChatTab } from './ChatTab';
-import { FilesTab } from './FilesTab';
+import { FilesTab, type FilesIntent } from './FilesTab';
 import { ChangesTab } from './ChangesTab';
 import { ReviewTab } from './ReviewTab';
 
@@ -33,6 +34,8 @@ export function TaskView({ taskId }: { taskId: string }) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [filesIntent, setFilesIntent] = useState<FilesIntent | null>(null);
   const approvalRef = useDismissable<HTMLDivElement>(approvalOpen, () => setApprovalOpen(false));
   const titleRef = useRef<HTMLInputElement>(null);
 
@@ -45,6 +48,33 @@ export function TaskView({ taskId }: { taskId: string }) {
     }
   }, [editingTitle]);
 
+  // VS Code–style global shortcuts: Ctrl+Shift+F (project search), Ctrl+Shift+P (quick open),
+  // Ctrl+F (find in file — forwarded to the editor when it isn't focused itself).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const inEditor = !!target?.closest?.('.cm-editor');
+      const key = e.key.toLowerCase();
+      if (e.shiftKey && key === 'f') {
+        e.preventDefault();
+        setFilesIntent({ kind: 'search', nonce: Date.now() });
+        patchDetail(taskId, { tab: 'files' });
+      } else if (e.shiftKey && key === 'p') {
+        e.preventDefault();
+        setQuickOpen(true);
+      } else if (!e.shiftKey && key === 'f' && !inEditor) {
+        const cur = useStore.getState().details[taskId] || emptyDetail();
+        if (cur.tab !== 'files' || !cur.filePath) return;
+        e.preventDefault();
+        setFilesIntent({ kind: 'find', nonce: Date.now() });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [taskId, patchDetail]);
+
   if (!task) {
     return <div className="tv tv--loading"><span className="tg tg--running" /> Loading task…</div>;
   }
@@ -55,6 +85,13 @@ export function TaskView({ taskId }: { taskId: string }) {
   const approval = APPROVAL_INFO[task.approval_mode] || APPROVAL_INFO.auto;
 
   const setTab = (t: TabId) => patchDetail(taskId, { tab: t });
+
+  const pickQuickOpenFile = (path: string) => {
+    const cur = useStore.getState().details[taskId] || emptyDetail();
+    const changed = !!cur.changes?.files.some((f) => f.path === path || f.path.endsWith('/' + path));
+    patchDetail(taskId, { tab: 'files', filePath: path, fileMode: changed ? 'diff' : 'code' });
+    setQuickOpen(false);
+  };
 
   const saveTitle = async () => {
     setEditingTitle(false);
@@ -202,10 +239,12 @@ export function TaskView({ taskId }: { taskId: string }) {
 
       <div className="tv__body">
         {tab === 'chat' && <ChatTab task={task} detail={d} />}
-        {tab === 'files' && <FilesTab task={task} detail={d} />}
+        {tab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
         {tab === 'changes' && <ChangesTab task={task} detail={d} />}
         {tab === 'review' && <ReviewTab task={task} />}
       </div>
+
+      <QuickOpen taskId={taskId} open={quickOpen} onClose={() => setQuickOpen(false)} onPick={pickQuickOpenFile} />
     </div>
   );
 }
