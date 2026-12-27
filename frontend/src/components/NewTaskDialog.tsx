@@ -129,7 +129,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <>
       <Modal
-        open={open} onClose={onClose} title="New task" subtitle="Start a fresh agent session in a project folder." width={560}
+        open={open} onClose={onClose} title="New task" subtitle="Start a fresh agent session in one or more project folders." width={560}
         footer={
           <>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
@@ -184,7 +184,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
           )}
           <div className="row">
             <Input
-              className="grow mono" placeholder="/path/to/project (Enter adds another folder)" value={folderInput}
+              className="grow mono" placeholder="/path/to/project" value={folderInput}
               onChange={(e) => setFolderInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addFolder(folderInput); } }}
               data-testid="new-task-workdir"

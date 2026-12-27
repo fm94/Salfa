@@ -365,9 +365,9 @@
 .dbg__meta-id { color: var(--text-2); }
 .dbg__viewinfo { padding: 6px 12px; font-size: 11px; color: var(--text-3); border-bottom: 1px dashed var(--border); line-height: 1.45; }
 .dbg__pre {
-  flex: 1; margin: 0; padding: 12px 14px; overflow: auto; min-height: 0;
+  flex: 1; margin: 0; padding: 12px 14px; overflow-y: auto; overflow-x: hidden; min-height: 0;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; line-height: 1.55;
-  white-space: pre; tab-size: 2; color: var(--text); background: var(--bg);
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; tab-size: 2; color: var(--text); background: var(--bg);
 }
 @media (max-width: 860px) {
   .dbg__body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(90px, 30%) minmax(0, 1fr); }
