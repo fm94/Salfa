@@ -125,6 +125,9 @@ def _chain(nodes: list[dict[str, Any]]) -> list[dict[str, str]]:
 
 
 def _premade_workflows() -> list[dict[str, Any]]:
+    default = [
+        _node("n1", "implement", 40, 80),
+    ]
     std = [
         _node("n1", "plan", 40, 80),
         _node("n2", "implement", 280, 80),
@@ -153,6 +156,8 @@ def _premade_workflows() -> list[dict[str, Any]]:
     ]
     ts = time.time()
     return [
+        {"id": "default", "name": "Default", "description": "Just implement what the user asked — one Implement stage",
+         "nodes": default, "edges": [], "builtin": True, "created_at": ts, "updated_at": ts},
         {"id": "standard-delivery", "name": "Standard delivery", "description": "Plan → Implement → Build → Test → Review → Deploy",
          "nodes": std, "edges": _chain(std), "builtin": True, "created_at": ts, "updated_at": ts},
         {"id": "multi-project", "name": "Multi-project delivery", "description": "Implement project 1 → build → implement project 2 → build → test",
@@ -286,7 +291,7 @@ class WorkflowStore:
 
     # --- persistence -------------------------------------------------------
     def _default(self) -> dict[str, Any]:
-        return {"version": 1, "stages": {}, "hidden_stages": [], "workflows": {}, "seeded": False}
+        return {"version": 1, "stages": {}, "hidden_stages": [], "workflows": {}, "removed_workflows": [], "seeded": False}
 
     def _load(self) -> dict[str, Any]:
         data = self._default()
@@ -301,10 +306,20 @@ class WorkflowStore:
             data["stages"] = {}
         if not isinstance(data.get("workflows"), dict):
             data["workflows"] = {}
+        if not isinstance(data.get("removed_workflows"), list):
+            data["removed_workflows"] = []
+        # Always merge in premade workflows that are missing (new builtins reach existing
+        # installs); a stored copy wins, and a builtin the user deleted stays deleted.
+        removed = set(data.get("removed_workflows") or [])
+        changed = False
         if not data.get("seeded"):
-            for wf in _premade_workflows():
-                data["workflows"].setdefault(wf["id"], wf)
             data["seeded"] = True
+            changed = True
+        for wf in _premade_workflows():
+            if wf["id"] not in data["workflows"] and wf["id"] not in removed:
+                data["workflows"][wf["id"]] = wf
+                changed = True
+        if changed:
             self._data = data
             self._save()
         return data
@@ -381,7 +396,7 @@ class WorkflowStore:
     def workflows(self) -> list[dict[str, Any]]:
         with self._lock:
             items = list((self._data.get("workflows") or {}).values())
-        order = {"standard-delivery": 0, "multi-project": 1, "quick-fix": 2, "research-and-ship": 3}
+        order = {"default": -1, "standard-delivery": 0, "multi-project": 1, "quick-fix": 2, "research-and-ship": 3}
         items.sort(key=lambda w: (order.get(w.get("id"), 50 + 0), w.get("name", "")))
         return items
 
@@ -415,9 +430,15 @@ class WorkflowStore:
 
     def delete_workflow(self, wid: str) -> bool:
         with self._lock:
-            existed = wid in (self._data.get("workflows") or {})
+            existing = (self._data.get("workflows") or {}).get(wid)
+            existed = existing is not None
             if existed:
                 (self._data.get("workflows") or {}).pop(wid, None)
+                if existing.get("builtin"):
+                    removed = list(self._data.get("removed_workflows") or [])
+                    if wid not in removed:
+                        removed.append(wid)
+                    self._data["removed_workflows"] = removed
                 self._save()
             return existed
 

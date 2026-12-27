@@ -114,6 +114,32 @@ def empty_usage() -> dict[str, int]:
     return {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
 
 
+# --- debug capture helpers -------------------------------------------------
+# Clients accept an optional mutable ``capture`` dict (only created when debug.enabled) and
+# fill it with the exact wire request and the raw response, for the Debug tab.
+
+_SECRET_HEADERS = {"authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie", "proxy-authorization"}
+
+
+def redact_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    return {
+        str(k): ("***" if str(k).lower() in _SECRET_HEADERS else str(v))
+        for k, v in (headers or {}).items()
+    }
+
+
+def capture_request(capture: dict[str, Any] | None, *, url: str, headers: dict[str, str] | None, body: Any, method: str = "POST") -> None:
+    if capture is None:
+        return
+    capture["request"] = {"method": method, "url": url, "headers": redact_headers(headers), "body": body}
+
+
+def capture_response(capture: dict[str, Any] | None, payload: dict[str, Any]) -> None:
+    if capture is None:
+        return
+    capture["response"] = payload
+
+
 def add_usage(a: dict[str, int], b: dict[str, int]) -> dict[str, int]:
     return {k: int(a.get(k, 0)) + int(b.get(k, 0)) for k in ("input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens")}
 

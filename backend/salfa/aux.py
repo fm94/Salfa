@@ -56,11 +56,15 @@ async def aux_complete(
     system: str,
     user_text: str,
     max_tokens: int | None = None,
+    capture: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one auxiliary completion. Raises ProviderError when unavailable/failed."""
     target = resolve_aux(settings, purpose, task)
     if target is None:
         raise ProviderError(f"No model is configured for auxiliary task '{purpose}'.", code="no_model")
+    if capture is not None:
+        capture["provider_id"] = target.provider_id
+        capture["model"] = target.model_id
     client = get_client(target.provider)
     req = ChatRequest(
         system=system,
@@ -70,7 +74,7 @@ async def aux_complete(
         max_tokens=max_tokens if max_tokens is not None else min(int(target.model.get("max_tokens") or 4096), 8192),
         purpose=purpose,
     )
-    out = await client.complete(target.model, req)
+    out = await client.complete(target.model, req, capture=capture)
     out["provider_id"] = target.provider_id
     out["model_id"] = target.model_id
     return out

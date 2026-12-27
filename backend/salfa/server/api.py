@@ -797,6 +797,37 @@ async def promote_queue_item(request: Request, tid: str, seq: int) -> dict[str, 
 
 
 # ---------------------------------------------------------------------------
+# debug (captured model requests/responses — Debug tab)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/tasks/{tid}/debug", dependencies=[Depends(require_auth)])
+async def list_debug(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    return {"enabled": bool(rt.settings.debug.enabled), "entries": rt.db.list_debug_entries(tid)}
+
+
+@router.get("/tasks/{tid}/debug/{entry_id}", dependencies=[Depends(require_auth)])
+async def get_debug(request: Request, tid: str, entry_id: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    entry = rt.db.get_debug_entry(tid, entry_id)
+    if entry is None:
+        raise _bad("debug entry not found", 404)
+    return {"entry": entry}
+
+
+@router.delete("/tasks/{tid}/debug", dependencies=[Depends(require_auth)])
+async def clear_debug(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    cleared = rt.db.clear_debug_entries(tid)
+    rt.emit(tid, "debug.cleared", {"task_id": tid}, persist=False)
+    return {"ok": True, "cleared": cleared}
+
+
+# ---------------------------------------------------------------------------
 # approvals + questions
 # ---------------------------------------------------------------------------
 

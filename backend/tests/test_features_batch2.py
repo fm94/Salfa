@@ -41,12 +41,17 @@ async def test_quick_chat_has_only_the_system_prompt(home: Path, repo: Path):
     for forbidden in ("## Environment", "## Location", "PROJECT RULES XYZ", "secret-memory-entry", "Skill index", "Operating rules"):
         assert forbidden not in prompt
     assert rt.settings.context.quick_chat_prompt.strip() in prompt
-    # no tools at all
+    # quick chats get the web tools only — no shell/files/memory/skills tools
     from salfa.agent.context import task_tools
 
     agent = rt.agent_for(task)
-    assert task_tools(task, agent) == []
-    assert tools_for_task(agent, kind="quick") == []
+    quick_names = [t["function"]["name"] for t in task_tools(task, agent)]
+    assert quick_names == ["web_search", "web_extract"]
+    assert [t["function"]["name"] for t in tools_for_task(agent, kind="quick")] == ["web_search", "web_extract"]
+    assert tools_for_task(agent, kind="quick", web_enabled=False) == []
+    rt.settings.web.enabled = False
+    assert task_tools(task, agent, rt.settings) == []
+    rt.settings.web.enabled = True
     # quick chats have no workspace endpoints
     with pytest.raises(ValueError):
         rt.list_dir(task, "")
@@ -64,7 +69,13 @@ async def test_quick_chat_prompt_is_configurable(home: Path):
     rt.sm.patch({"context": {"quick_chat_prompt": "Be terse."}})
     rt.on_settings_changed()
     task = rt.create_task(kind="quick", workdir="")
-    assert task["system_prompt"].strip() == "Be terse."
+    # a custom prompt that doesn't mention the tools gets the short web note appended
+    assert task["system_prompt"].startswith("Be terse.")
+    assert "web_search" in task["system_prompt"]
+    rt.sm.patch({"web": {"enabled": False}})
+    rt.on_settings_changed()
+    task2 = rt.create_task(kind="quick", workdir="")
+    assert task2["system_prompt"].strip() == "Be terse."
 
 
 # ---------------------------------------------------------------------------

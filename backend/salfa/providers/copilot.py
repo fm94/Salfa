@@ -222,11 +222,11 @@ class CopilotClient:
         dcfg = copilot_config(self.cfg, tok["token"], tok["base_url"])
         return self._openai(dcfg, transport=self._transport)
 
-    async def stream_chat(self, model: dict[str, Any], req: ChatRequest) -> AsyncIterator[dict[str, Any]]:
+    async def stream_chat(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         client = await self._derive(force=False)
         emitted = False
         try:
-            async for ev in client.stream_chat(model, req):
+            async for ev in client.stream_chat(model, req, capture=capture):
                 emitted = True
                 yield ev
         except ProviderError as exc:
@@ -234,12 +234,12 @@ class CopilotClient:
             if exc.code != "auth" or emitted:
                 raise
             client = await self._derive(force=True)
-            async for ev in client.stream_chat(model, req):
+            async for ev in client.stream_chat(model, req, capture=capture):
                 yield ev
 
-    async def complete(self, model: dict[str, Any], req: ChatRequest) -> dict[str, Any]:
+    async def complete(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> dict[str, Any]:
         text, reasoning, tool_calls, usage, finish_reason = "", "", [], {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}, "stop"
-        async for ev in self.stream_chat(model, req):
+        async for ev in self.stream_chat(model, req, capture=capture):
             if ev["type"] == "text":
                 text += ev["text"]
             elif ev["type"] == "reasoning":

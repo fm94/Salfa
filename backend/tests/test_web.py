@@ -459,8 +459,11 @@ async def test_web_tools_are_safe_read_only_and_gated_by_setting(home: Path, rep
     assert {"web_search", "web_extract"} <= names
     # gated by settings.web.enabled
     assert not {"web_search", "web_extract"} & {t["function"]["name"] for t in tools_for_task(agent, web_enabled=False)}
-    # quick chats still get no tools at all
+    # quick chats get the web tools only (and none while web access is disabled)
+    assert [t["function"]["name"] for t in task_tools({**task, "kind": "quick"}, agent, rt.settings)] == ["web_search", "web_extract"]
+    rt.settings.web.enabled = False
     assert task_tools({**task, "kind": "quick"}, agent, rt.settings) == []
+    rt.settings.web.enabled = True
     # approval: web tools never ask in any mode
     for mode in ("ask", "auto", "yolo"):
         assert needs_approval(rt.settings, mode, "web_search", {"query": "x"}, read_only=True) is False

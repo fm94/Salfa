@@ -131,7 +131,12 @@ async def compact_task(rt: Any, task: dict[str, Any], *, manual: bool = False) -
     fallback = False
     usage = None
     try:
-        out = await aux_complete(rt.sm, "compaction", task, system=COMPACT_SYSTEM, user_text=user_text, max_tokens=int(cfg.summary_max_tokens or 4000))
+        capture = rt.debug_capture(task, "compaction")
+        try:
+            out = await aux_complete(rt.sm, "compaction", task, system=COMPACT_SYSTEM, user_text=user_text, max_tokens=int(cfg.summary_max_tokens or 4000), capture=capture)
+            rt.finish_debug(capture, status="ok" if (out.get("text") or "").strip() else "error")
+        except Exception:
+            rt.finish_debug(capture, status="error")
         summary = (out.get("text") or "").strip()
         used_model = f"{out.get('provider_id')}/{out.get('model_id')}"
         usage = out.get("usage")

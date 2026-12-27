@@ -139,6 +139,22 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS debug_log (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  purpose TEXT NOT NULL DEFAULT 'main',
+  provider_id TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  attempt INTEGER NOT NULL DEFAULT 1,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ok',
+  request TEXT NOT NULL DEFAULT '',
+  response TEXT NOT NULL DEFAULT '',
+  request_chars INTEGER NOT NULL DEFAULT 0,
+  response_chars INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_debug_log_task ON debug_log(task_id, created_at);
 """
 
 _TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow_state")
@@ -262,7 +278,7 @@ class Database:
         self._exec("UPDATE tasks SET updated_at = ? WHERE id = ?", (now(), task_id))
 
     def delete_task(self, task_id: str) -> None:
-        for table in ("messages", "events", "approvals", "questions", "accepted_hunks", "usage_log"):
+        for table in ("messages", "events", "approvals", "questions", "accepted_hunks", "usage_log", "debug_log"):
             self._exec(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
         self._exec("UPDATE learnings SET task_id = NULL WHERE task_id = ?", (task_id,))
         self._exec("DELETE FROM tasks WHERE id = ?", (task_id,))
@@ -529,3 +545,65 @@ class Database:
 
     def kv_set(self, key: str, value: Any) -> None:
         self._exec("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, dumps(value)))
+
+    # --- debug capture (request/response log per task) -------------------
+    @staticmethod
+    def _debug_row(row: sqlite3.Row | None, *, payload: bool = True) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        out = dict(row)
+        req = out.pop("request", "")
+        res = out.pop("response", "")
+        if payload:
+            out["request"] = loads(req, None)
+            out["response"] = loads(res, None)
+            out["request_chars"] = len(req)
+            out["response_chars"] = len(res)
+        return out
+
+    def add_debug_entry(
+        self,
+        task_id: str,
+        *,
+        purpose: str = "main",
+        provider_id: str = "",
+        model: str = "",
+        attempt: int = 1,
+        latency_ms: int = 0,
+        status: str = "ok",
+        request: Any = None,
+        response: Any = None,
+        max_entries: int = 30,
+    ) -> dict[str, Any] | None:
+        eid = new_id("dbg", 4)
+        req_text = request if isinstance(request, str) else dumps(request if request is not None else {})
+        res_text = response if isinstance(response, str) else dumps(response if response is not None else {})
+        self._exec(
+            "INSERT INTO debug_log (id, task_id, created_at, purpose, provider_id, model, attempt, latency_ms, status, request, response, request_chars, response_chars) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (eid, task_id, now(), str(purpose or "main"), str(provider_id or ""), str(model or ""), int(attempt or 1),
+             int(latency_ms or 0), str(status or "ok"), req_text, res_text, len(req_text), len(res_text)),
+        )
+        if max_entries and int(max_entries) > 0:
+            stale = self._query(
+                "SELECT id FROM debug_log WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+                (task_id, int(max_entries)),
+            )
+            for r in stale:
+                self._exec("DELETE FROM debug_log WHERE id = ?", (r["id"],))
+        return self._debug_row(self._one("SELECT * FROM debug_log WHERE id = ?", (eid,)))
+
+    def list_debug_entries(self, task_id: str, limit: int = 200) -> list[dict[str, Any]]:
+        rows = self._query(
+            "SELECT id, task_id, created_at, purpose, provider_id, model, attempt, latency_ms, status, request_chars, response_chars "
+            "FROM debug_log WHERE task_id = ? ORDER BY created_at ASC, rowid ASC LIMIT ?",
+            (task_id, int(limit)),
+        )
+        return [dict(r) for r in rows]
+
+    def get_debug_entry(self, task_id: str, entry_id: str) -> dict[str, Any] | None:
+        return self._debug_row(self._one("SELECT * FROM debug_log WHERE task_id = ? AND id = ?", (task_id, entry_id)))
+
+    def clear_debug_entries(self, task_id: str) -> int:
+        cur = self._exec("DELETE FROM debug_log WHERE task_id = ?", (task_id,))
+        return int(cur.rowcount or 0)

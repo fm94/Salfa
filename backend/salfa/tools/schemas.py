@@ -162,24 +162,41 @@ WORKFLOW_COMPLETE_TOOL: dict[str, Any] = _fn(
 )
 
 
-def tools_for_task(agent: Any, *, kind: str = "task", workflow_active: bool = False, web_enabled: bool = True) -> list[dict[str, Any]]:
-    """Tool schemas exposed for one task: none for quick chats, + workflow tool when bound."""
+def tools_for_task(
+    agent: Any, *, kind: str = "task", workflow_active: bool = False, web_enabled: bool = True
+) -> list[dict[str, Any]]:
+    """Tool schemas exposed for one task.
+
+    Quick chats are workspace-less, so they only get the web tools (``web_search`` /
+    ``web_extract``, while ``web.enabled``); regular tasks get the agent-filtered builtins plus
+    ``workflow_complete`` while a workflow is bound.
+    """
     if kind == "quick":
-        return []
+        return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
     if workflow_active:
         tools = tools + [WORKFLOW_COMPLETE_TOOL]
     return tools
 
 
-def tools_for_agent(agent: Any, *, web_enabled: bool = True) -> list[dict[str, Any]]:
-    """The function schemas exposed to the model for this agent (web tools only when enabled)."""
-    return [
-        t
-        for t in BUILTIN_TOOLS
-        if agent.allows_tool(t["function"]["name"])
-        and (web_enabled or t["function"]["name"] not in WEB_TOOL_NAMES)
-    ]
+def tools_for_agent(
+    agent: Any, *, web_enabled: bool = True, only: set[str] | None = None
+) -> list[dict[str, Any]]:
+    """The function schemas exposed to the model for this agent.
+
+    ``only`` restricts the result to a subset (used for quick chats, which get the web tools
+    only); ``web_enabled=False`` removes the web tools everywhere.
+    """
+    out: list[dict[str, Any]] = []
+    for tool in BUILTIN_TOOLS:
+        name = tool["function"]["name"]
+        if only is not None and name not in only:
+            continue
+        if not web_enabled and name in WEB_TOOL_NAMES:
+            continue
+        if agent.allows_tool(name):
+            out.append(tool)
+    return out
 
 
 def tool_schema(name: str) -> dict[str, Any] | None:

@@ -22,7 +22,7 @@ import re
 from typing import Any, AsyncIterator
 
 from ..util import dumps, estimate_messages_tokens, estimate_tokens, new_id
-from .base import ChatRequest, ProviderConfig, empty_usage
+from .base import ChatRequest, ProviderConfig, capture_request, capture_response, empty_usage
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -93,7 +93,44 @@ class MockClient:
     def __init__(self, cfg: ProviderConfig):
         self.cfg = cfg
 
-    async def stream_chat(self, model: dict[str, Any], req: ChatRequest) -> AsyncIterator[dict[str, Any]]:
+    async def stream_chat(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
+        if capture is None:
+            async for ev in self._stream_chat(model, req):
+                yield ev
+            return
+        capture_request(capture, url=f"mock://{model.get('id') or 'mock'}", headers={}, body={
+            "provider": "mock",
+            "model": model.get("id"),
+            "stream": True,
+            "effort": req.effort,
+            "max_tokens": req.max_tokens,
+            "purpose": req.purpose,
+            "system": req.system,
+            "messages": req.messages,
+            "tools": [t["function"]["name"] for t in req.tools],
+        })
+        events: list[dict[str, Any]] = []
+        text_parts: list[str] = []
+        reasoning_parts: list[str] = []
+        async for ev in self._stream_chat(model, req):
+            events.append(ev)
+            if ev.get("type") == "text":
+                text_parts.append(ev.get("text") or "")
+            elif ev.get("type") == "reasoning":
+                reasoning_parts.append(ev.get("text") or "")
+            yield ev
+        done = events[-1] if events and events[-1].get("type") == "done" else {}
+        capture_response(capture, {
+            "http_status": 200,
+            "raw_events": events[:5000],
+            "finish_reason": done.get("finish_reason"),
+            "usage": done.get("usage"),
+            "tool_calls": done.get("tool_calls") or [],
+            "text": "".join(text_parts) or done.get("text") or "",
+            "reasoning": "".join(reasoning_parts) or done.get("reasoning") or "",
+        })
+
+    async def _stream_chat(self, model: dict[str, Any], req: ChatRequest) -> AsyncIterator[dict[str, Any]]:
         delay = 0.004
         text = ""
         burst = False      # mock:burst  → deliver the whole answer as ONE text chunk (UI smooth-stream test)
@@ -224,9 +261,9 @@ class MockClient:
             "reasoning": reasoning,
         }
 
-    async def complete(self, model: dict[str, Any], req: ChatRequest) -> dict[str, Any]:
+    async def complete(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> dict[str, Any]:
         text, reasoning, tool_calls, usage, finish_reason = "", "", [], empty_usage(), "stop"
-        async for ev in self.stream_chat(model, req):
+        async for ev in self.stream_chat(model, req, capture=capture):
             if ev["type"] == "text":
                 text += ev["text"]
             elif ev["type"] == "reasoning":

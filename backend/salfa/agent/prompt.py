@@ -90,9 +90,23 @@ APPROVAL_COPY = {
 }
 
 
+QUICK_WEB_NOTE = (
+    "You can search the web with the `web_search` tool and read pages with `web_extract` "
+    "(free, no API keys). Use them when the answer depends on current or external information "
+    "and mention the URLs you relied on."
+)
+
+
 def build_quick_prompt(settings: Settings) -> str:
-    """Quick chats: nothing but this system prompt (no environment, memory, skills, tools)."""
-    return (settings.context.quick_chat_prompt or "").strip() + "\n"
+    """Quick chats: just this system prompt — no workspace, memory, skills or file tools.
+
+    While Web access is enabled the quick chat gets ``web_search`` / ``web_extract`` schemas;
+    if the (editable) quick prompt does not mention them yet, a short note is appended.
+    """
+    base = (settings.context.quick_chat_prompt or "").strip()
+    if settings.web.enabled and "web_search" not in base:
+        base = (base + "\n\n" + QUICK_WEB_NOTE) if base else QUICK_WEB_NOTE
+    return base + "\n"
 
 
 def build_system_prompt(

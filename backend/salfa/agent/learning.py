@@ -163,9 +163,12 @@ async def run_reflection(rt: Any, task: dict[str, Any], *, scope: str = "turn", 
         f"## Conversation transcript\n{_render_transcript(msgs)}\n\n"
         "Return the JSON object now."
     )
+    capture = rt.debug_capture(task, "reflection")
     try:
-        out = await aux_complete(rt.sm, "reflection", task, system=REFLECT_SYSTEM, user_text=user_text, max_tokens=2500)
+        out = await aux_complete(rt.sm, "reflection", task, system=REFLECT_SYSTEM, user_text=user_text, max_tokens=2500, capture=capture)
+        rt.finish_debug(capture, status="ok")
     except ProviderError as exc:
+        rt.finish_debug(capture, status="error", error=exc.message)
         rt.emit(task["id"], "learning.error", {"task_id": task["id"], "message": exc.message})
         return {"error": exc.message}
     rt.db.update_task(task["id"], last_reflection_seq=max_seq, learned=1)

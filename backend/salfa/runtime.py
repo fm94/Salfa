@@ -216,6 +216,8 @@ class TaskSession:
             reasoning_parts.clear()
             done = None
             self.live = {"stream_id": stream_id, "content": "", "reasoning": ""}
+            attempt_started = time.time()
+            capture = rt.debug_capture(task, "main", provider_id=task["provider_id"], model=task["model"], attempt=attempt)
             try:
                 splitter = ThinkSplitter()
 
@@ -231,7 +233,7 @@ class TaskSession:
                         self.live["content"] += piece
                         rt.emit(task_id, "message.delta", {"stream_id": stream_id, "channel": "text", "delta": piece}, persist=False)
 
-                async for ev in client.stream_chat(model, req):
+                async for ev in client.stream_chat(model, req, capture=capture):
                     etype = ev.get("type")
                     if etype == "text":
                         # gateways that inline <think>…</think> in content → split into the reasoning channel
@@ -243,8 +245,10 @@ class TaskSession:
                         for chan, piece in splitter.flush():
                             _route(chan, piece)
                         done = ev
+                rt.finish_debug(capture, status="ok", latency_ms=int((time.time() - attempt_started) * 1000))
                 break
             except ProviderError as exc:
+                rt.finish_debug(capture, status="error", error=exc.message, latency_ms=int((time.time() - attempt_started) * 1000))
                 if exc.code == "context_length" and not compact_retry and settings.agent.compaction.enabled:
                     compact_retry = True
                     try:
@@ -263,6 +267,7 @@ class TaskSession:
                 self.live = None
                 raise
             except asyncio.CancelledError:
+                rt.finish_debug(capture, status="cancelled", error="cancelled", latency_ms=int((time.time() - attempt_started) * 1000))
                 # Keep whatever the model had streamed so far as an interrupted message.
                 if text_parts or reasoning_parts:
                     msg = db.add_message(
@@ -1144,6 +1149,57 @@ class Runtime:
                 persist=False,
             )
 
+    # --- debug capture (Debug tab) ---------------------------------------
+    def debug_capture(self, task: dict[str, Any] | None, purpose: str = "main", *, provider_id: str = "", model: str = "", attempt: int = 1) -> dict[str, Any] | None:
+        """Start a request/response capture dict, or None when Debug is disabled."""
+        if not self.settings.debug.enabled:
+            return None
+        return {
+            "task_id": (task or {}).get("id") or "",
+            "purpose": purpose,
+            "provider_id": provider_id or (task or {}).get("provider_id") or "",
+            "model": model or (task or {}).get("model") or "",
+            "attempt": int(attempt or 1),
+            "started": time.time(),
+            "request": None,
+            "response": None,
+        }
+
+    def finish_debug(self, capture: dict[str, Any] | None, *, status: str = "ok", error: str | None = None, latency_ms: int | None = None) -> dict[str, Any] | None:
+        """Persist a capture dict (capped at debug.max_chars) and notify the GUI."""
+        if not capture:
+            return None
+        task_id = str(capture.get("task_id") or "")
+        if not task_id or self.db.get_task(task_id) is None:
+            return None
+        if latency_ms is None:
+            latency_ms = int((time.time() - float(capture.get("started") or time.time())) * 1000)
+        cap = max(2000, int(self.settings.debug.max_chars or 400_000))
+        request = capture.get("request")
+        response = capture.get("response")
+        if response is None:
+            response = {"error": error} if error else {}
+        if error and isinstance(response, dict) and "error" not in response:
+            response = {**response, "error": error}
+        # Cap oversized payloads with a visible marker instead of dropping the entry.
+        req_text = dumps(request) if request is not None else ""
+        res_text = dumps(response)
+        if len(req_text) > cap:
+            req_text = req_text[:cap] + f"…[truncated at {cap} chars — raise debug.max_chars to see more]"
+        if len(res_text) > cap:
+            res_text = res_text[:cap] + f"…[truncated at {cap} chars — raise debug.max_chars to see more]"
+        entry = self.db.add_debug_entry(
+            task_id, purpose=str(capture.get("purpose") or "main"),
+            provider_id=str(capture.get("provider_id") or ""), model=str(capture.get("model") or ""),
+            attempt=int(capture.get("attempt") or 1), latency_ms=int(latency_ms), status=status,
+            request=req_text, response=res_text, max_entries=int(self.settings.debug.max_entries or 0),
+        )
+        if entry:
+            meta = {k: v for k, v in entry.items() if k not in ("request", "response", "task_id")}
+            meta["task_id"] = task_id
+            self.emit(task_id, "debug.recorded", {"entry": meta}, persist=False)
+        return entry
+
     def emit_files_changed(self, task_id: str) -> None:
         task = self.db.get_task(task_id)
         if task is None:
@@ -1166,13 +1222,18 @@ class Runtime:
             if task is None or task["title_source"] != "auto":
                 return
             title = ""
+            capture = self.debug_capture(task, "title")
+            capture_done = False
             try:
                 out = await aux_complete(
                     self.sm, "title", task,
                     system="You write short, specific titles for coding tasks. Reply with a title of at most 6 words — no quotes, no trailing period, no explanation.",
                     user_text=text[:1500],
                     max_tokens=40,
+                    capture=capture,
                 )
+                self.finish_debug(capture)
+                capture_done = True
                 raw = (out.get("text") or "").strip()
                 raw = raw.splitlines()[0] if raw else ""
                 raw = raw.strip(" \"'`#*-").rstrip(".").strip()
@@ -1180,6 +1241,8 @@ class Runtime:
                 if out.get("usage"):
                     self.db.log_usage(task_id, "title", out.get("provider_id") or "", out.get("model_id") or "", out["usage"], None, 0.0)
             except Exception as exc:  # noqa: BLE001
+                if not capture_done:
+                    self.finish_debug(capture, status="error", error=str(exc))
                 logger.info("title generation fell back: %s", exc)
             fresh = self.db.get_task(task_id)
             if fresh is None or fresh["title_source"] != "auto":

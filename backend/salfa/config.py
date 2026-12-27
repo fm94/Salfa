@@ -158,6 +158,14 @@ class StandardsSettings(_Model):
 
 QUICK_CHAT_PROMPT_DEFAULT = (
     "You are Salfa in quick-chat mode: a concise, helpful assistant. "
+    "You have no files and no project workspace in this conversation, but you can search the web with the `web_search` tool "
+    "and read pages with `web_extract` (free, no API keys) — use them when the answer depends on current or external information "
+    "and mention the URLs you relied on. Answer directly from the conversation and your knowledge otherwise. "
+    "Say so plainly if something needs a real project task (with files and tools) to be done."
+)
+# The pre-web-tools default; configs still carrying it verbatim are upgraded on load.
+OLD_QUICK_CHAT_PROMPT = (
+    "You are Salfa in quick-chat mode: a concise, helpful assistant. "
     "You have no tools, no files and no project workspace in this conversation — answer directly from the conversation and your knowledge. "
     "Say so plainly if something needs a real project task (with files and tools) to be done."
 )
@@ -176,6 +184,19 @@ class ContextSettings(_Model):
     skills: bool = True              # skill index (still gated by skills.enabled)
     custom_instructions: str = ""    # free text appended to every task's system prompt
     quick_chat_prompt: str = QUICK_CHAT_PROMPT_DEFAULT
+
+
+# ---------------------------------------------------------------------------
+# Debug (request/response capture for the Debug tab)
+# ---------------------------------------------------------------------------
+
+
+class DebugSettings(_Model):
+    """Capture every model request and its raw response so they can be inspected in the GUI."""
+
+    enabled: bool = False
+    max_entries: int = 30       # kept per task (oldest pruned)
+    max_chars: int = 400_000    # cap per stored request/response JSON payload
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +265,7 @@ class Settings(_Model):
     standards: StandardsSettings = Field(default_factory=StandardsSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
     web: WebSettings = Field(default_factory=WebSettings)
+    debug: DebugSettings = Field(default_factory=DebugSettings)
     mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
     ui: UISettings = Field(default_factory=UISettings)
     update: UpdateSettings = Field(default_factory=UpdateSettings)
@@ -294,6 +316,9 @@ class SettingsManager:
         else:
             self.settings = Settings()
             self.save()
+        # Upgrade configs that still hold the pre-web-tools quick-chat prompt verbatim.
+        if str(self.settings.context.quick_chat_prompt or "").strip() == OLD_QUICK_CHAT_PROMPT:
+            self.settings.context.quick_chat_prompt = QUICK_CHAT_PROMPT_DEFAULT
         return self.settings
 
     def save(self) -> None:

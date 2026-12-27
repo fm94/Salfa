@@ -15,6 +15,8 @@ from .base import (
     ChatRequest,
     ProviderConfig,
     ProviderError,
+    capture_request,
+    capture_response,
     classify_http_error,
     empty_usage,
     normalize_openai_usage,
@@ -141,20 +143,25 @@ class OpenAICompatClient:
         headers.update(self.cfg.extra_headers or {})
         return headers
 
-    async def stream_chat(self, model: dict[str, Any], req: ChatRequest) -> AsyncIterator[dict[str, Any]]:
+    async def stream_chat(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         body = build_body(self.cfg, model, req)
+        capture_request(capture, url=self._url(), headers=self._headers(), body=body)
         timeout = httpx.Timeout(connect=20.0, read=float(self.cfg.timeout_s or 600), write=60.0, pool=20.0)
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         tool_acc: dict[int, dict[str, str]] = {}
         finish_reason: str | None = None
         usage: dict[str, int] | None = None
+        raw_events: list[Any] = []
+        http_status: int | None = None
 
         try:
             async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
                 async with client.stream("POST", self._url(), headers=self._headers(), json=body) as resp:
+                    http_status = resp.status_code
                     if resp.status_code >= 400:
                         raw = (await resp.aread()).decode("utf-8", errors="replace")
+                        capture_response(capture, {"http_status": resp.status_code, "error": raw[:4000]})
                         raise classify_http_error(resp.status_code, raw, self.cfg.name)
                     async for line in resp.aiter_lines():
                         line = line.strip()
@@ -166,10 +173,15 @@ class OpenAICompatClient:
                         try:
                             chunk = json.loads(data)
                         except ValueError:
+                            if len(raw_events) < 5000:
+                                raw_events.append(data)
                             continue
+                        if len(raw_events) < 5000:
+                            raw_events.append(chunk)
                         if isinstance(chunk, dict) and chunk.get("error"):
                             err = chunk["error"]
                             detail = err.get("message") if isinstance(err, dict) else str(err)
+                            capture_response(capture, {"http_status": http_status, "raw_events": raw_events, "error": str(detail)})
                             raise ProviderError(f"{self.cfg.name} stream error: {detail}", code="stream_error", detail=str(detail))
                         if isinstance(chunk.get("usage"), dict):
                             usage = normalize_openai_usage(chunk["usage"])
@@ -205,11 +217,13 @@ class OpenAICompatClient:
         except ProviderError:
             raise
         except httpx.TimeoutException as exc:
+            capture_response(capture, {"error": f"timeout: {exc}"})
             raise ProviderError(
                 f"{self.cfg.name} timed out after {int(self.cfg.timeout_s or 600)}s. The request may be too large or the provider is slow.",
                 code="timeout", retryable=True, detail=str(exc),
             ) from exc
         except httpx.HTTPError as exc:
+            capture_response(capture, {"error": f"connection error: {exc}"})
             raise ProviderError(f"Could not reach {self.cfg.name}: {exc}", code="connection", retryable=True, detail=str(exc)) from exc
 
         tool_calls = []
@@ -224,6 +238,15 @@ class OpenAICompatClient:
                     "arguments": slot["arguments"] or "{}",
                 }
             )
+        capture_response(capture, {
+            "http_status": http_status,
+            "raw_events": raw_events,
+            "finish_reason": finish_reason or ("tool_calls" if tool_calls else "stop"),
+            "usage": usage or empty_usage(),
+            "tool_calls": tool_calls,
+            "text": "".join(text_parts),
+            "reasoning": "".join(reasoning_parts),
+        })
         yield {
             "type": "done",
             "finish_reason": finish_reason or ("tool_calls" if tool_calls else "stop"),
@@ -233,9 +256,9 @@ class OpenAICompatClient:
             "reasoning": "".join(reasoning_parts),
         }
 
-    async def complete(self, model: dict[str, Any], req: ChatRequest) -> dict[str, Any]:
+    async def complete(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> dict[str, Any]:
         text, reasoning, tool_calls, usage, finish_reason = "", "", [], empty_usage(), "stop"
-        async for ev in self.stream_chat(model, req):
+        async for ev in self.stream_chat(model, req, capture=capture):
             if ev["type"] == "text":
                 text += ev["text"]
             elif ev["type"] == "reasoning":
