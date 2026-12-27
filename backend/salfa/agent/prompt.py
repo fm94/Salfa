@@ -1,13 +1,16 @@
 """System prompt construction + standards (AGENTS.md etc.) loading.
 
 The system prompt is built once per task *prompt epoch* and frozen: identical bytes on
-every request. All volatile data (time, env, project standards, memory, skill index)
-is stamped at epoch start, which is what keeps provider prefix caches hot.
+every request. All volatile data (time, env, project standards, memory, skill index,
+workspace folders, workflow plan) is stamped at epoch start, which keeps provider
+prefix caches hot. Which sections are injected is configurable (Settings → Context).
+Quick chats get only the quick-chat system prompt — no project context at all.
 """
 
 from __future__ import annotations
 
 import platform
+import socket
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -17,14 +20,14 @@ from ..agents import Agent
 from ..config import Settings
 from ..paths import Paths
 from ..skills.store import SkillStore
-from ..tools.schemas import tools_for_agent
+from ..tools.schemas import tools_for_task
 from ..util import sha256_short
 
 
-def load_standards(workdir: Path, settings: Settings) -> str:
+def load_standards(workdir: Path | None, settings: Settings) -> str:
     """Concatenate AGENTS.md / CLAUDE.md / … from the project tree (and parents)."""
     cfg = settings.standards
-    if not cfg.enabled or not cfg.files:
+    if not cfg.enabled or not cfg.files or workdir is None:
         return ""
     seen: set[Path] = set()
     chunks: list[str] = []
@@ -87,20 +90,34 @@ APPROVAL_COPY = {
 }
 
 
+def build_quick_prompt(settings: Settings) -> str:
+    """Quick chats: nothing but this system prompt (no environment, memory, skills, tools)."""
+    return (settings.context.quick_chat_prompt or "").strip() + "\n"
+
+
 def build_system_prompt(
     *,
     agent: Agent,
     settings: Settings,
-    workdir: Path,
+    workdir: Path | None,
     standards_text: str,
     memory_snapshot: dict[str, str],
     skill_index: list[dict[str, str]],
     approval_mode: str,
     has_git: bool,
+    workspace: list[dict[str, Any]] | None = None,
+    git_branch: str = "",
+    git_root: str = "",
+    workflow_text: str = "",
+    kind: str = "task",
     now: datetime | None = None,
 ) -> str:
     """Deterministic system prompt for one prompt epoch."""
-    now = now or datetime.now()
+    if kind == "quick":
+        return build_quick_prompt(settings)
+
+    now = now or datetime.now().astimezone()
+    ctx = settings.context
     os_name = platform.system() or sys.platform
     if os_name == "Windows":
         shell = "PowerShell (Windows)"
@@ -113,68 +130,109 @@ def build_system_prompt(
         shell_hint = "Use POSIX shell syntax in shell commands."
 
     sections: list[str] = []
-    sections.append(
-        "You are Salfa, an agentic assistant working directly inside a project on the user's machine. "
-        "You inspect the codebase, make changes with your tools, run commands to verify them, and report back concisely and accurately.\n\n"
-        "## Agent profile\n"
-        f"Name: {agent.name}\n"
-        + (f"Description: {agent.description}\n" if agent.description else "")
-        + "\n"
-        + agent.soul.strip()
-    )
-
-    cli_bits = [
-        "`salfa tool list` — every extra tool available (MCP servers + custom tools) with a one-line description",
-        "`salfa tool schema <name>` — JSON Schema for one tool",
-        "`salfa tool call <name> '<json args>'` — run it and print the result",
-    ]
-    skill_bits = []
-    if settings.skills.enabled:
-        skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
-    rules = [
-        "Work in the working directory below. Paths in file tools are relative to it.",
-        "Read before you edit. Use `edit_file` for targeted changes (exact string match) and `write_file` for new files or full rewrites. Prefer several small verified steps over one huge change.",
-        shell_hint,
-        "Large outputs are truncated automatically. Never assume a command succeeded — check exit codes and output.",
-        "When you are genuinely blocked or need a decision only the user can make, call `ask_user`. Otherwise proceed with sensible defaults.",
-        "Extra tools are available through the `salfa` CLI on PATH:\n  " + "\n  ".join(cli_bits),
-    ]
-    if skill_bits:
-        rules.append(
-            "Skills are reusable procedures. The skill index is below: before starting a task a skill covers, load it with `skill_view(name)` and follow it. "
-            "When the user asks to save a skill — or you just worked out a reusable procedure worth keeping — manage skills with the CLI: " + "; ".join(skill_bits) + "."
+    identity = ""
+    if ctx.identity:
+        identity = (
+            "You are Salfa, an agentic assistant working directly inside a project on the user's machine. "
+            "You inspect the codebase, make changes with your tools, run commands to verify them, and report back concisely and accurately."
         )
-    rules.append(
-        "Use the `memory` tool to persist durable facts across tasks: target `memory` for environment/conventions/lessons, `user` for the user's profile and preferences. "
-        "Keep entries short and declarative; replace or remove stale entries instead of piling up duplicates. Memory changes apply to new tasks."
-    )
-    rules.append(f"Approval policy for this task: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
-    rules.append("Never print secrets (API keys, tokens) from .env files or environment variables. Do not exfiltrate private data.")
-    rules.append("Do not claim something works unless you verified it (ran the test, the build or the command). Finish with a short summary of what changed and how you verified it.")
-    rule_lines: list[str] = []
-    for r in rules:
-        parts = r.split("\n")
-        rule_lines.append("- " + parts[0])
-        rule_lines.extend("  " + p for p in parts[1:])
-    sections.append("## Operating rules\n" + "\n".join(rule_lines))
+    profile = ""
+    if ctx.agent_profile:
+        bits = [f"Name: {agent.name}"]
+        if agent.description:
+            bits.append(f"Description: {agent.description}")
+        soul = agent.soul.strip()
+        profile = "## Agent profile\n" + "\n".join(bits) + ("\n\n" + soul if soul else "")
+    head = "\n\n".join(x for x in (identity, profile) if x)
+    if head:
+        sections.append(head)
 
-    env_lines = [
-        f"OS: {os_name}",
-        f"Shell: {shell}",
-        f"Working directory: {workdir}",
-        f"Git repository: {'yes' if has_git else 'no'}",
-        f"Date: {now.strftime('%Y-%m-%d')}",
-    ]
-    sections.append("## Environment\n" + "\n".join(f"- {l}" for l in env_lines))
-    sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
-    sections.append("# Memory snapshot (frozen at task start)\n" + format_memory(memory_snapshot))
-    if settings.skills.enabled:
+    if ctx.rules:
+        cli_bits = [
+            "`salfa tool list` — every extra tool available (MCP servers + custom tools) with a one-line description",
+            "`salfa tool schema <name>` — JSON Schema for one tool",
+            "`salfa tool call <name> '<json args>'` — run it and print the result",
+        ]
+        skill_bits = []
+        if settings.skills.enabled and ctx.skills:
+            skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
+        rules = [
+            "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, are listed under Location — use paths relative to the primary working directory or absolute paths for them.",
+            "Read before you edit. Use `edit_file` for targeted changes (exact string match) and `write_file` for new files or full rewrites. Prefer several small verified steps over one huge change.",
+            shell_hint,
+            "Large outputs are truncated automatically. Never assume a command succeeded — check exit codes and output.",
+            "When you are genuinely blocked or need a decision only the user can make, call `ask_user`. Otherwise proceed with sensible defaults.",
+            "Extra tools are available through the `salfa` CLI on PATH:\n  " + "\n  ".join(cli_bits),
+        ]
+        if skill_bits:
+            rules.append(
+                "Skills are reusable procedures. The skill index is below: before starting a task a skill covers, load it with `skill_view(name)` and follow it. "
+                "When the user asks to save a skill — or you just worked out a reusable procedure worth keeping — manage skills with the CLI: " + "; ".join(skill_bits) + "."
+            )
+        rules.append(
+            "Use the `memory` tool to persist durable facts across tasks: target `memory` for environment/conventions/lessons, `user` for the user's profile and preferences. "
+            "Keep entries short and declarative; replace or remove stale entries instead of piling up duplicates. Memory changes apply to new tasks."
+        )
+        rules.append(f"Approval policy for this task: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
+        rules.append("Never print secrets (API keys, tokens) from .env files or environment variables. Do not exfiltrate private data.")
+        rules.append("Do not claim something works unless you verified it (ran the test, the build or the command). Finish with a short summary of what changed and how you verified it.")
+        rule_lines: list[str] = []
+        for r in rules:
+            parts = r.split("\n")
+            rule_lines.append("- " + parts[0])
+            rule_lines.extend("  " + p for p in parts[1:])
+        sections.append("## Operating rules\n" + "\n".join(rule_lines))
+
+    if ctx.environment:
+        env_lines = [
+            f"OS: {os_name} ({platform.release()})",
+            f"Shell: {shell}",
+            f"Date: {now.strftime('%Y-%m-%d %H:%M %Z').strip()} ({now.strftime('%A')})",
+            f"Git repository: {'yes' if has_git else 'no'}",
+        ]
+        if has_git and git_branch:
+            env_lines.append(f"Git branch: {git_branch}")
+        sections.append("## Environment\n" + "\n".join(f"- {l}" for l in env_lines))
+
+    if ctx.location:
+        loc_lines = [f"Host: {_hostname()}"]
+        if workdir is not None:
+            loc_lines.append(f"Working directory: {workdir}" + (f" (git root: {git_root})" if git_root else ""))
+        extras = [w for w in (workspace or []) if not w.get("primary")]
+        if extras:
+            loc_lines.append("Additional workspace folders (multi-root workspace):")
+            for w in extras:
+                note = f" — {w['description']}" if w.get("description") else ""
+                loc_lines.append(f"  - {w.get('name')}: {w.get('path')}{note}")
+        sections.append("## Location\n" + "\n".join(f"- {l}" if not l.startswith("  ") else l for l in loc_lines))
+
+    if ctx.standards and settings.standards.enabled:
+        sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
+
+    if ctx.memory and settings.memory.enabled:
+        sections.append("# Memory snapshot (frozen at epoch start)\n" + format_memory(memory_snapshot))
+
+    if ctx.skills and settings.skills.enabled:
         sections.append("# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index))
+
+    if workflow_text.strip():
+        sections.append("# Workflow\n" + workflow_text.strip())
+
+    if ctx.custom_instructions.strip():
+        sections.append("# Custom instructions\n" + ctx.custom_instructions.strip())
+
     return "\n\n".join(sections).strip() + "\n"
 
 
-def tools_spec_for(agent: Agent) -> tuple[list[dict[str, Any]], str]:
-    tools = tools_for_agent(agent)
+def _hostname() -> str:
+    try:
+        return socket.gethostname()
+    except OSError:
+        return "unknown"
+
+
+def tools_spec_for(agent: Agent, *, kind: str = "task", workflow_active: bool = False) -> tuple[list[dict[str, Any]], str]:
+    tools = tools_for_task(agent, kind=kind, workflow_active=workflow_active)
     return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
 
 
@@ -185,14 +243,20 @@ def build_epoch_payload(
     paths: Paths,
     skills: SkillStore,
     memory_snapshot: dict[str, str],
-    workdir: Path,
+    workdir: Path | None,
     approval_mode: str,
     has_git: bool,
+    workspace: list[dict[str, Any]] | None = None,
+    git_branch: str = "",
+    git_root: str = "",
+    workflow_text: str = "",
+    kind: str = "task",
 ) -> dict[str, Any]:
     """Everything needed to stamp a new prompt epoch (system prompt + tools hash)."""
-    standards_text = load_standards(workdir, settings)
+    quick = kind == "quick"
+    standards_text = "" if quick else load_standards(workdir, settings)
     skill_index: list[dict[str, str]] = []
-    if settings.skills.enabled:
+    if not quick and settings.skills.enabled and settings.context.skills:
         skill_index = skills.index(agent=agent, disabled=settings.skills.disabled, max_items=settings.skills.max_index_items, desc_limit=settings.skills.index_desc_limit)
     prompt = build_system_prompt(
         agent=agent,
@@ -203,6 +267,11 @@ def build_epoch_payload(
         skill_index=skill_index,
         approval_mode=approval_mode,
         has_git=has_git,
+        workspace=workspace,
+        git_branch=git_branch,
+        git_root=git_root,
+        workflow_text=workflow_text,
+        kind=kind,
     )
-    tools, tools_hash = tools_spec_for(agent)
+    tools, tools_hash = tools_spec_for(agent, kind=kind, workflow_active=bool(workflow_text) and not quick)
     return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}

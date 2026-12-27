@@ -9,6 +9,7 @@ import httpx
 
 from .anthropic import AnthropicClient
 from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error, resolve_reasoning_mode
+from .copilot import CopilotClient, copilot_models
 from .mock import MockClient
 from .openai_compat import OpenAICompatClient
 
@@ -18,7 +19,14 @@ def get_client(cfg: ProviderConfig):
         return MockClient(cfg)
     if cfg.type == "anthropic":
         return AnthropicClient(cfg)
+    if cfg.type == "copilot":
+        return CopilotClient(cfg)
     return OpenAICompatClient(cfg)
+
+
+async def _copilot_model_list(cfg: ProviderConfig) -> list[dict[str, Any]]:
+    """Copilot's /models list (needs a GitHub OAuth token as api_key)."""
+    return await copilot_models(cfg.api_key)
 
 
 def resolve_model(cfg: ProviderConfig, model_id: str) -> dict[str, Any]:
@@ -33,6 +41,8 @@ async def fetch_models(cfg: ProviderConfig) -> list[str]:
     """List model ids from the provider when it supports /models."""
     if cfg.type == "mock":
         return [m["id"] for m in cfg.models]
+    if cfg.type == "copilot":
+        return sorted({m["id"] for m in await _copilot_model_list(cfg)})
     base = (cfg.base_url or "").rstrip("/")
     headers: dict[str, str] = {"Accept": "application/json"}
     if cfg.type == "anthropic":
@@ -83,17 +93,24 @@ def default_model_limits(model_id: str) -> tuple[int, int]:
 
 async def discover_models(cfg: ProviderConfig, *, existing: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Fetch the provider's model list and enrich each id with a suggested reasoning dialect."""
-    ids = await fetch_models(cfg)
+    reported: dict[str, dict[str, Any]] = {}
+    if cfg.type == "copilot":
+        raw = await _copilot_model_list(cfg)
+        reported = {m["id"]: m for m in raw}
+        ids = sorted(reported)
+    else:
+        ids = await fetch_models(cfg)
     by_id = {str(m.get("id")): m for m in (existing or []) if isinstance(m, dict) and m.get("id")}
     out: list[dict[str, Any]] = []
     for mid in ids:
         known = by_id.get(mid) or {}
+        info = reported.get(mid) or {}
         cw, mt = default_model_limits(mid)
         out.append({
             "id": mid,
-            "reasoning": infer_reasoning(cfg.type, mid),
-            "context_window": int(known.get("context_window") or cw),
-            "max_tokens": int(known.get("max_tokens") or mt),
+            "reasoning": infer_reasoning("openai_chat" if cfg.type == "copilot" else cfg.type, mid),
+            "context_window": int(known.get("context_window") or info.get("context_window") or cw),
+            "max_tokens": int(known.get("max_tokens") or info.get("max_tokens") or mt),
             "known": bool(known),
         })
     return out

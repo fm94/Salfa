@@ -50,7 +50,7 @@ class ModelSpec(_Model):
 
 class ProviderSettings(_Model):
     name: str = ""
-    type: Literal["openai_chat", "anthropic", "mock"] = "openai_chat"
+    type: Literal["openai_chat", "anthropic", "mock", "copilot"] = "openai_chat"
     base_url: str = ""
     api_key: str = ""  # literal, "${ENV_VAR}", or empty
     models: list[ModelSpec] = Field(default_factory=list)
@@ -141,6 +141,28 @@ class StandardsSettings(_Model):
     max_total_chars: int = 30_000
 
 
+QUICK_CHAT_PROMPT_DEFAULT = (
+    "You are Salfa in quick-chat mode: a concise, helpful assistant. "
+    "You have no tools, no files and no project workspace in this conversation — answer directly from the conversation and your knowledge. "
+    "Say so plainly if something needs a real project task (with files and tools) to be done."
+)
+
+
+class ContextSettings(_Model):
+    """What gets injected into a task's system prompt (Settings → Context)."""
+
+    identity: bool = True            # "You are Salfa, an agentic assistant…"
+    agent_profile: bool = True       # agent name / description / soul
+    rules: bool = True               # operating rules block
+    environment: bool = True         # OS, shell, date/time, git branch
+    location: bool = True            # working directory + workspace folders + host
+    standards: bool = True           # AGENTS.md / CLAUDE.md … (still gated by standards.enabled)
+    memory: bool = True              # working memory + user profile snapshot
+    skills: bool = True              # skill index (still gated by skills.enabled)
+    custom_instructions: str = ""    # free text appended to every task's system prompt
+    quick_chat_prompt: str = QUICK_CHAT_PROMPT_DEFAULT
+
+
 # ---------------------------------------------------------------------------
 # MCP servers
 # ---------------------------------------------------------------------------
@@ -205,6 +227,7 @@ class Settings(_Model):
     memory: MemorySettings = Field(default_factory=MemorySettings)
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
     standards: StandardsSettings = Field(default_factory=StandardsSettings)
+    context: ContextSettings = Field(default_factory=ContextSettings)
     mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
     ui: UISettings = Field(default_factory=UISettings)
     update: UpdateSettings = Field(default_factory=UpdateSettings)
@@ -421,7 +444,10 @@ def _prepare_patch(patch: dict[str, Any]) -> dict[str, Any]:
             for f in hint_fields:
                 prov.pop(f, None)
             # Empty api_key from the GUI means "unchanged" (GET never returns secrets).
-            if prov.get("api_key") in ("", None) and "api_key" in prov:
+            # The sentinel "__clear__" removes the stored key (e.g. Copilot sign-out).
+            if prov.get("api_key") == "__clear__":
+                prov["api_key"] = ""
+            elif prov.get("api_key") in ("", None) and "api_key" in prov:
                 prov.pop("api_key")
             prov.setdefault("name", pid)
     return patch
@@ -434,6 +460,7 @@ __all__ = [
     "AuxSettings",
     "AuxTask",
     "CompactionSettings",
+    "ContextSettings",
     "LearningSettings",
     "MCPServerSettings",
     "MemorySettings",

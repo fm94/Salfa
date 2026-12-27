@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 # Tools that never need approval and are auto-allowed in every mode.
-SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory"}
+SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory", "workflow_complete"}
 # Tools that only read state.
 READ_ONLY_TOOLS = {"read_file", "skill_view"}
 
@@ -112,6 +112,32 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
         ["name"],
     ),
 ]
+
+
+# Offered only while the task has a workflow bound (see workflows.py); handled by the runtime.
+WORKFLOW_COMPLETE_TOOL: dict[str, Any] = _fn(
+    "workflow_complete",
+    (
+        "Mark a stage of the task's workflow plan as complete. Pass the stage id shown in brackets "
+        "in the workflow plan (e.g. n2) and a one-line summary of what the stage produced. "
+        "Call it as soon as you finish a stage, then continue with the next stage."
+    ),
+    {
+        "stage_id": {"type": "string", "description": "Stage id from the workflow plan (the value in brackets, e.g. n2)."},
+        "summary": {"type": "string", "description": "One-line summary of the stage outcome."},
+    },
+    ["stage_id"],
+)
+
+
+def tools_for_task(agent: Any, *, kind: str = "task", workflow_active: bool = False) -> list[dict[str, Any]]:
+    """Tool schemas exposed for one task: none for quick chats, + workflow tool when bound."""
+    if kind == "quick":
+        return []
+    tools = tools_for_agent(agent)
+    if workflow_active:
+        tools = tools + [WORKFLOW_COMPLETE_TOOL]
+    return tools
 
 
 def tools_for_agent(agent: Any) -> list[dict[str, Any]]:

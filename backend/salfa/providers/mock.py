@@ -102,12 +102,34 @@ class MockClient:
 
         if "[reflection]" in (req.system or ""):
             text = _reflection_json(req)
+        elif "[skill-creator]" in (req.system or ""):
+            seed = re.sub(r"\s+", " ", last_user).strip()
+            slug = re.sub(r"[^a-z0-9]+", "-", seed.lower()).strip("-")[:32] or "new-skill"
+            desc = (seed[:80] or "Skill drafted with the assistant").replace("`", "'")
+            title = seed[:60] or "New skill"
+            text = (
+                "Here is a first draft of the skill — adjust it in the editor before saving.\n\n"
+                "```skill\n---\n"
+                f"name: {slug}\n"
+                f"description: {desc}\n"
+                "---\n"
+                f"# {title}\n\n"
+                "## When to use\nUse this skill when the user asks for this procedure.\n\n"
+                "## Steps\n1. Understand the goal and check the relevant files.\n2. Follow the procedure step by step.\n3. Verify the result.\n\n"
+                "## Pitfalls\n- Keep the steps concrete and verifiable.\n"
+                "```"
+            )
         elif req.purpose == "title":
             raw = re.sub(r"\s+", " ", last_user).strip()
             text = "Mock: " + (raw[:36] + ("…" if len(raw) > 36 else "") if raw else "New task")
         elif last.get("role") == "tool":
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
             text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"
+        elif last_user.startswith("mock:workflow "):
+            rest = last_user[len("mock:workflow ") :].strip()
+            rest = rest.split("<workflow-status>")[0].strip().splitlines()[0] if rest.strip() else ""
+            stage_id, _, summary = rest.partition(" ")
+            tool_calls = [{"id": new_id("call", 4), "name": "workflow_complete", "arguments": dumps({"stage_id": stage_id.strip(), "summary": summary.strip()})}]
         elif last_user.startswith("mock:edit "):
             rest = last_user[len("mock:edit ") :]
             path, _, content = rest.partition(" ")

@@ -22,7 +22,10 @@ from ..providers.base import ProviderConfig, ProviderError
 from ..providers.registry import discover_models, fetch_models, test_provider
 from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
 from ..tools.schemas import BUILTIN_TOOLS, SAFE_TOOLS
-from ..util import ensure_within, new_id, now, slugify
+from ..config import _env_slug
+from ..providers import copilot
+from ..skills.assist import skill_assist
+from ..util import ensure_within, env_ref, new_id, now, slugify
 
 router = APIRouter(prefix="/api")
 
@@ -162,7 +165,12 @@ async def provider_discover(request: Request, body: dict = Body(...)) -> dict[st
         if not existing:
             existing = [{"id": "mock", "context_window": 128_000, "max_tokens": 8_000, "reasoning": "none"}]
     if ptype != "mock" and not base_url:
-        raise _bad("Base URL is required to discover models.")
+        if ptype == "copilot":
+            base_url = copilot.DEFAULT_BASE
+        else:
+            raise _bad("Base URL is required to discover models.")
+    if ptype == "copilot" and not draft_key:
+        raise _bad("Sign in with GitHub first — Copilot model discovery needs a connected GitHub account.")
     cfg = ProviderConfig(
         id=pid or "draft", name=str(body.get("name") or (ps.name if ps else "") or "draft"), type=ptype,
         base_url=base_url, api_key=draft_key, models=existing,
@@ -661,10 +669,14 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             approval_mode=body.get("approval_mode") or None,
             title=body.get("title") or None,
             send_mode=body.get("send_mode") or None,
+            kind=str(body.get("kind") or "task"),
+            extra_dirs=body.get("extra_dirs") if isinstance(body.get("extra_dirs"), list) else None,
+            workflow_id=body.get("workflow_id") or None,
         )
     except ValueError as exc:
         raise _bad(str(exc))
-    rt.touch_recent_dir(task["workdir"])
+    if task.get("workdir"):
+        rt.touch_recent_dir(task["workdir"])
     return {"task": task}
 
 
@@ -681,7 +693,10 @@ async def get_task(request: Request, tid: str) -> dict[str, Any]:
 async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
     rt = rt_of(request)
     try:
-        task = rt.update_task(tid, **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort") if k in body})
+        task = rt.update_task(
+            tid,
+            **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort", "workflow_id", "extra_dirs") if k in body},
+        )
     except ValueError as exc:
         raise _bad(str(exc))
     return {"task": task}
@@ -861,36 +876,37 @@ async def change_file_action(request: Request, tid: str, body: dict = Body(...))
 # ---------------------------------------------------------------------------
 
 @router.get("/tasks/{tid}/files", dependencies=[Depends(require_auth)])
-async def task_files(request: Request, tid: str, path: str = "") -> dict[str, Any]:
+async def task_files(request: Request, tid: str, path: str = "", root: str = "") -> dict[str, Any]:
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     try:
-        return rt.list_dir(task, path)
+        return rt.list_dir(task, path, root=root)
     except ValueError as exc:
         raise _bad(str(exc))
 
 
 @router.get("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
-async def task_file(request: Request, tid: str, path: str) -> dict[str, Any]:
+async def task_file(request: Request, tid: str, path: str, root: str = "") -> dict[str, Any]:
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     try:
-        return rt.read_workfile(task, path)
+        return rt.read_workfile(task, path, root=root)
     except ValueError as exc:
         raise _bad(str(exc))
 
 
 @router.put("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
 async def task_file_write(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
-    """Save the Files-tab editor buffer back to disk (inside the task's working directory)."""
+    """Save the Files-tab editor buffer back to disk (inside one of the task's workspace folders)."""
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     path = str(body.get("path") or "")
     content = body.get("content")
+    root = str(body.get("root") or "")
     if not path or not isinstance(content, str):
         raise _bad("path and content (string) are required")
     try:
-        res = await asyncio.to_thread(rt.write_workfile, task, path, content)
+        res = await asyncio.to_thread(rt.write_workfile, task, path, content, root)
     except ValueError as exc:
         raise _bad(str(exc))
     return {"ok": True, **res}
@@ -913,10 +929,21 @@ async def task_search(
 
 @router.get("/tasks/{tid}/file-index", dependencies=[Depends(require_auth)])
 async def task_file_index(request: Request, tid: str) -> dict[str, Any]:
-    """Every file path in the working directory (for the Ctrl+Shift+P quick-open palette)."""
+    """Every file path in the workspace (for the Ctrl+Shift+P quick-open palette and @mentions)."""
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     return await asyncio.to_thread(rt.list_files, task)
+
+
+@router.get("/tasks/{tid}/symbols", dependencies=[Depends(require_auth)])
+async def task_symbols(request: Request, tid: str, q: str = "", file: str = "", limit: int = 60) -> dict[str, Any]:
+    """Function/class/type index for @file#symbol mentions (optionally scoped to one file)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    try:
+        return await asyncio.to_thread(rt.symbols, task, q=q, file=file, limit=max(1, min(int(limit or 60), 200)))
+    except ValueError as exc:
+        raise _bad(str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -982,3 +1009,194 @@ async def fs_browse(request: Request, path: str | None = None) -> dict[str, Any]
 @router.get("/fs/recent", dependencies=[Depends(require_auth)])
 async def fs_recent(request: Request) -> dict[str, Any]:
     return {"recent": rt_of(request).recent_dirs()}
+
+
+# ---------------------------------------------------------------------------
+# GitHub Copilot sign-in (OAuth device flow)
+# ---------------------------------------------------------------------------
+
+def _providers_dump(rt) -> dict[str, Any]:
+    return {pid: p.model_dump(mode="json") for pid, p in rt.sm.settings.providers.items()}
+
+
+@router.post("/providers/copilot/device", dependencies=[Depends(require_auth)])
+async def copilot_device(request: Request) -> dict[str, Any]:
+    """Start the GitHub device flow — returns the code + URL the user opens on github.com/login/device."""
+    try:
+        return await copilot.start_device_flow()
+    except ProviderError as exc:
+        raise _bad(exc.message)
+
+
+@router.post("/providers/copilot/poll", dependencies=[Depends(require_auth)])
+async def copilot_poll(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """Poll the device flow. On success the GitHub token is verified, stored in .env and wired to the provider."""
+    rt = rt_of(request)
+    device_code = str(body.get("device_code") or "").strip()
+    pid = str(body.get("provider_id") or "").strip()
+    if not device_code:
+        raise _bad("device_code is required")
+    try:
+        res = await copilot.poll_device_flow(device_code)
+    except ProviderError as exc:
+        raise _bad(exc.message)
+    if res.get("status") != "ok":
+        return res
+    token = str(res["access_token"])
+    try:
+        await copilot.fetch_copilot_token(token, force=True)
+    except ProviderError as exc:
+        raise _bad(exc.message)
+    login = ""
+    try:
+        user = await copilot.copilot_user(token)
+        login = user.get("login") or ""
+    except ProviderError:
+        pass
+    if pid:
+        if rt.sm.settings.providers.get(pid) is None:
+            raise _bad(f"unknown provider: {pid}", 404)
+        env_var = f"SALFA_{_env_slug(pid)}_API_KEY"
+        rt.sm._store_secret(env_var, token)
+        providers = _providers_dump(rt)
+        prov = providers[pid]
+        prov["api_key"] = env_ref(env_var)
+        prov["type"] = "copilot"
+        if not prov.get("base_url"):
+            prov["base_url"] = copilot.DEFAULT_BASE
+        prov["enabled"] = True
+        rt.sm.patch({"providers": providers})
+        rt.on_settings_changed()
+        rt.emit(None, "settings.updated", {}, persist=False)
+    return {"status": "ok", "user": login, "provider_id": pid, "connected": bool(pid)}
+
+
+@router.get("/providers/copilot/status", dependencies=[Depends(require_auth)])
+async def copilot_status(request: Request, provider_id: str = Query("")) -> dict[str, Any]:
+    """Is this Copilot provider signed in and able to obtain a Copilot API token?"""
+    rt = rt_of(request)
+    cfg = rt.sm.get_provider_config(provider_id) if provider_id else None
+    if cfg is None or cfg.type != "copilot":
+        return {"connected": False, "error": "not a GitHub Copilot provider"}
+    if not cfg.api_key:
+        return {"connected": False, "error": ""}
+    try:
+        tok = await copilot.fetch_copilot_token(cfg.api_key)
+        login = ""
+        try:
+            login = (await copilot.copilot_user(cfg.api_key)).get("login") or ""
+        except ProviderError:
+            pass
+        return {"connected": True, "user": login, "base_url": tok.get("base_url") or copilot.DEFAULT_BASE}
+    except ProviderError as exc:
+        return {"connected": False, "error": exc.message}
+
+
+@router.post("/providers/copilot/disconnect", dependencies=[Depends(require_auth)])
+async def copilot_disconnect(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """Forget the GitHub sign-in of a Copilot provider."""
+    rt = rt_of(request)
+    pid = str(body.get("provider_id") or "").strip()
+    if rt.sm.settings.providers.get(pid) is None:
+        raise _bad(f"unknown provider: {pid}", 404)
+    providers = _providers_dump(rt)
+    providers[pid]["api_key"] = "__clear__"
+    rt.sm.patch({"providers": providers})
+    rt.on_settings_changed()
+    copilot.clear_token_cache()
+    rt.emit(None, "settings.updated", {}, persist=False)
+    return {"ok": True, "connected": False}
+
+
+# ---------------------------------------------------------------------------
+# workflows (stages + workflow graphs) and skill-creator assistant
+# ---------------------------------------------------------------------------
+
+def _workflows_payload(rt) -> dict[str, Any]:
+    return {"stages": rt.workflows.stages(), "workflows": rt.workflows.workflows()}
+
+
+@router.get("/workflows", dependencies=[Depends(require_auth)])
+async def list_workflows(request: Request) -> dict[str, Any]:
+    return _workflows_payload(rt_of(request))
+
+
+@router.post("/workflows", dependencies=[Depends(require_auth)])
+async def create_workflow(request: Request, body: dict = Body(default={})) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        name = str(body.get("name") or "").strip()
+        if name:
+            wf = rt.workflows.save_workflow("", {"name": name, "description": body.get("description") or "", "nodes": [], "edges": []})
+        else:
+            wf = rt.workflows.new_workflow()
+    except ValueError as exc:
+        raise _bad(str(exc))
+    rt.emit(None, "workflows.updated", {"workflow_id": wf["id"]}, persist=False)
+    return {"workflow": wf, **_workflows_payload(rt)}
+
+
+@router.put("/workflows/stages/{sid}", dependencies=[Depends(require_auth)])
+async def save_workflow_stage(request: Request, sid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        stage = rt.workflows.save_stage(sid, body)
+    except ValueError as exc:
+        raise _bad(str(exc))
+    rt.emit(None, "workflows.updated", {}, persist=False)
+    return {"stage": stage, **_workflows_payload(rt)}
+
+
+@router.delete("/workflows/stages/{sid}", dependencies=[Depends(require_auth)])
+async def delete_workflow_stage(request: Request, sid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    if not rt.workflows.delete_stage(sid):
+        raise _bad("stage not found", 404)
+    rt.emit(None, "workflows.updated", {}, persist=False)
+    return {"ok": True, **_workflows_payload(rt)}
+
+
+@router.put("/workflows/{wid}", dependencies=[Depends(require_auth)])
+async def save_workflow(request: Request, wid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    try:
+        wf = rt.workflows.save_workflow(wid, body)
+    except ValueError as exc:
+        raise _bad(str(exc))
+    rt.emit(None, "workflows.updated", {"workflow_id": wf["id"]}, persist=False)
+    # Bound tasks pick up the edited plan immediately (their prompt epoch is rebuilt).
+    for t in rt.db.list_tasks():
+        if t.get("workflow_id") == wf["id"]:
+            if str(t.get("kind") or "task") != "quick":
+                rt.build_epoch(t["id"], bump=True)
+            rt.emit(t["id"], "workflows.updated", {"workflow_id": wf["id"]})
+    return {"workflow": wf, **_workflows_payload(rt)}
+
+
+@router.delete("/workflows/{wid}", dependencies=[Depends(require_auth)])
+async def delete_workflow(request: Request, wid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    if not rt.workflows.delete_workflow(wid):
+        raise _bad("workflow not found", 404)
+    for t in rt.db.list_tasks():
+        if t.get("workflow_id") == wid:
+            updated = rt.db.update_task(t["id"], workflow_id=None, workflow_state={})
+            if updated:
+                rt.emit(t["id"], "task.updated", {"task": updated})
+                rt.emit(t["id"], "workflow.updated", {"workflow_id": None, "state": {}, "task": updated})
+    rt.emit(None, "workflows.updated", {"workflow_id": wid}, persist=False)
+    return {"ok": True, **_workflows_payload(rt)}
+
+
+@router.post("/skills/assist", dependencies=[Depends(require_auth)])
+async def skills_assist(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """One turn of the skill-creator chat. Returns the reply plus an extracted draft when present."""
+    rt = rt_of(request)
+    messages = body.get("messages") if isinstance(body.get("messages"), list) else []
+    task_id = body.get("task_id") or None
+    try:
+        return await skill_assist(rt, messages, task_id=str(task_id) if task_id else None)
+    except ValueError as exc:
+        raise _bad(str(exc))
+    except ProviderError as exc:
+        raise _bad(exc.message)

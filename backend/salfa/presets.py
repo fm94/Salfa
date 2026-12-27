@@ -77,6 +77,16 @@ PRESETS: list[dict[str, Any]] = [
         "models": [{"id": "gemini-3.5-flash", "context_window": 1_000_000, "max_tokens": 65_536, "reasoning": "none"}],
     },
     {
+        "id": "copilot",
+        "name": "GitHub Copilot",
+        "type": "copilot",
+        "base_url": "https://api.githubcopilot.com",
+        "api_key_env": "",
+        "description": "Your GitHub Copilot subscription — sign in with GitHub (device flow), no API key needed, then Discover models.",
+        "docs": "https://github.com/features/copilot",
+        "models": [],
+    },
+    {
         "id": "ollama",
         "name": "Ollama (local)",
         "type": "openai_chat",

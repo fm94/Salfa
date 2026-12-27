@@ -20,6 +20,7 @@ from .agent.compact import compact_task
 from .agent.context import build_chat_request, context_snapshot
 from .agent.learning import run_reflection
 from .agent.prompt import build_epoch_payload
+from .agent.refs import MAX_BLOCK_LINES, SKIP_DIRS as REF_SKIP_DIRS, extract_symbols, find_symbol_block, parse_refs
 from .approval import add_rule, needs_approval, remember_rule_for
 from .aux import aux_complete
 from .changes import ChangeTracker
@@ -38,6 +39,7 @@ from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin
 from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, tools_for_agent
 from .util import dumps, ensure_within, new_id, now, sha256_text
+from .workflows import WorkflowStore, topological_order
 
 logger = logging.getLogger("salfa.runtime")
 
@@ -48,6 +50,21 @@ SEARCH_SKIP_DIRS = {
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".idea", ".vscode", ".cache", ".salfa", "target",
 }
 SEARCH_MAX_FILE_BYTES = 1_500_000
+
+
+def _read_git_branch(git_root: str | None) -> str:
+    if not git_root:
+        return ""
+    try:
+        head = Path(git_root) / ".git" / "HEAD"
+        if head.is_file():
+            raw = head.read_text(encoding="utf-8", errors="replace").strip()
+            if raw.startswith("ref: refs/heads/"):
+                return raw[len("ref: refs/heads/"):]
+            return raw[:12]
+    except OSError:
+        pass
+    return ""
 
 
 class StepLimitExceeded(Exception):
@@ -287,6 +304,53 @@ class TaskSession:
         return out
 
     # ------------------------------------------------------------------
+    # workflow progress (workflow_complete tool)
+    # ------------------------------------------------------------------
+    async def _handle_workflow_complete(self, task: dict[str, Any], args: dict[str, Any], finish) -> None:
+        rt = self.rt
+        db = rt.db
+        task_id = self.task_id
+        wf = rt.active_workflow(task)
+        if wf is None:
+            await finish(False, "No workflow is active for this task. Continue normally without it.")
+            return
+        stages = rt.workflows.stage_map()
+        nodes = wf.get("nodes") or []
+        state = rt.workflow_state(task)
+        sid = str(args.get("stage_id") or args.get("node_id") or "").strip()
+        node = next((n for n in nodes if n["id"] == sid), None)
+        if node is None:
+            # accept a bare stage id (e.g. "build") → first matching incomplete node
+            node = next((n for n in topological_order(wf) if n.get("stage_id") == sid and n["id"] not in state["completed"]), None)
+        if node is None:
+            valid = ", ".join(f"{n['id']}={rt.workflows.node_label(wf, n, stages)}" for n in topological_order(wf))
+            await finish(False, f"Unknown workflow stage '{sid}'. Use one of the stage ids from the plan: {valid}.")
+            return
+        summary = str(args.get("summary") or "").strip()[:400]
+        already = node["id"] in state["completed"]
+        if not already:
+            state["completed"].append(node["id"])
+        if summary:
+            state["notes"][node["id"]] = summary
+        db.update_task(task_id, workflow_state=state)
+        updated_task = db.get_task(task_id)
+        rt.emit(task_id, "workflow.updated", {"workflow_id": wf["id"], "state": state, "task": updated_task})
+        ordered = topological_order(wf)
+        done = set(state["completed"])
+        progress = "\n".join(f"{'✓' if n['id'] in done else '○'} {rt.workflows.node_label(wf, n, stages)}" for n in ordered)
+        remaining = [n for n in ordered if n["id"] not in done]
+        label = rt.workflows.node_label(wf, node, stages)
+        head = f"Stage '{label}' was already marked complete." if already else f"Stage '{label}' marked complete."
+        text = head + ("\nProgress:\n" + progress)
+        if summary:
+            text += f"\nSummary recorded: {summary}"
+        if remaining:
+            text += "\nNext stage: " + rt.workflows.node_label(wf, remaining[0], stages) + f" [{remaining[0]['id']}]. Continue with it now."
+        else:
+            text += "\nAll workflow stages are complete — give the user a concise final summary."
+        await finish(True, text, {"workflow": wf["id"], "stage": node["id"], "completed": list(state["completed"])})
+
+    # ------------------------------------------------------------------
     # tool handling (approval / ask_user / execution / persistence)
     # ------------------------------------------------------------------
     async def _handle_tool_call(self, task: dict[str, Any], agent: Agent, tc: dict[str, str]) -> None:
@@ -319,6 +383,9 @@ class TaskSession:
 
         if parse_err:
             await finish(False, f"Tool call rejected: {parse_err}. Provide a JSON object matching the tool schema.")
+            return
+        if name == "workflow_complete":
+            await self._handle_workflow_complete(task, args, finish)
             return
         if name not in BUILTIN_TOOL_NAMES:
             await finish(
@@ -405,6 +472,7 @@ class Runtime:
         self.mcp = MCPManager()
         self.tracker = ChangeTracker(paths, db)
         self.review = ReviewService()
+        self.workflows = WorkflowStore(self.paths.home / "workflows.json")
         self.sessions: dict[str, TaskSession] = {}
         self.pending_approvals: dict[str, asyncio.Future] = {}
         self.pending_questions: dict[str, asyncio.Future] = {}
@@ -472,27 +540,124 @@ class Runtime:
         t.add_done_callback(self._bg.discard)
         return t
 
+    # --- workspace folders + workflows -----------------------------------
+    def workspace(self, task: dict[str, Any]) -> list[dict[str, Any]]:
+        """All folders of a task's workspace: primary first, then extra_dirs."""
+        roots: list[dict[str, Any]] = []
+        wd = task.get("workdir") or ""
+        if wd:
+            roots.append({"name": Path(wd).name or "root", "path": wd, "primary": True})
+        for e in task.get("extra_dirs") or []:
+            if isinstance(e, dict) and e.get("path"):
+                item: dict[str, Any] = {"name": e.get("name") or Path(e["path"]).name, "path": e["path"], "primary": False}
+                if e.get("description"):
+                    item["description"] = str(e["description"])
+                roots.append(item)
+        return roots
+
+    def _normalize_extra_dirs(self, raw: Any, *, primary: str = "", exclude_path: str = "") -> list[dict[str, str]]:
+        items = raw if isinstance(raw, list) else []
+        out: list[dict[str, str]] = []
+        seen_paths: set[str] = {str(Path(primary).resolve())} if primary else set()
+        seen_names: set[str] = {Path(primary).name} if primary else set()
+        for item in items:
+            if isinstance(item, dict):
+                path_raw = str(item.get("path") or "").strip()
+                name_raw = str(item.get("name") or "").strip()
+                desc = str(item.get("description") or "").strip()[:200]
+            else:
+                path_raw = str(item or "").strip()
+                name_raw, desc = "", ""
+            if not path_raw:
+                continue
+            p = Path(path_raw).expanduser()
+            if not p.is_dir():
+                raise ValueError(f"workspace folder does not exist: {path_raw}")
+            rp = str(p.resolve())
+            if rp in seen_paths:
+                if rp == (str(Path(exclude_path).resolve()) if exclude_path else None):
+                    continue
+                if rp == (str(Path(primary).resolve()) if primary else None):
+                    raise ValueError(f"'{path_raw}' is already the primary working directory")
+                continue
+            seen_paths.add(rp)
+            base = re.sub(r"[^A-Za-z0-9._-]+", "-", name_raw or Path(rp).name).strip("-") or "folder"
+            name = base
+            k = 2
+            while name in seen_names:
+                name = f"{base}-{k}"
+                k += 1
+            seen_names.add(name)
+            entry = {"name": name, "path": rp}
+            if desc:
+                entry["description"] = desc
+            out.append(entry)
+        return out
+
+    def _root_for(self, task: dict[str, Any], root: str = "") -> tuple[dict[str, Any], Path]:
+        roots = self.workspace(task)
+        if not roots:
+            raise ValueError("this conversation has no workspace")
+        if not root:
+            return roots[0], Path(roots[0]["path"]).resolve()
+        for r in roots:
+            if r["name"] == root:
+                return r, Path(r["path"]).resolve()
+        if root == "primary":
+            return roots[0], Path(roots[0]["path"]).resolve()
+        raise ValueError(f"unknown workspace folder: {root}")
+
+    def workflow_state(self, task: dict[str, Any]) -> dict[str, Any]:
+        st = task.get("workflow_state") or {}
+        if not isinstance(st, dict):
+            st = {}
+        return {
+            "workflow_id": str(st.get("workflow_id") or task.get("workflow_id") or ""),
+            "completed": [str(x) for x in (st.get("completed") or [])],
+            "notes": {str(k): str(v) for k, v in (st.get("notes") or {}).items()},
+        }
+
+    def active_workflow(self, task: dict[str, Any]) -> dict[str, Any] | None:
+        wid = task.get("workflow_id")
+        if not wid:
+            return None
+        wf = self.workflows.get(wid)
+        if wf is None or not (wf.get("nodes") or []):
+            return None
+        return wf
+
     # --- tasks -----------------------------------------------------------
     def create_task(
         self,
         *,
         agent_id: str | None = None,
-        workdir: str,
+        workdir: str = "",
         provider_id: str | None = None,
         model: str | None = None,
         reasoning_effort: str | None = None,
         approval_mode: str | None = None,
         title: str | None = None,
         send_mode: str | None = None,
+        kind: str = "task",
+        extra_dirs: list[Any] | None = None,
+        workflow_id: str | None = None,
     ) -> dict[str, Any]:
         settings = self.settings
+        kind = "quick" if kind == "quick" else "task"
         agent = self.resolve_agent(agent_id or "default")
         if agent is None:
             raise ValueError("no agent profiles exist")
-        wd = Path(workdir or "").expanduser()
-        if not wd.is_dir():
-            raise ValueError(f"working directory does not exist: {workdir}")
-        wd = wd.resolve()
+        wd: Path | None = None
+        extras: list[dict[str, str]] = []
+        if kind == "task":
+            wd = Path(workdir or "").expanduser()
+            if not wd.is_dir():
+                raise ValueError(f"working directory does not exist: {workdir}")
+            wd = wd.resolve()
+            extras = self._normalize_extra_dirs(extra_dirs, primary=str(wd))
+        wid = (workflow_id or "").strip() or None
+        if wid and self.workflows.get(wid) is None:
+            raise ValueError(f"unknown workflow: {wid}")
 
         if not provider_id or not model:
             ap, am = (None, None)
@@ -517,21 +682,26 @@ class Runtime:
 
         task = self.db.create_task(
             agent_id=agent.id,
-            workdir=str(wd),
+            kind=kind,
+            workdir=str(wd) if wd else "",
+            extra_dirs=extras,
+            workflow_id=wid,
+            workflow_state={"workflow_id": wid, "completed": [], "notes": {}} if wid else {},
             provider_id=provider_id,
             model=model,
             reasoning_effort=eff or None,
             approval_mode=appr,
             send_mode=send,
-            title=(title or "New task").strip() or "New task",
+            title=(title or ("Quick chat" if kind == "quick" else "New task")).strip() or "New task",
             title_source="user" if title else "auto",
             context_window=int(mspec.get("context_window") or 128_000),
         )
-        try:
-            baseline = self.tracker.init_baseline(task["id"], str(wd))
-            self.db.update_task(task["id"], baseline=baseline)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("baseline snapshot failed for %s: %s", task["id"], exc)
+        if kind == "task" and wd is not None:
+            try:
+                baseline = self.tracker.init_baseline(task["id"], str(wd))
+                self.db.update_task(task["id"], baseline=baseline)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("baseline snapshot failed for %s: %s", task["id"], exc)
         self.build_epoch(task["id"], bump=False)
         task = self.db.get_task(task["id"])  # type: ignore[assignment]
         self.emit(task["id"], "task.created", {"task": task})
@@ -543,17 +713,31 @@ class Runtime:
             return None
         settings = self.settings
         agent = self.agent_for(task)
-        memory_snap = self.memory.snapshot() if settings.memory.enabled else {"memory": "", "user": ""}
-        has_git = self.tracker.git_root(task["workdir"]) is not None
+        kind = str(task.get("kind") or "task")
+        quick = kind == "quick"
+        memory_snap = self.memory.snapshot() if (settings.memory.enabled and not quick) else {"memory": "", "user": ""}
+        roots = self.workspace(task)
+        wd = Path(task["workdir"]) if task.get("workdir") else None
+        git_root = self.tracker.git_root(str(wd)) if (wd and not quick) else None
+        has_git = git_root is not None
+        wf = None if quick else self.active_workflow(task)
+        workflow_text = ""
+        if wf is not None:
+            workflow_text = self.workflows.plan_text(wf, self.workflow_state(task)["completed"])
         payload = build_epoch_payload(
             agent=agent,
             settings=settings,
             paths=self.paths,
             skills=self.skills,
             memory_snapshot=memory_snap,
-            workdir=Path(task["workdir"]),
+            workdir=wd,
             approval_mode=task["approval_mode"],
             has_git=has_git,
+            workspace=roots,
+            git_branch=_read_git_branch(git_root),
+            git_root=str(git_root or ""),
+            workflow_text=workflow_text,
+            kind=kind,
         )
         cfg = self.sm.get_provider_config(task["provider_id"])
         mspec = cfg.model(task["model"]) if cfg else None
@@ -568,8 +752,8 @@ class Runtime:
         self.db.kv_set(
             f"epoch_meta:{task_id}",
             {
-                "memory_hash": sha256_text(memory_snap.get("memory", "") + "\x00" + memory_snap.get("user", "")),
-                "skills_hash": sha256_text(dumps(self.skills.index(disabled=settings.skills.disabled, max_items=999, desc_limit=50))) if settings.skills.enabled else "",
+                "memory_hash": "" if quick else sha256_text(memory_snap.get("memory", "") + "\x00" + memory_snap.get("user", "")),
+                "skills_hash": "" if quick else (sha256_text(dumps(self.skills.index(disabled=settings.skills.disabled, max_items=999, desc_limit=50))) if settings.skills.enabled else ""),
             },
         )
         if updated:
@@ -577,6 +761,8 @@ class Runtime:
         return updated
 
     def _epoch_drifted(self, task: dict[str, Any]) -> bool:
+        if str(task.get("kind") or "task") == "quick":
+            return False
         meta = self.db.kv_get(f"epoch_meta:{task['id']}", {}) or {}
         snap = self.memory.snapshot() if self.settings.memory.enabled else {"memory": "", "user": ""}
         mem_hash = sha256_text(snap.get("memory", "") + "\x00" + snap.get("user", ""))
@@ -587,8 +773,23 @@ class Runtime:
         task = self.db.get_task(task_id)
         if task is None:
             raise ValueError("task not found")
-        allowed = {"title", "approval_mode", "send_mode", "reasoning_effort"}
+        allowed = {"title", "approval_mode", "send_mode", "reasoning_effort", "workflow_id", "extra_dirs"}
         clean: dict[str, Any] = {}
+        rebuild_epoch = False
+        if str(task.get("kind") or "task") == "quick" and ("workflow_id" in fields or "extra_dirs" in fields):
+            raise ValueError("quick chats have no workspace or workflow")
+        if "workflow_id" in fields:
+            wid = str(fields["workflow_id"] or "").strip()
+            if wid and self.workflows.get(wid) is None:
+                raise ValueError(f"unknown workflow: {wid}")
+            clean["workflow_id"] = wid or None
+            clean["workflow_state"] = {"workflow_id": wid, "completed": [], "notes": {}} if wid else {}
+            rebuild_epoch = True
+        if "extra_dirs" in fields:
+            if str(task.get("kind") or "task") == "quick":
+                raise ValueError("quick chats have no workspace")
+            clean["extra_dirs"] = self._normalize_extra_dirs(fields["extra_dirs"], primary=task.get("workdir") or "")
+            rebuild_epoch = True
         if "title" in fields and fields["title"] is not None:
             clean["title"] = str(fields["title"]).strip()[:120] or task["title"]
             clean["title_source"] = "user"
@@ -604,6 +805,11 @@ class Runtime:
         updated = self.db.update_task(task_id, **clean)
         if updated:
             self.emit(task_id, "task.updated", {"task": updated})
+            if rebuild_epoch:
+                self.build_epoch(task_id, bump=True)
+                updated = self.db.get_task(task_id) or updated
+            if "workflow_id" in clean:
+                self.emit(task_id, "workflow.updated", {"workflow_id": updated.get("workflow_id"), "state": updated.get("workflow_state") or {}, "task": updated})
         return updated  # type: ignore[return-value]
 
     def switch_model(self, task_id: str, provider_id: str, model_id: str, reasoning_effort: str | None = "__keep__") -> dict[str, Any]:
@@ -649,14 +855,28 @@ class Runtime:
         text = (text or "").strip()
         if not text:
             raise ValueError("message is empty")
+        is_task = str(task.get("kind") or "task") == "task"
+        raw_text = text
+        base_meta: dict[str, Any] = {}
+        if is_task:
+            # @file / @file#symbol references expand into a context block appended to the
+            # message (tail of the transcript -> keeps the prefix cache intact).
+            text, refs = self.expand_references(task, text)
+            if refs:
+                base_meta["refs"] = refs
+            wf = self.active_workflow(task)
+            if wf is not None:
+                status = self.workflows.status_text(wf, self.workflow_state(task)["completed"])
+                if status:
+                    text = text + "\n\n" + status
         session = self.session(task_id)
         if session.is_running():
             effective = mode if mode in ("steer", "queue") else task["send_mode"]
             if effective == "steer":
-                msg = self.db.add_message(task_id, "user", text, meta={"steer": True, "pending": True}, active=False, epoch=task.get("prompt_epoch"))
+                msg = self.db.add_message(task_id, "user", text, meta={**base_meta, "steer": True, "pending": True}, active=False, epoch=task.get("prompt_epoch"))
                 self.emit(task_id, "message.created", {"message": msg})
                 return {"seq": msg["seq"], "mode": "steer"}
-            msg = self.db.add_message(task_id, "user", text, meta={"queued": True}, active=False, epoch=task.get("prompt_epoch"))
+            msg = self.db.add_message(task_id, "user", text, meta={**base_meta, "queued": True}, active=False, epoch=task.get("prompt_epoch"))
             self.emit(task_id, "message.created", {"message": msg})
             return {"seq": msg["seq"], "mode": "queue"}
 
@@ -664,10 +884,10 @@ class Runtime:
         if self.settings.memory.refresh == "new_epoch" and self._epoch_drifted(task):
             task = self.build_epoch(task_id) or task
         had_user = any(m["role"] == "user" for m in self.db.list_messages(task_id, active_only=True))
-        msg = self.db.add_message(task_id, "user", text, active=True, epoch=task.get("prompt_epoch"))
+        msg = self.db.add_message(task_id, "user", text, meta=base_meta or None, active=True, epoch=task.get("prompt_epoch"))
         self.emit(task_id, "message.created", {"message": msg})
         if not had_user and task.get("title_source") == "auto":
-            self.schedule_title(task_id, text)
+            self.schedule_title(task_id, raw_text)
         session.start()
         return {"seq": msg["seq"], "mode": "sent"}
 
@@ -1101,21 +1321,23 @@ class Runtime:
             "running": bool(session and session.is_running()),
         }
 
-    # --- workdir files (Files tab) ---------------------------------------
+    # --- workspace files (Files tab, search, quick open, symbol refs) ----
     def _wd(self, task: dict[str, Any]) -> Path:
         return Path(task["workdir"]).resolve()
 
-    def list_dir(self, task: dict[str, Any], rel: str = "") -> dict[str, Any]:
-        wd = self._wd(task)
+    def list_dir(self, task: dict[str, Any], rel: str = "", root: str = "") -> dict[str, Any]:
+        info, wd = self._root_for(task, root)
+        is_primary = bool(info.get("primary"))
         target = ensure_within(wd, Path(rel or "."))
         if not target.is_dir():
             raise ValueError("not a directory")
-        changed = set()
-        try:
-            changed = self.tracker.changed_paths(task)
-        except Exception:  # noqa: BLE001
-            pass
-        repo_root = self.tracker.git_root(wd)
+        changed: set[str] = set()
+        if is_primary:
+            try:
+                changed = self.tracker.changed_paths(task)
+            except Exception:  # noqa: BLE001
+                pass
+        repo_root = self.tracker.git_root(wd) if is_primary else None
         entries = []
         try:
             for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
@@ -1131,11 +1353,11 @@ class Runtime:
                     entries.append({"name": child.name, "path": self._rel(wd, child), "type": "dir"})
                 else:
                     rel_path = self._rel(wd, child)
-                    changed_flag = rel_path in changed or any(c == rel_path or (repo_root and c == str(self._rel(Path(repo_root), child))) for c in changed)
+                    changed_flag = is_primary and (rel_path in changed or any(c == rel_path or (repo_root and c == str(self._rel(Path(repo_root), child))) for c in changed))
                     entries.append({"name": child.name, "path": rel_path, "type": "file", "size": stat.st_size, "changed": changed_flag})
         except OSError as exc:
             raise ValueError(str(exc)) from exc
-        return {"path": self._rel(wd, target) if target != wd else "", "entries": entries}
+        return {"path": self._rel(wd, target) if target != wd else "", "entries": entries, "root": info["name"]}
 
     @staticmethod
     def _rel(base: Path, p: Path) -> str:
@@ -1144,8 +1366,8 @@ class Runtime:
         except ValueError:
             return str(p)
 
-    def read_workfile(self, task: dict[str, Any], rel: str) -> dict[str, Any]:
-        wd = self._wd(task)
+    def read_workfile(self, task: dict[str, Any], rel: str, root: str = "") -> dict[str, Any]:
+        info, wd = self._root_for(task, root)
         target = ensure_within(wd, Path(rel or ""))
         if not target.is_file():
             raise ValueError("file not found")
@@ -1156,11 +1378,11 @@ class Runtime:
         content = ""
         if not binary:
             content = raw[:600_000].decode("utf-8", errors="replace")
-        return {"path": rel, "size": size, "binary": binary, "truncated": truncated, "content": content}
+        return {"path": rel, "root": info["name"], "size": size, "binary": binary, "truncated": truncated, "content": content}
 
-    def write_workfile(self, task: dict[str, Any], rel: str, content: str) -> dict[str, Any]:
-        """Save an editor buffer into the task's working directory (Files-tab editing)."""
-        wd = self._wd(task)
+    def write_workfile(self, task: dict[str, Any], rel: str, content: str, root: str = "") -> dict[str, Any]:
+        """Save an editor buffer into one of the task's workspace folders (Files-tab editing)."""
+        info, wd = self._root_for(task, root)
         if not rel:
             raise ValueError("path is required")
         target = ensure_within(wd, Path(rel))
@@ -1172,29 +1394,42 @@ class Runtime:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         self.emit_files_changed(task["id"])
-        return {"path": self._rel(wd, target), "size": len(data)}
+        return {"path": self._rel(wd, target), "root": info["name"], "size": len(data)}
 
     # --- project search (Ctrl+Shift+F) + quick-open index (Ctrl+Shift+P) ---
+    def _walk_root(self, base: Path):
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS)
+            yield Path(dirpath), sorted(filenames)
+
     def list_files(self, task: dict[str, Any], limit: int = 20_000) -> dict[str, Any]:
-        wd = self._wd(task)
+        roots = self.workspace(task)
         out: list[str] = []
         truncated = False
-        for dirpath, dirnames, filenames in os.walk(wd):
-            dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS)
-            for fn in sorted(filenames):
-                p = Path(dirpath) / fn
-                try:
-                    if p.is_symlink():
+        for i, r in enumerate(roots):
+            base = Path(r["path"])
+            prefix = "" if i == 0 else r["name"] + "/"
+            for dirpath, filenames in self._walk_root(base):
+                for fn in filenames:
+                    p = Path(dirpath) / fn
+                    try:
+                        if p.is_symlink():
+                            continue
+                    except OSError:
                         continue
-                except OSError:
-                    continue
-                out.append(p.relative_to(wd).as_posix())
-                if len(out) >= limit:
-                    truncated = True
+                    out.append(prefix + p.relative_to(base).as_posix())
+                    if len(out) >= limit:
+                        truncated = True
+                        break
+                if truncated:
                     break
             if truncated:
                 break
-        return {"files": out, "truncated": truncated}
+        return {
+            "files": out,
+            "truncated": truncated,
+            "roots": [{"name": r["name"], "path": r["path"], "primary": r["primary"]} for r in roots],
+        }
 
     def search_text(
         self,
@@ -1207,10 +1442,9 @@ class Runtime:
         max_results: int = 200,
         max_files: int = 4000,
     ) -> dict[str, Any]:
-        """Search text across the working directory, grouped by file."""
-        wd = self._wd(task)
-        q = query or ""
+        """Search text across every workspace folder, grouped by file (extra roots prefixed ``name/``)."""
         result: dict[str, Any] = {"query": query, "files": [], "total": 0, "truncated": False}
+        q = query or ""
         if not q.strip():
             return result
         if regex:
@@ -1227,53 +1461,176 @@ class Runtime:
         plain_ok = not regex and not whole_word
         scanned = 0
         done = False
-        for dirpath, dirnames, filenames in os.walk(wd):
-            dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS)
-            for fn in sorted(filenames):
-                p = Path(dirpath) / fn
-                try:
-                    if p.is_symlink():
+        for ri, root in enumerate(self.workspace(task)):
+            base = Path(root["path"])
+            prefix = "" if ri == 0 else root["name"] + "/"
+            for dirpath, filenames in self._walk_root(base):
+                for fn in filenames:
+                    p = Path(dirpath) / fn
+                    try:
+                        if p.is_symlink():
+                            continue
+                        st = p.stat()
+                    except OSError:
                         continue
-                    st = p.stat()
-                except OSError:
-                    continue
-                if st.st_size > SEARCH_MAX_FILE_BYTES:
-                    continue
-                scanned += 1
-                if scanned > max_files:
-                    result["truncated"] = True
-                    done = True
-                    break
-                try:
-                    raw = p.read_bytes()
-                except OSError:
-                    continue
-                if b"\x00" in raw[:8192]:
-                    continue
-                text = raw.decode("utf-8", errors="replace")
-                if plain_ok and needle not in (text if case_sensitive else text.lower()):
-                    continue
-                matches: list[dict[str, Any]] = []
-                for lineno, line in enumerate(text.splitlines(), start=1):
-                    mo = rx.search(line)
-                    if mo is None:
+                    if st.st_size > SEARCH_MAX_FILE_BYTES:
                         continue
-                    snippet = line.strip()
-                    if len(snippet) > 260:
-                        snippet = snippet[:260] + "…"
-                    matches.append({"line": lineno, "col": mo.start() + 1, "text": snippet})
-                    result["total"] += 1
-                    if result["total"] >= max_results:
+                    scanned += 1
+                    if scanned > max_files:
                         result["truncated"] = True
                         done = True
                         break
-                if matches:
-                    result["files"].append({"path": p.relative_to(wd).as_posix(), "matches": matches})
+                    try:
+                        raw = p.read_bytes()
+                    except OSError:
+                        continue
+                    if b"\x00" in raw[:8192]:
+                        continue
+                    text = raw.decode("utf-8", errors="replace")
+                    if plain_ok and needle not in (text if case_sensitive else text.lower()):
+                        continue
+                    matches: list[dict[str, Any]] = []
+                    for lineno, line in enumerate(text.splitlines(), start=1):
+                        mo = rx.search(line)
+                        if mo is None:
+                            continue
+                        snippet = line.strip()
+                        if len(snippet) > 260:
+                            snippet = snippet[:260] + "…"
+                        matches.append({"line": lineno, "col": mo.start() + 1, "text": snippet})
+                        result["total"] += 1
+                        if result["total"] >= max_results:
+                            result["truncated"] = True
+                            done = True
+                            break
+                    if matches:
+                        result["files"].append({"path": prefix + p.relative_to(base).as_posix(), "root": root["name"], "matches": matches})
+                    if done:
+                        break
                 if done:
                     break
             if done:
                 break
         return result
+
+    # --- @references: symbols + context expansion --------------------------
+    def _split_root_path(self, task: dict[str, Any], spec: str) -> tuple[dict[str, Any], Path, Path, str]:
+        """Resolve ``path`` or ``rootName/path`` -> (root info, root base, absolute target, rel)."""
+        roots = self.workspace(task)
+        if not roots:
+            raise ValueError("this conversation has no workspace")
+        primary = roots[0]
+        spec = (spec or "").replace("\\", "/").lstrip("/")
+        for r in roots[1:]:
+            if spec == r["name"] or spec.startswith(r["name"] + "/"):
+                base = Path(r["path"]).resolve()
+                rel = spec[len(r["name"]):].lstrip("/")
+                target = ensure_within(base, Path(rel or "."))
+                return r, base, target, rel
+        base = Path(primary["path"]).resolve()
+        target = ensure_within(base, Path(spec or "."))
+        return primary, base, target, spec
+
+    def symbols(self, task: dict[str, Any], q: str = "", file: str = "", limit: int = 60) -> dict[str, Any]:
+        """Function/class/type index across the workspace (filtered by ``q``), optionally one file."""
+        roots = self.workspace(task)
+        out: list[dict[str, Any]] = []
+        query = (q or "").strip().lower()
+
+        def scan(path: Path, display: str, root_name: str) -> None:
+            if len(out) >= limit:
+                return
+            try:
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > SEARCH_MAX_FILE_BYTES:
+                    return
+                raw = path.read_bytes()
+            except OSError:
+                return
+            if b"\x00" in raw[:8192]:
+                return
+            text = raw.decode("utf-8", errors="replace")
+            for sym in extract_symbols(text, display, limit=400):
+                if query and query not in sym["name"].lower():
+                    continue
+                out.append({"path": display, "root": root_name, "name": sym["name"], "kind": sym["kind"], "line": sym["line"]})
+                if len(out) >= limit:
+                    return
+
+        if file:
+            info, _base, target, rel = self._split_root_path(task, file)
+            display = ("" if info.get("primary") else info["name"] + "/") + rel
+            scan(target, display, info["name"])
+            return {"symbols": out}
+        scanned = 0
+        for ri, r in enumerate(roots):
+            base = Path(r["path"])
+            prefix = "" if ri == 0 else r["name"] + "/"
+            for dirpath, filenames in self._walk_root(base):
+                for fn in filenames:
+                    if fn.startswith("."):
+                        continue
+                    p = Path(dirpath) / fn
+                    scanned += 1
+                    if scanned > 1500 or len(out) >= limit:
+                        break
+                    scan(p, prefix + p.relative_to(base).as_posix(), r["name"])
+                if scanned > 1500 or len(out) >= limit:
+                    break
+            if len(out) >= limit:
+                break
+        return {"symbols": out}
+
+    def expand_references(self, task: dict[str, Any], text: str, *, max_refs: int = 8, per_ref_chars: int = 12_000, total_chars: int = 48_000) -> tuple[str, list[dict[str, Any]]]:
+        """Expand `@path` / `@path#symbol` tokens into a <referenced-context> block appended to the message."""
+        refs = parse_refs(text)
+        if not refs or not self.workspace(task):
+            return text, []
+        blocks: list[str] = []
+        metas: list[dict[str, Any]] = []
+        budget = total_chars
+        for ref in refs[:max_refs]:
+            if budget <= 0:
+                break
+            try:
+                info, _base, target, rel = self._split_root_path(task, ref["path"])
+            except ValueError:
+                continue
+            if not target.is_file():
+                continue
+            try:
+                raw = target.read_bytes()[:SEARCH_MAX_FILE_BYTES]
+            except OSError:
+                continue
+            if b"\x00" in raw[:8192]:
+                continue
+            content_text = raw.decode("utf-8", errors="replace")
+            display = ("" if info.get("primary") else info["name"] + "/") + rel
+            ext = Path(rel).suffix.lstrip(".").lower() or "text"
+            sym = ref.get("symbol") or ""
+            line_no: int | None = None
+            if sym:
+                rng = find_symbol_block(content_text, sym, rel)
+                if rng is None:
+                    metas.append({"path": display, "root": info["name"], "symbol": sym, "line": None, "missing": True})
+                    continue
+                start, end = rng
+                line_no = start
+                lines = content_text.splitlines()[start - 1 : end]
+                body = "\n".join(lines)
+                header = f"@{display}#{sym} (lines {start}-{end})"
+            else:
+                body = content_text
+                header = f"@{display}"
+            if len(body) > per_ref_chars:
+                body = body[:per_ref_chars] + f"\n... [truncated at {per_ref_chars} chars — read the file with read_file for more]"
+            if len(body) > budget:
+                body = body[:budget] + "\n... [truncated]"
+            budget -= len(body)
+            blocks.append(f"{header}\n```{ext}\n{body}\n```")
+            metas.append({"path": display, "root": info["name"], "symbol": sym or None, "line": line_no})
+        if not blocks:
+            return text, metas
+        return text + "\n\n<referenced-context>\n" + "\n\n".join(blocks) + "\n</referenced-context>", metas
 
     # --- review helpers --------------------------------------------------
     def review_status(self, path: str) -> dict[str, Any]:

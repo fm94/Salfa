@@ -8,7 +8,7 @@ from typing import Any
 from ..agents import Agent
 from ..config import Settings
 from ..providers.base import ChatRequest
-from ..tools.schemas import tools_for_agent
+from ..tools.schemas import tools_for_task
 from ..util import estimate_messages_tokens, estimate_tokens
 
 
@@ -32,6 +32,15 @@ def to_wire_internal(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def task_tools(task: dict[str, Any], agent: Agent) -> list[dict[str, Any]]:
+    """Tool schemas for this task: none for quick chats, + workflow tool when a workflow is bound."""
+    return tools_for_task(
+        agent,
+        kind=str(task.get("kind") or "task"),
+        workflow_active=bool(task.get("workflow_id")),
+    )
+
+
 def build_chat_request(
     *,
     task: dict[str, Any],
@@ -43,7 +52,7 @@ def build_chat_request(
 ) -> ChatRequest:
     """Assemble one model call. Deterministic: same inputs → identical request."""
     if tools is None:
-        tools = tools_for_agent(agent) if purpose == "main" else []
+        tools = task_tools(task, agent) if purpose == "main" else []
     return ChatRequest(
         system=system if system is not None else (task.get("system_prompt") or ""),
         messages=to_wire_internal(messages),
@@ -59,7 +68,7 @@ def estimate_prompt_tokens(task: dict[str, Any], agent: Agent, messages: list[di
     total = estimate_tokens(task.get("system_prompt") or "")
     total += estimate_messages_tokens(messages)
     try:
-        total += estimate_tokens(json.dumps(tools_for_agent(agent), ensure_ascii=False))
+        total += estimate_tokens(json.dumps(task_tools(task, agent), ensure_ascii=False))
     except (TypeError, ValueError):
         pass
     return total

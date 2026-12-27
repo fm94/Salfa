@@ -14,8 +14,12 @@ CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   title_source TEXT NOT NULL DEFAULT 'auto',
+  kind TEXT NOT NULL DEFAULT 'task',
   agent_id TEXT NOT NULL DEFAULT 'default',
   workdir TEXT NOT NULL,
+  extra_dirs TEXT,
+  workflow_id TEXT,
+  workflow_state TEXT,
   provider_id TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
   reasoning_effort TEXT,
@@ -137,7 +141,7 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 """
 
-_TASK_JSON_FIELDS = ("baseline", "last_usage")
+_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow_state")
 _MESSAGE_JSON_FIELDS = ("tool_calls", "meta", "usage")
 
 
@@ -165,8 +169,16 @@ class Database:
             self._conn.executescript(SCHEMA)
             # lightweight in-place migration for databases created before a column existed
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(tasks)").fetchall()}
-            if "learned" not in cols:
-                self._conn.execute("ALTER TABLE tasks ADD COLUMN learned INTEGER NOT NULL DEFAULT 0")
+            migrations = {
+                "learned": "ALTER TABLE tasks ADD COLUMN learned INTEGER NOT NULL DEFAULT 0",
+                "kind": "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'",
+                "extra_dirs": "ALTER TABLE tasks ADD COLUMN extra_dirs TEXT",
+                "workflow_id": "ALTER TABLE tasks ADD COLUMN workflow_id TEXT",
+                "workflow_state": "ALTER TABLE tasks ADD COLUMN workflow_state TEXT",
+            }
+            for col, ddl in migrations.items():
+                if col not in cols:
+                    self._conn.execute(ddl)
 
     def close(self) -> None:
         with self._lock:
@@ -192,8 +204,12 @@ class Database:
             "id": fields.pop("id", None) or new_id("task"),
             "title": fields.pop("title", "New task"),
             "title_source": fields.pop("title_source", "auto"),
+            "kind": fields.pop("kind", "task"),
             "agent_id": fields.pop("agent_id", "default"),
             "workdir": fields.pop("workdir", ""),
+            "extra_dirs": dumps(fields.pop("extra_dirs", None) or []),
+            "workflow_id": fields.pop("workflow_id", None),
+            "workflow_state": dumps(fields.pop("workflow_state", None) or {}),
             "provider_id": fields.pop("provider_id", ""),
             "model": fields.pop("model", ""),
             "reasoning_effort": fields.pop("reasoning_effort", None),
