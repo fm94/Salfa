@@ -35,9 +35,6 @@
 .msg__col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .msg__tool { display: flex; flex-direction: column; gap: 8px; }
 .msg__assistant-meta { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; padding-top: 2px; }
-.meta-cache.good { color: var(--green); }
-.meta-cache.warn { color: var(--amber); }
-.meta-cache.bad { color: var(--red); }
 
 .caret {
   display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;

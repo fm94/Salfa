@@ -220,7 +220,7 @@ class MCPServerSettings(_Model):
 # UI + server
 # ---------------------------------------------------------------------------
 
-DEFAULT_STATUS_ITEMS = ["status", "model", "context", "tokens", "cache", "cost", "latency", "backend"]
+DEFAULT_STATUS_ITEMS = ["status", "model", "context", "tokens", "cache", "cache_state", "cost", "latency", "backend"]
 
 
 class UISettings(_Model):
@@ -283,6 +283,8 @@ class Settings(_Model):
 ZDR_HEADER = "x-cmd-zdr"
 ZDR_HEADER_VALUE = "1"
 MIGRATION_COMMANDCODE_ZDR = "commandcode-zdr"
+# Adds the `cache_state` (cold / hot) segment right after `cache` to existing status bars.
+MIGRATION_CACHE_STATE_SEGMENT = "cache-state-segment"
 
 
 def is_commandcode_provider(provider_id: str, base_url: str | None) -> bool:
@@ -356,6 +358,13 @@ class SettingsManager:
         """Apply one-shot migrations to an existing config. Returns True when it changed."""
         done = set(self.settings.migrations or [])
         changed = False
+        if MIGRATION_CACHE_STATE_SEGMENT not in done:
+            bar = list(self.settings.ui.status_bar or [])
+            if "cache" in bar and "cache_state" not in bar:
+                bar.insert(bar.index("cache") + 1, "cache_state")
+                self.settings.ui.status_bar = bar
+            self.settings.migrations = [*self.settings.migrations, MIGRATION_CACHE_STATE_SEGMENT]
+            changed = True
         if MIGRATION_COMMANDCODE_ZDR not in done:
             for pid, prov in self.settings.providers.items():
                 if not is_commandcode_provider(pid, prov.base_url):

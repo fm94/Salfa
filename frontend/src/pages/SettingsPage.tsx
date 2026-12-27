@@ -709,7 +709,7 @@ function AppearanceSection() {
           </div>
         </div>
       </SectionCard>
-      <SectionCard title="Status bar" description="Pick the segments shown along the bottom. Token totals, cache hit rate, context meter, cost and latency are per task.">
+      <SectionCard title="Status bar" description="Pick the segments shown along the bottom. Token totals, cache hit rate, cold/hot cache state, context meter, cost and latency are per task.">
         <div className="status-items">
           {STATUS_ITEMS.map((it) => {
             const on = (ui.status_bar || []).includes(it.id);

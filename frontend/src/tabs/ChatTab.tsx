@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
-import { cls, clockTime, fmtCost, fmtPercent, fmtTokens, shortModel } from '../lib/format';
+import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
 import { useStore, type DetailState } from '../lib/store';
 import type { Approval, Message, Question, Task, ToolCall } from '../lib/types';
 import { ApprovalCard } from './chat/ApprovalCard';
@@ -158,13 +158,11 @@ function UserMessage({ msg }: { msg: Message }) {
 function AssistantMeta({ msg }: { msg: Message }) {
   const u = msg.usage;
   if (!u) return null;
-  const cache = u.input_tokens ? (u.cached_tokens || 0) / u.input_tokens : 0;
   return (
     <div className="msg__assistant-meta">
       <span>{shortModel((msg.meta && msg.meta.model) || '')}</span>
       <span>↑ {fmtTokens(u.input_tokens)}</span>
       <span>↓ {fmtTokens(u.output_tokens)}</span>
-      {u.input_tokens > 0 && <span className={cls('meta-cache', cache >= 0.9 ? 'good' : cache >= 0.6 ? 'warn' : 'bad')}>cache {fmtPercent(cache, 0)}</span>}
       {typeof u.cost_usd === 'number' && u.cost_usd > 0 && <span data-testid="msg-cost" title={`Cost of this call: ${u.cost_source === 'provider' ? 'reported by the provider' : u.cost_source === 'catalog' ? 'estimated from the provider\u2019s model catalog' : 'estimated from model pricing'}`}>{fmtCost(u.cost_usd)}</span>}
       {u.latency_ms ? <span>{(u.latency_ms / 1000).toFixed(1)}s</span> : null}
     </div>

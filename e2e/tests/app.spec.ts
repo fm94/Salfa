@@ -218,6 +218,12 @@ test('appearance settings apply instantly', async ({ page }) => {
   await expect(page.getByTestId('status-item-cost')).not.toHaveClass(/is-on/);
   await page.getByTestId('status-item-cost').click();
   await expect(page.getByTestId('status-item-cost')).toHaveClass(/is-on/);
+  // the cold/hot cache-state segment is on by default and togglable like the others
+  await expect(page.getByTestId('status-item-cache_state')).toHaveClass(/is-on/);
+  await page.getByTestId('status-item-cache_state').click();
+  await expect(page.getByTestId('status-item-cache_state')).not.toHaveClass(/is-on/);
+  await page.getByTestId('status-item-cache_state').click();
+  await expect(page.getByTestId('status-item-cache_state')).toHaveClass(/is-on/);
 });
 
 test('files tab: edit a file and save with Ctrl+S', async ({ page }) => {
@@ -335,6 +341,16 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
   // the session cost is shown in the status bar (from provider-reported cost or model pricing)
   await expect(page.getByTestId('sb-cost')).toBeVisible();
   await expect(page.getByTestId('sb-cost')).toContainText('$');
+  // per-answer meta no longer repeats the cache percentage (the status bar has the cache info)
+  await expect(page.locator('.msg__assistant-meta').last()).not.toContainText('cache');
+  // status bar cache-state flag: cold after the first (uncached) answer …
+  await expect(page.getByTestId('sb-cache-state')).toHaveAttribute('data-state', 'cold');
+  await expect(page.getByTestId('sb-cache-state')).toContainText('cache cold');
+  // … and hot once a follow-up reuses the cached prefix
+  await send(page, 'tell me more');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: tell me more');
+  await expect(page.getByTestId('sb-cache-state')).toHaveAttribute('data-state', 'hot');
+  await expect(page.getByTestId('sb-cache-state')).toContainText('cache hot');
 });
 
 test('context injection settings can be toggled and persisted', async ({ page }) => {

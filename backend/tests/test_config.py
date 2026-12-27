@@ -155,3 +155,47 @@ def test_token_is_stable(home: Path):
     t1 = sm.token()
     assert len(t1) > 20
     assert sm.token() == t1
+
+
+def test_default_status_bar_has_cache_state_after_cache(home: Path):
+    paths = Paths(home=home).ensure()
+    sm = SettingsManager(paths)
+    sm.load()
+    bar = sm.settings.ui.status_bar
+    assert "cache_state" in bar
+    assert bar.index("cache_state") == bar.index("cache") + 1
+
+
+def test_cache_state_segment_migration_adds_once_and_respects_removal(home: Path):
+    from salfa.config import MIGRATION_CACHE_STATE_SEGMENT
+
+    paths = Paths(home=home).ensure()
+    paths.config.write_text(
+        yaml.safe_dump({
+            "migrations": ["commandcode-zdr"],
+            "ui": {"status_bar": ["status", "model", "cache", "cost", "latency"]},
+        }),
+        encoding="utf-8",
+    )
+    sm = SettingsManager(paths)
+    sm.load()
+    assert sm.settings.ui.status_bar == ["status", "model", "cache", "cache_state", "cost", "latency"]
+    assert MIGRATION_CACHE_STATE_SEGMENT in sm.settings.migrations
+    # one-shot: removing the segment afterwards is respected on the next load
+    sm.settings.ui.status_bar = ["status", "model", "cache", "cost"]
+    sm.save()
+    sm2 = SettingsManager(paths)
+    sm2.load()
+    assert sm2.settings.ui.status_bar == ["status", "model", "cache", "cost"]
+
+
+def test_cache_state_migration_skips_bars_without_cache_segment(home: Path):
+    paths = Paths(home=home).ensure()
+    paths.config.write_text(
+        yaml.safe_dump({"migrations": ["commandcode-zdr"], "ui": {"status_bar": ["status", "tokens"]}}),
+        encoding="utf-8",
+    )
+    sm = SettingsManager(paths)
+    sm.load()
+    assert sm.settings.ui.status_bar == ["status", "tokens"]
+    assert "cache-state-segment" in sm.settings.migrations

@@ -155,6 +155,12 @@
 .sb-cache.good { color: var(--green); }
 .sb-cache.warn { color: var(--amber); }
 .sb-cache.bad { color: var(--red); }
+.sb-cstate { font-variant-numeric: tabular-nums; }
+.sb-cstate--hot { color: var(--amber); }
+.sb-cstate--hot svg { color: var(--amber); }
+.sb-cstate--cold { color: var(--blue); }
+.sb-cstate--cold svg { color: var(--blue); }
+.sb-cstate--unknown { color: var(--text-3); }
 .meter {
   width: 76px; height: 5px; border-radius: 4px; background: var(--panel-3); overflow: hidden; flex: none;
 }

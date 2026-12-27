@@ -1,7 +1,7 @@
 /* Bottom status bar — configurable segments (Settings → Appearance → Status bar). */
 
 import type { ReactElement } from 'react';
-import { ArrowDown, ArrowUp, Coins, Cpu, Gauge, Hash, Server, Timer, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Server, Snowflake, Timer, Zap } from 'lucide-react';
 import { useStore, useActiveTask } from '../lib/store';
 import { cls, fmtCost, fmtNumber, fmtPercent, fmtTokens, shortModel, statusLabel } from '../lib/format';
 import { getApiBase } from '../lib/api';
@@ -12,6 +12,7 @@ export const STATUS_ITEMS: { id: string; label: string }[] = [
   { id: 'context', label: 'Context usage' },
   { id: 'tokens', label: 'Tokens in / out' },
   { id: 'cache', label: 'Cache hit rate' },
+  { id: 'cache_state', label: 'Cache state (cold / hot)' },
   { id: 'cost', label: 'Session cost' },
   { id: 'latency', label: 'Latency / speed' },
   { id: 'backend', label: 'Backend' },
@@ -37,7 +38,7 @@ export function StatusBar() {
   const settings = useStore((s) => s.settings);
   const meta = useStore((s) => s.meta);
   const wsOpen = useStore((s) => s.wsOpen);
-  const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'model', 'context', 'tokens', 'cache', 'cost', 'latency', 'backend'];
+  const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency', 'backend'];
 
   const host = (() => {
     try {
@@ -68,6 +69,11 @@ export function StatusBar() {
   const last = task.last_usage;
   const cacheRate = task.tokens_in > 0 ? task.tokens_cached / task.tokens_in : 0;
   const turnCache = last && last.input_tokens ? (last.cached_tokens || 0) / last.input_tokens : 0;
+  // Cold / hot of the conversation's last model call: hot = some of the prompt was served from
+  // the provider's prefix cache; cold = nothing was cached yet (first turn, prompt changed, or
+  // the provider didn't reuse it); unknown = no call yet.
+  const lastCached = last?.cached_tokens || 0;
+  const cacheState: 'hot' | 'cold' | 'unknown' = !last || !last.input_tokens ? 'unknown' : lastCached > 0 ? 'hot' : 'cold';
   const latency = last?.latency_ms || 0;
   const tps = latency > 0 && last?.output_tokens ? Math.round((last.output_tokens / latency) * 1000) : 0;
   const statusTone = task.status === 'running' ? 'running' : task.status === 'awaiting_approval' || task.status === 'awaiting_input' ? 'awaiting' : task.status === 'error' ? 'error' : '';
@@ -103,6 +109,22 @@ export function StatusBar() {
       <span key="cache" className={cls('sb-item sb-cache', cacheClass(cacheRate))} title={`Cache hit rate this session: ${fmtPercent(cacheRate, 1)} (${fmtNumber(task.tokens_cached)} cached of ${fmtNumber(task.tokens_in)} input tokens). Last turn: ${fmtPercent(turnCache, 1)}.\n\nProviders only cache prompts above a minimum size (a few hundred tokens) and report cached tokens only when they support prompt caching — short conversations can legitimately show 0% until the prefix grows. Regular tasks with a frozen prompt epoch typically hit 90%+ from the second turn on.`} data-testid="sb-cache">
         <Zap size={12} />
         <span>cache {fmtPercent(cacheRate, 0)}</span>
+      </span>
+    ),
+    cache_state: (
+      <span
+        key="cache_state" data-testid="sb-cache-state" data-state={cacheState}
+        className={cls('sb-item sb-cstate', `sb-cstate--${cacheState}`)}
+        title={
+          cacheState === 'hot'
+            ? `Cache hot — the last call reused ${fmtPercent(turnCache, 1)} of its prompt from the provider's prompt cache (${fmtNumber(lastCached)} of ${fmtNumber(last?.input_tokens || 0)} input tokens). The prefix is cached, so the next turn should hit it again.`
+            : cacheState === 'cold'
+              ? `Cache cold — the last call had no cached prefix (0 of ${fmtNumber(last?.input_tokens || 0)} input tokens served from cache): first turn, prompt changed (new epoch / tools), or the provider did not reuse the cache. Now that this prompt is cached, the next turn usually turns hot.`
+              : 'Cache state — no model call in this conversation yet. The first answer starts cold; follow-up turns can hit the cached prefix and show hot.'
+        }
+      >
+        {cacheState === 'hot' ? <Flame size={12} /> : <Snowflake size={12} />}
+        <span>cache {cacheState}</span>
       </span>
     ),
     cost: (
