@@ -16,6 +16,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Changes tab** — every file the agent touches is diffed against the task's start state (git baseline or snapshot for plain folders). Accept or reject **individual hunks** or whole files; rejected hunks are reverted on disk.
 - **Review tab (SourceTree-style)** — pick any repo folder; see the working copy, compare two branches, browse stashes and commit history, click any file for its diff.
 - **Files tab — editor and search** — directory tree + CodeMirror 6 editor with VS Code–style syntax colours. Text files are **editable** (`Ctrl+S` saves straight to disk, unsaved badge, discard/reload, warning if the file changes on disk underneath you); changed files open in diff mode. **In-file find** (`Ctrl+F`, with replace and match-case/regex/word options), **project-wide text search** (`Ctrl+Shift+F`, case/word/regex toggles, results grouped by file, click to jump to the line) and **quick open** (`Ctrl+Shift+P`, fuzzy file-name search, arrows + Enter) work like VS Code.
+- **Smooth streaming chat** — provider deltas are coalesced (~20 ms) and the live bubble reveals text at a steady pace: slow streams appear as they arrive, while a single big burst still types itself out (the reveal adapts to catch up in ~0.5 s and finishes seamlessly on the completed message). Markdown is rendered block-by-block while streaming (finished blocks are memoised, a code fence stays plain until it closes) so long answers stay fluid. **Thinking is shown in a small, collapsed “Thought” bar** above the answer — click to expand (smaller, dimmer text); `<think>…</think>` blocks inlined by gateways are split into the same reasoning channel, and reasoning-only phases show a “Thinking…” indicator.
 - **Quick chats** — a lightning-fast conversation with *only* a system prompt (editable in Settings → Context): no workspace, no tools, no memory, no skills, no AGENTS.md. Listed separately in the sidebar; doesn’t touch a project.
 - **Workspace folders (multi-root)** — add extra project folders to a task like a VS Code workspace; they are listed in the agent’s Location block, browsable in the Files tab (root switcher), searched by Ctrl+Shift+F and quick open, and referenceable with @mentions.
 - **@ references in chat** — type `@` in the composer to pick a file, then `#` to pick a function/class (`@src/math.js#sub`). Picks are fuzzy-filtered from the workspace index; on send the referenced file content (or the exact symbol block for `#symbol`) is appended to the message so the agent sees it — the UI shows compact ref chips instead of raw text.
@@ -194,13 +195,13 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ## Development
 
 ```bash
-# Backend tests (125)
+# Backend tests (129)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
 
-# End-to-end tests (22 Playwright specs; starts its own isolated backend + git fixture on :8792)
+# End-to-end tests (24 Playwright specs; starts its own isolated backend + git fixture on :8792)
 cd e2e && npm install && npx playwright test
 ```
 
@@ -224,6 +225,7 @@ backend/salfa/
 ├── agent/prompt.py                      system prompt builder with context-injection toggles, quick-chat prompt, workflow + custom sections
 ├── agent/refs.py                        @file / @file#symbol parsing, regex symbol index, block extraction
 ├── providers/copilot.py                 GitHub device flow, Copilot token exchange/cache, Copilot client, model list
+├── agent/think.py                       splits inline <think>…</think> blocks out of streamed content deltas
 ├── skills/assist.py                     skill-creator assistant (prompt, SKILL.md draft extraction, task-transcript seeding)
 ├── agents.py                            markdown agent profiles
 ├── providers/                           base, openai_compat, anthropic, mock, registry

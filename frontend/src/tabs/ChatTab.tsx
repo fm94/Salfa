@@ -11,6 +11,7 @@ import { Composer } from './chat/Composer';
 import { Markdown } from './chat/Markdown';
 import { QuestionCard } from './chat/QuestionCard';
 import { ToolCard } from './chat/ToolCard';
+import { useSmoothText } from './chat/useSmoothText';
 
 type Item =
   | { kind: 'user'; msg: Message }
@@ -30,21 +31,90 @@ function AssistantOrb({ pulse }: { pulse?: boolean }) {
 
 export function ReasoningBlock({ text, live, defaultOpen }: { text: string; live?: boolean; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(!!defaultOpen);
-  const firstLine = text.trim().split('\n').find((l) => l.trim()) || 'Reasoning';
+  const firstLine = text.trim().split('\n').find((l) => l.trim()) || '';
+  const tokens = Math.round(text.length / 4);
   return (
-    <div className={cls('reasoning', live && 'is-live')}>
-      <button type="button" className="reasoning__head" onClick={() => setOpen((o) => !o)}>
-        <Brain size={13} />
-        <span className="reasoning__label">{live && !text ? 'Thinking…' : open ? 'Reasoning' : firstLine.slice(0, 110)}</span>
-        <span className="reasoning__meta">{fmtTokens(text.length / 4)} tok</span>
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+    <div className={cls('reasoning', live && 'is-live', open && 'is-open')} data-testid="reasoning-block" data-open={open ? '1' : '0'} data-live={live ? '1' : '0'}>
+      <button
+        type="button" className="reasoning__head" aria-expanded={open} aria-label={open ? 'Hide thinking' : 'Show thinking'}
+        onClick={() => setOpen((o) => !o)} data-testid="reasoning-toggle"
+      >
+        <Brain size={12} className={cls(live && !text && 'spin-slow')} />
+        <span className="reasoning__label">
+          <span className="reasoning__tag">{live && !firstLine ? 'Thinking…' : live ? 'Thinking' : 'Thought'}</span>
+          {!open && firstLine ? <span className="reasoning__preview">{firstLine}</span> : null}
+        </span>
+        {tokens > 0 && <span className="reasoning__meta">{fmtTokens(tokens)} tok</span>}
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>
       {open && (
-        <div className="reasoning__body">
-          {text ? <span>{text}</span> : <span className="muted">Waiting for the model…</span>}
+        <div className="reasoning__body" data-testid="reasoning-body">
+          {text ? text : 'Waiting for the model…'}
           {live && <span className="caret" />}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Gateways sometimes inline thinking as `<think>…</think>` in content — show it as a reasoning block. */
+function splitInlineThink(content: string, reasoning?: string | null): { content: string; reasoning: string } {
+  const c = content || '';
+  const r = reasoning || '';
+  const m = /^\s*<(think|thinking)>([\s\S]*?)<\/\1>\s*/i.exec(c);
+  if (m) {
+    const merged = [m[2].trim(), r.trim()].filter(Boolean).join('\n\n');
+    return { content: c.slice(m[0].length), reasoning: merged };
+  }
+  return { content: c, reasoning: r };
+}
+
+/** The streaming assistant message: reasoning block (collapsed) + smoothly revealed markdown. */
+function LiveMessage({ streamId, text, reasoning, onGrow }: { streamId: string; text: string; reasoning: string; onGrow?: (streamId: string, revealed: number) => void }) {
+  const { text: shown, revealed, total } = useSmoothText(text, true);
+  const lastRef = useRef(-1);
+  useEffect(() => {
+    if (revealed !== lastRef.current) {
+      lastRef.current = revealed;
+      onGrow?.(streamId, revealed);
+    }
+  }, [revealed, streamId, onGrow]);
+  return (
+    <div className="msg msg--assistant is-live" data-testid="live-message" data-stream-id={streamId}>
+      <div className="msg__orb"><AssistantOrb pulse /></div>
+      <div className="msg__col">
+        {reasoning ? <ReasoningBlock text={reasoning} live /> : null}
+        {total > 0 ? (
+          <div className="live-text" data-testid="live-text" data-revealed={revealed} data-total={total}>
+            <Markdown text={shown} streaming />
+            <span className="caret" data-testid="live-caret" />
+          </div>
+        ) : (
+          <div className="thinking-line" data-testid="thinking-line">
+            <Brain size={14} className="spin-slow" /> Thinking<span className="dots"><i>.</i><i>.</i><i>.</i></span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Finishes a message whose live reveal had not caught up when the stream completed. */
+function FinishMessage({ text, startAt, onDone }: { text: string; startAt: number; onDone?: () => void }) {
+  const [finishing, setFinishing] = useState(startAt < text.length);
+  const { text: shown, revealed, total } = useSmoothText(text, finishing, Math.min(Math.max(0, startAt), text.length));
+  useEffect(() => {
+    if (finishing && revealed >= total) {
+      setFinishing(false);
+      onDone?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finishing, revealed, total]);
+  if (!finishing) return <Markdown text={text} />;
+  return (
+    <div className="live-text finish-text" data-testid="finish-text" data-revealed={revealed} data-total={total}>
+      <Markdown text={shown} streaming />
+      <span className="caret" />
     </div>
   );
 }
@@ -162,6 +232,14 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   const toast = useStore((s) => s.toast);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const atBottomRef = useRef(true);
+  atBottomRef.current = atBottom;
+  // how far the smooth reveal got for the live stream (handed over to the finished message)
+  const revealRef = useRef<{ streamId: string; revealed: number } | null>(null);
+  const liveStreamId = detail.live?.streamId || '';
+  useEffect(() => {
+    if (liveStreamId && revealRef.current?.streamId !== liveStreamId) revealRef.current = { streamId: liveStreamId, revealed: 0 };
+  }, [liveStreamId]);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
 
@@ -287,12 +365,21 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
             if (it.kind === 'assistant') {
               const m = it.msg;
               const interrupted = !!(m.meta && m.meta.interrupted);
+              const { content, reasoning } = splitInlineThink(m.content, m.reasoning);
               return (
                 <div key={`a-${m.seq}`} className="msg msg--assistant" data-testid="msg-assistant">
                   <div className="msg__orb"><AssistantOrb /></div>
                   <div className="msg__col">
-                    {m.reasoning ? <ReasoningBlock text={m.reasoning} /> : null}
-                    {m.content ? <Markdown text={m.content} /> : (!m.tool_calls?.length ? <div className="muted" style={{ fontSize: 12.5 }}>{interrupted ? '(interrupted)' : '(empty response)'}</div> : null)}
+                    {reasoning ? <ReasoningBlock text={reasoning} /> : null}
+                    {content ? (() => {
+                      const rev = revealRef.current;
+                      const sid = m.meta?.stream_id ? String(m.meta.stream_id) : '';
+                      const startAt = rev && sid && rev.streamId === sid ? rev.revealed : content.length;
+                      if (startAt < content.length) {
+                        return <FinishMessage text={content} startAt={startAt} onDone={() => { if (revealRef.current?.streamId === sid) revealRef.current = null; }} />;
+                      }
+                      return <Markdown text={content} />;
+                    })() : (!m.tool_calls?.length ? <div className="muted" style={{ fontSize: 12.5 }}>{interrupted ? '(interrupted)' : '(empty response)'}</div> : null)}
                     {interrupted && <span className="badge badge--amber">interrupted</span>}
                     {it.calls.map((c) => (
                       <div key={c.id} className="msg__tool">
@@ -308,18 +395,13 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
             }
             if (it.kind === 'live') {
               return (
-                <div key={`live-${it.streamId}`} className="msg msg--assistant is-live" data-testid="live-message">
-                  <div className="msg__orb"><AssistantOrb pulse /></div>
-                  <div className="msg__col">
-                    {it.reasoning ? <ReasoningBlock text={it.reasoning} live /> : null}
-                    {it.text ? (
-                      <Markdown text={it.text} />
-                    ) : (
-                      <div className="thinking-line"><Brain size={14} className="spin-slow" /> Thinking<span className="dots"><i>.</i><i>.</i><i>.</i></span></div>
-                    )}
-                    {it.text && <span className="caret" />}
-                  </div>
-                </div>
+                <LiveMessage
+                  key={`live-${it.streamId}`} streamId={it.streamId} text={it.text} reasoning={it.reasoning}
+                  onGrow={(sid, revealed) => {
+                    revealRef.current = { streamId: sid, revealed };
+                    if (atBottomRef.current) scrollToBottom();
+                  }}
+                />
               );
             }
             if (it.kind === 'error') {

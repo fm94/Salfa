@@ -523,3 +523,81 @@ test('phone layout: drawer navigation, quick chat and task view at 390px', async
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
 });
+
+
+test('assistant replies stream progressively and thinking is collapsed until expanded', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E streaming');
+
+  // 1) a real stream (mock:slow): the live bubble reveals the text progressively
+  await page.evaluate(() => {
+    (window as any).__live = [];
+    (window as any).__liveTimer = window.setInterval(() => {
+      const lt = document.querySelector('[data-testid="live-text"]') as HTMLElement | null;
+      (window as any).__live.push(lt ? Number(lt.dataset.revealed) : -1);
+    }, 20);
+  });
+  await send(page, 'mock:slow 1.5 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima');
+  const slowReply = page.getByTestId('msg-assistant').last();
+  await expect(slowReply).toContainText('juliet kilo lima', { timeout: 20_000 });
+  const liveSamples: number[] = await page.evaluate(() => {
+    window.clearInterval((window as any).__liveTimer);
+    return (window as any).__live;
+  });
+  const revealed = liveSamples.filter((n) => n >= 0);
+  const liveDistinct = new Set(revealed);
+  expect(revealed.length).toBeGreaterThan(3);
+  expect(liveDistinct.size).toBeGreaterThanOrEqual(3);
+  expect(Math.max(...revealed)).toBeGreaterThan(Math.min(...revealed));
+
+  // 2) a single-chunk burst (mock:burst): still revealed smoothly (live → finish handoff),
+  //    and the reasoning block arrives collapsed by default with a smaller font when opened
+  await page.evaluate(() => {
+    (window as any).__fin = [];
+    (window as any).__finTimer = window.setInterval(() => {
+      const ft = document.querySelector('[data-testid="finish-text"]') as HTMLElement | null;
+      const lt = document.querySelector('[data-testid="live-text"]') as HTMLElement | null;
+      const el = ft || lt;
+      (window as any).__fin.push(el ? Number(el.dataset.revealed) : -1);
+    }, 20);
+  });
+  const burstText = Array.from({ length: 12 }, (_, i) => `burst sentence number ${i + 1}`).join('. ') + '.';
+  await send(page, `mock:burst mock:reason ${burstText}`);
+  const last = page.getByTestId('msg-assistant').last();
+  await expect(last).toContainText('burst sentence number 12', { timeout: 20_000 });
+  const finSamples: number[] = await page.evaluate(() => {
+    window.clearInterval((window as any).__finTimer);
+    return (window as any).__fin;
+  });
+  const finVals = finSamples.filter((n) => n >= 0);
+  expect(new Set(finVals).size).toBeGreaterThanOrEqual(3);
+
+  const rb = last.getByTestId('reasoning-block');
+  await expect(rb).toHaveAttribute('data-open', '0');
+  await expect(rb.getByTestId('reasoning-body')).toHaveCount(0);
+  await rb.getByTestId('reasoning-toggle').click();
+  await expect(rb).toHaveAttribute('data-open', '1');
+  await expect(rb.getByTestId('reasoning-body')).toContainText('Thinking about the request.');
+  const fonts = await last.evaluate((el) => {
+    const body = el.querySelector('[data-testid="reasoning-body"]') as HTMLElement;
+    const md = el.querySelector('.md') as HTMLElement;
+    return { body: parseFloat(getComputedStyle(body).fontSize), md: parseFloat(getComputedStyle(md).fontSize) };
+  });
+  expect(fonts.body).toBeLessThan(fonts.md);
+  expect(fonts.body).toBeLessThanOrEqual(12);
+  await rb.getByTestId('reasoning-toggle').click();
+  await expect(rb).toHaveAttribute('data-open', '0');
+});
+
+test('gateway inline <think> blocks become a collapsed reasoning block', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E inline think');
+  await send(page, 'mock:inline hidden chain of thought | The visible answer.');
+  const last = page.getByTestId('msg-assistant').last();
+  await expect(last).toContainText('The visible answer.', { timeout: 20_000 });
+  await expect(last).not.toContainText('<think>');
+  const rb = last.getByTestId('reasoning-block');
+  await expect(rb).toHaveAttribute('data-open', '0');
+  await rb.getByTestId('reasoning-toggle').click();
+  await expect(rb.getByTestId('reasoning-body')).toContainText('hidden chain of thought');
+});

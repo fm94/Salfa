@@ -129,6 +129,54 @@ function insertMessage(messages: Message[], msg: Message): Message[] {
   return next;
 }
 
+/* ---- live text deltas -------------------------------------------------------
+   WebSocket frames can be tiny and frequent (or arrive in bursts). Buffer them here
+   and flush into the store at most every ~20 ms; the chat then smooths the reveal. */
+interface LiveChunk { streamId: string; text: string; reasoning: string }
+const pendingLive: Record<string, LiveChunk> = {};
+let liveFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushPendingLive(): void {
+  liveFlushTimer = null;
+  const ids = Object.keys(pendingLive);
+  if (!ids.length) return;
+  const batch: Record<string, LiveChunk> = {};
+  for (const id of ids) {
+    batch[id] = pendingLive[id];
+    delete pendingLive[id];
+  }
+  useStore.setState((s) => {
+    const details = { ...s.details };
+    let changed = false;
+    for (const id of ids) {
+      const d = details[id];
+      if (!d || !d.loaded) continue;
+      const b = batch[id];
+      let live = d.live;
+      if (!live || live.streamId !== b.streamId) live = { streamId: b.streamId, text: '', reasoning: '' };
+      details[id] = { ...d, live: { streamId: live.streamId, text: live.text + b.text, reasoning: live.reasoning + b.reasoning } };
+      changed = true;
+    }
+    return changed ? { details } : {};
+  });
+}
+
+function queueLiveDelta(tid: string, streamId: string, channel: string, delta: string): void {
+  const cur = pendingLive[tid] || (pendingLive[tid] = { streamId, text: '', reasoning: '' });
+  if (cur.streamId !== streamId) {
+    cur.streamId = streamId;
+    cur.text = '';
+    cur.reasoning = '';
+  }
+  if (channel === 'reasoning') cur.reasoning += delta;
+  else cur.text += delta;
+  if (liveFlushTimer == null) liveFlushTimer = setTimeout(flushPendingLive, 20);
+}
+
+function clearPendingLive(tid: string): void {
+  delete pendingLive[tid];
+}
+
 export const useStore = create<Store>((set, get) => ({
   booted: false,
   conn: 'booting',
@@ -298,6 +346,7 @@ export const useStore = create<Store>((set, get) => ({
   refreshDetail: async (id) => {
     try {
       const detail = await api.taskDetail(id);
+      if (detail.stream) clearPendingLive(id);
       set((s) => {
         const cur = s.details[id] || emptyDetail();
         let live = cur.live;
@@ -488,6 +537,8 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     case 'message.completed': {
       const msg = p.message as Message;
       if (!msg || !tid) break;
+      // the completed message carries the full text — drop any buffered deltas for this stream
+      clearPendingLive(tid);
       updateDetail(set, get, tid, (cur) => {
         let live = cur.live;
         if (msg.role === 'assistant' && live && p.stream_id && live.streamId === p.stream_id) live = null;
@@ -504,23 +555,18 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       if (!tid) break;
       const d = get().details[tid];
       if (!d || !d.loaded) break;
-      updateDetail(set, get, tid, (cur) => {
-        const streamId = String(p.stream_id || '');
-        let live = cur.live;
-        if (!live || live.streamId !== streamId) live = { streamId, text: '', reasoning: '' };
-        if (p.channel === 'reasoning') live = { ...live, reasoning: live.reasoning + String(p.delta || '') };
-        else live = { ...live, text: live.text + String(p.delta || '') };
-        return { ...cur, live };
-      });
+      queueLiveDelta(tid, String(p.stream_id || ''), String(p.channel || 'text'), String(p.delta || ''));
       break;
     }
     case 'run.started': {
       if (!tid) break;
+      clearPendingLive(tid);
       updateDetail(set, get, tid, (cur) => ({ ...cur, live: cur.live && cur.live.text === '' && cur.live.reasoning === '' ? cur.live : { streamId: String(p.stream_id || ''), text: '', reasoning: '' } }));
       break;
     }
     case 'run.finished': {
       if (!tid) break;
+      clearPendingLive(tid);
       const d = s.details[tid];
       if (d) {
         updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
