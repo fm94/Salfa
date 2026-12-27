@@ -88,8 +88,13 @@ def resolve_reasoning_mode(provider_type: str, model_id: str, setting: str = "au
     return "none"
 
 
-def normalize_openai_usage(u: dict[str, Any] | None) -> dict[str, int]:
-    """Normalize OpenAI/DeepSeek usage fields into one shape."""
+def normalize_openai_usage(u: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize OpenAI/DeepSeek/gateway usage fields into one shape.
+
+    When the gateway reports a USD cost in its usage object (OpenRouter-style ``cost`` /
+    ``total_cost`` / ``cost_usd`` or ``cost_details.upstream_inference_cost``) it is kept as
+    ``cost_usd`` so the runtime can prefer the provider's own number over pricing estimates.
+    """
     u = u or {}
     prompt = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
     completion = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
@@ -102,12 +107,58 @@ def normalize_openai_usage(u: dict[str, Any] | None) -> dict[str, int]:
     cdetails = u.get("completion_tokens_details")
     if isinstance(cdetails, dict):
         reasoning = int(cdetails.get("reasoning_tokens") or 0)
-    return {
+    out: dict[str, Any] = {
         "input_tokens": prompt,
         "cached_tokens": min(cached, prompt) if prompt else cached,
         "output_tokens": completion,
         "reasoning_tokens": reasoning,
     }
+    reported = reported_cost_usd(u)
+    if reported is not None:
+        out["cost_usd"] = reported
+    return out
+
+
+def reported_cost_usd(u: dict[str, Any] | None) -> float | None:
+    """USD cost reported by a gateway inside its usage object, if any."""
+    if not isinstance(u, dict):
+        return None
+    for key in ("cost", "total_cost", "cost_usd", "total_price"):
+        v = u.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            return float(v)
+    cd = u.get("cost_details")
+    if isinstance(cd, dict):
+        for key in ("upstream_inference_cost", "total_cost"):
+            v = cd.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+                return float(v)
+    return None
+
+
+# GitHub Copilot reports what each call cost as `copilot_usage.total_nano_aiu` (billionths of
+# an AI unit; 1 AIU = US$0.01), on the final chat-completions chunk beside `usage`.
+COPILOT_NANO_AIU_PER_USD = 1e11
+
+
+def copilot_cost_usd(total_nano_aiu: float) -> float:
+    return float(total_nano_aiu) / COPILOT_NANO_AIU_PER_USD
+
+
+def extract_copilot_cost(chunk: dict[str, Any] | None) -> float | None:
+    """USD cost from a Copilot stream chunk's ``copilot_usage.total_nano_aiu`` (if present)."""
+    if not isinstance(chunk, dict):
+        return None
+    cu = chunk.get("copilot_usage")
+    if not isinstance(cu, dict):
+        u = chunk.get("usage")
+        cu = u.get("copilot_usage") if isinstance(u, dict) else None
+    if not isinstance(cu, dict):
+        return None
+    v = cu.get("total_nano_aiu")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+        return copilot_cost_usd(v)
+    return None
 
 
 def empty_usage() -> dict[str, int]:

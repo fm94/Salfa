@@ -32,6 +32,7 @@ from .events import EventBus
 from .mcp.manager import MCPManager
 from .memory.store import MemoryStore
 from .paths import Paths
+from .pricing import PricingCatalog, catalog_provider_key
 from .providers.base import ProviderError, compute_cost, empty_usage
 from .providers.registry import get_client
 from .review import ReviewService
@@ -198,6 +199,7 @@ class TaskSession:
                 code="model_missing",
             )
         req = build_chat_request(task=task, agent=agent, messages=msgs, settings=settings)
+        rt.ensure_pricing_catalog(task)
         client = get_client(provider_cfg)
 
         stream_id = new_id("stream")
@@ -502,6 +504,8 @@ class Runtime:
         self.pending_questions: dict[str, asyncio.Future] = {}
         self._bg: set[asyncio.Task] = set()
         self._reflections: dict[str, asyncio.Task] = {}
+        # per-model pricing catalog (models.dev) for providers that report no per-request cost
+        self.pricing_catalog = PricingCatalog(self.paths.home / "cache" / "models_dev.json")
 
     @property
     def settings(self):
@@ -1113,7 +1117,26 @@ class Runtime:
                 i += 1
 
     def record_usage(self, task: dict[str, Any], usage: dict[str, int], *, purpose: str = "main", latency_ms: int | None = None, model: dict[str, Any] | None = None) -> None:
-        cost = compute_cost(model, usage)
+        # Cost: prefer what the provider itself reported for this request (Copilot's
+        # `copilot_usage.total_nano_aiu`, gateways returning usage.cost / total_cost), then
+        # the model's configured per-million pricing, else unknown (0).
+        reported = usage.get("cost_usd")
+        pricing = (model or {}).get("pricing") or {}
+        if isinstance(reported, (int, float)) and not isinstance(reported, bool):
+            cost = float(reported)
+            cost_source = "provider"
+        elif pricing:
+            cost = compute_cost(model, usage)
+            cost_source = "pricing"
+        else:
+            pid = task.get("provider_id") or ""
+            cat_pricing = self.pricing_catalog.pricing_for(pid, self.sm.get_provider_config(pid), task.get("model") or "")
+            if cat_pricing:
+                cost = compute_cost({"pricing": cat_pricing}, usage)
+                cost_source = "catalog"
+            else:
+                cost = 0.0
+                cost_source = "unknown"
         self.db.log_usage(task["id"], purpose, task["provider_id"], task["model"], usage, latency_ms, cost)
         if purpose != "main":
             return
@@ -1126,6 +1149,7 @@ class Runtime:
             **usage,
             "latency_ms": latency_ms,
             "cost_usd": round(cost, 6),
+            "cost_source": cost_source,
             "cache_rate": (usage.get("cached_tokens", 0) / usage["input_tokens"]) if usage.get("input_tokens") else 0.0,
         }
         updated = self.db.update_task(
@@ -1148,6 +1172,30 @@ class Runtime:
                 },
                 persist=False,
             )
+
+    # --- pricing catalog (cost estimates for providers without per-request cost) ---
+    def ensure_pricing_catalog(self, task: dict[str, Any]) -> None:
+        """Kick off a background models.dev refresh (24 h TTL) when a task needs rates.
+
+        Used for providers that don't report a per-request cost: CommandCode (its CLI prices
+        calls from the models.dev catalog) and as a Copilot fallback. An explicit ``pricing``
+        on the model spec in config.yaml always wins and skips the catalog. Nothing blocks
+        the turn — the refresh starts before the model request goes out — so if the cache is
+        missing the very first call may be recorded as unknown-cost until the refresh lands.
+        """
+        pid = task.get("provider_id") or ""
+        cfg = self.sm.get_provider_config(pid)
+        if cfg is None or catalog_provider_key(pid, cfg) is None:
+            return
+        model = cfg.model(task.get("model") or "")
+        if (model or {}).get("pricing"):
+            return
+        if self.pricing_catalog.stale():
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return  # sync caller/tests: nothing to refresh against
+            self._spawn(self.pricing_catalog.ensure_fresh())
 
     # --- debug capture (Debug tab) ---------------------------------------
     def debug_capture(self, task: dict[str, Any] | None, purpose: str = "main", *, provider_id: str = "", model: str = "", attempt: int = 1) -> dict[str, Any] | None:

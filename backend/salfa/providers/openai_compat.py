@@ -19,6 +19,7 @@ from .base import (
     capture_response,
     classify_http_error,
     empty_usage,
+    extract_copilot_cost,
     normalize_openai_usage,
 )
 
@@ -185,6 +186,9 @@ class OpenAICompatClient:
                             raise ProviderError(f"{self.cfg.name} stream error: {detail}", code="stream_error", detail=str(detail))
                         if isinstance(chunk.get("usage"), dict):
                             usage = normalize_openai_usage(chunk["usage"])
+                        copilot_cost = extract_copilot_cost(chunk)
+                        if copilot_cost is not None:
+                            usage = {**(usage or empty_usage()), "cost_usd": copilot_cost}
                         choices = chunk.get("choices") or []
                         if not choices:
                             continue
