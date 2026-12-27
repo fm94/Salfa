@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 181 tests, ~20 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 210 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -188,10 +188,21 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
 
 ## 6. Known pitfalls (learned the hard way)
 
-- **Mock provider branch order**: `[reflection]` / `[skill-creator]` system checks, then
-  `purpose == "title"`, then `last.role == "tool"`, then the `mock:` directives as `elif`s on
-  the last user message. A new directive placed *above* the tool-result check re-fires after
-  its own tool result and loops until the 100-step limit.
+- **Mock provider branch order**: `[reflection]` / `[compaction]` / `[skill-creator]` system
+  checks, then `purpose == "title"`, then `last.role == "tool"`, then the `mock:` directives as
+  `elif`s on the last user message. A new directive placed *above* the tool-result check
+  re-fires after its own tool result and loops until the step-budget wrap-up. Loop-test
+  directives that must survive a synthetic nudge (`mock:always_shell`, `mock:always_read`,
+  `mock:always_length`, `mock:always_empty`) are computed over *all* user messages in the
+  transcript (`shell_dirs`, `always_length`, …) because the newest user message becomes the
+  nudge text.
+- **Mock provider compaction**: a `[compaction]` marker in the system prompt makes the mock
+  return a valid template summary, so `compact_task` validation/retry paths are only exercised
+  by monkeypatching `aux_complete` in `tests/test_compact_v2.py`.
+- **Shell tests and approval**: in the `auto` mode used by the e2e server, every shell call
+  needs an approval click (verified in the `mock:verifyflow` spec), and the shell's PATH is the
+  server process env — use `python3 -m ...` instead of relying on the backend venv's pytest
+  binary in tests.
 - **`mock:workflow` gets the appended `<workflow-status>`**: split the message on
   `<workflow-status>` and take the first line for the summary.
 - **WorkflowTab reload races**: `workflows.updated` events reload the tab; keep the current

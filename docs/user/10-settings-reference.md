@@ -26,7 +26,7 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Approval mode | `agent.approval_mode` | `auto` | Manual (`ask`) / Auto / YOLO. Per-task override via the header pill. |
 | Sending while the agent works | `agent.send_mode` | `queue` | Queue (deliver after the turn) or Steer (inject at the next step). Toggle in the composer overrides per message. |
 | Reasoning effort default | `agent.reasoning_effort` | provider default | off / low / high / max for reasoning models. |
-| Max steps per turn | `agent.max_steps` | 100 | Model calls (with tool batches) before the run stops with an error. |
+| Max steps per turn | `agent.max_steps` | 100 | Model calls (with tool batches) per user turn. At ~80 % a progress checkpoint notice is appended to the tool output, and at the limit the agent gets one tool-free wrap-up step (short summary) — the run ends `idle`, not `error`. |
 
 ## Providers
 
@@ -52,7 +52,14 @@ reference.
 | Summary max tokens | `agent.compaction.summary_max_tokens` | 4 000 |
 | Max steps per turn | `agent.max_steps` | 100 |
 | Shell timeout (seconds) | `agent.shell.timeout_s` | 120 |
-| Max shell output (chars) | `agent.shell.max_output_chars` | 60 000 |
+| Max shell output (chars) | `agent.shell.max_output_chars` | 30 000 (head+tail; the full output is spilled to `<home>/cache/tool-output/<task>/`) |
+
+Config-file-only keys (no GUI field yet, edit `config.yaml` and restart):
+`agent.verify_nudge` (default `true`) — after editing code, a turn that ends without a passing
+test/lint/build run gets one reminder to verify before finishing. See
+[architecture 02](../architecture/02-agent-core.md) for the loop details and the other
+loop safeguards (parallel reads, repeated-call guardrail, truncated/empty-reply
+continuations, graceful step-budget wrap-up).
 
 ### Web access
 

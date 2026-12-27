@@ -18,10 +18,12 @@ MCP servers (managed on the **MCP servers** page).
 
 | Tool | What it does | Approval |
 | --- | --- | --- |
-| `shell` | Run a shell command in the working directory. Linux/macOS: `/bin/bash -lc` (falls back to `/bin/sh -lc`); Windows: `powershell -NoProfile -NonInteractive -Command`. Timeout `agent.shell.timeout_s` (default 120 s; the model may pass `timeout_ms` up to 600 000). Output is truncated head+tail to `agent.shell.max_output_chars` (default 60 000). | asks unless YOLO / allowed by rule |
-| `read_file` | Read a text file: `path` (relative to the working directory or absolute), `start_line`, `max_lines`. Line-numbered output. Refuses binary files and huge files with clear messages. | never asks |
+| `shell` | Run a shell command in the working directory (or `workdir`, which must stay inside the workspace). Linux/macOS: `/bin/bash -lc` (falls back to `/bin/sh -lc`); Windows: `powershell -NoProfile -NonInteractive -Command`. Timeout `agent.shell.timeout_s` (default 120 s; the model may pass `timeout_ms` up to 600 000); a timeout returns the partial output. Output is capped head+tail to `agent.shell.max_output_chars` (default 30 000) and the full text is spilled to `<home>/cache/tool-output/<task>/` and named in the note. Non-interactive env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `NO_COLOR=1`, …) prevent pager/prompt hangs. | asks unless YOLO / allowed by rule |
+| `read_file` | Read a text file page: `path`, `start_line`/`end_line` (aliases `offset`/`limit`; negative `offset` = tail). Numbered `N<TAB>content` output with a `lines a-b of total` header, ≤ 50 KiB / 2 000 lines per page and a `Continue reading with start_line: N` footer. Missing paths suggest close matches. | never asks |
 | `write_file` | Create or overwrite a file (`path`, `content`). Marks the file changed for the Changes tab. | asks (not in Auto/…: asks in Manual and Auto, not YOLO) unless allowed by rule |
-| `edit_file` | Apply a precise edit (`path`, `old_string`, `new_string`, `replace_all`). Reports a helpful error when `old_string` is missing or ambiguous. | asks unless allowed by rule |
+| `edit_file` | Apply a precise edit (`path`, `old_string`, `new_string`, `replace_all`). Tolerates CRLF files, typographic quotes, trailing-whitespace and pasted line-number prefixes; reports closest lines on a miss, names the line numbers when ambiguous, and treats an already-applied edit as a no-op. | asks unless allowed by rule |
+| `grep` | Search file contents (`pattern` regex or `literal: true`, optional `path`, `include` glob like `*.py` / `*.{ts,tsx}`, `case_sensitive`, `limit` ≤ 500). Skips `.git`, `node_modules`, `.venv`, build dirs; returns `file:` / `Line N: text` groups. | never asks |
+| `glob` | Find files by glob pattern (`**/*.py`, `*.md`; optional `path`, `limit` ≤ 500). Same skip list; returns sorted workdir-relative paths. | never asks |
 | `ask_user` | Ask you a question (`question`, optional `options`); the task pauses with a question card until you answer. | never asks |
 | `memory` | Add / replace / remove entries in `MEMORY.md` or `USER.md`, with budget enforcement. | never asks |
 | `skill_view` | Load a skill's `SKILL.md` (or a linked file) by name. | never asks |
@@ -33,6 +35,20 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
 `SALFA_SERVER_URL`, `SALFA_TOKEN` (for the CLI bridge) and puts `<home>/bin` on `PATH` (so
 `salfa` and any shims you drop there work). Each agent can turn built-ins off in its
 *Tools* list; a call to a disabled/unknown tool returns an explanatory error to the model.
+
+**Agent-loop behaviour the Tools page doesn't show** (see [architecture 02](../architecture/02-agent-core.md)):
+
+- **Parallel reads** — when the model asks for several read-only tools in one step
+  (`read_file`, `grep`, `glob`, `skill_view`, `web_search`, `web_extract`), they run
+  concurrently; writes, shell calls, approvals and questions stay sequential barriers.
+- **Tool-call repair** — common wrong names (`bash`, `read`, `edit`, …) and argument spellings
+  (`file_path`, `cmd`, `oldString`, string ints/bools) are translated before execution and the
+  result starts with a `<tool-repair>` note explaining what changed.
+- **Repeated-call guardrail** — an identical call that returns the same result 3 times gets a
+  warning note; the 4th identical attempt is skipped with “Not run again …”. Web tools are
+  capped at 50 calls per turn.
+- **Verify nudge** — after editing code, if the model ends its turn without a passing
+  test/lint/build command it gets one reminder to verify (`agent.verify_nudge`, default on).
 
 > Quick chats get **only the web tools** (`web_search` / `web_extract`, while **Web access**
 > is enabled): no shell, file tools, memory, skills or workflow tool. `workflow_complete` is
@@ -188,7 +204,7 @@ call is still a shell command, so the approval system applies as described above
 
 On the **Agents** page, each agent chooses:
 
-- **Tools** — which of the nine fixed built-ins it may call (default All). The two web tools
+- **Tools** — which of the eleven fixed built-ins it may call (default All). The two web tools
   are additionally gated by Settings → Agent & compaction → Web access.
 - **MCP servers** — which configured MCP servers are usable via `salfa tool call mcp.…`
   (default All).

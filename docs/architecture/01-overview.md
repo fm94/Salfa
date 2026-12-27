@@ -9,7 +9,7 @@
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`, `pricing.py`), Pydantic settings, and 181 backend tests + 33 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 210 backend tests + 35 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -26,7 +26,7 @@
 | Editor | **CodeMirror 6** (`@codemirror/*`, `@codemirror/search`) | `components/CodeView.tsx`. |
 | Markdown | **react-markdown** + `remark-gfm` + `rehype-highlight` | Streaming-aware in `tabs/chat/Markdown.tsx`. |
 | Icons | **lucide-react** | |
-| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (181), `e2e/` (33). |
+| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (210), `e2e/` (35). |
 
 No ORM, no state framework on the server, no build step for the backend.
 
@@ -70,7 +70,7 @@ backend/salfa/
 ├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
 ├── server/                    app.py (FastAPI app, WS, SPA), api.py (all REST handlers)
 ├── builtin_skills/            6 read-only SKILL.md packages
-└── tests → backend/tests/     181 pytest tests
+└── tests → backend/tests/     210 pytest tests
 frontend/src/
 ├── main.tsx, App.tsx          entry; app shell, mobile bar (← back on phones → home list), routing between home / task view / pages
 ├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts

@@ -79,9 +79,16 @@ database, config, frontend build, token and reports readable answers.
 - **“Context too large” / “maximum context length”** — Salfa compacts automatically and
   retries; if the model still refuses, press **Compact** in the header or start a new task,
   or lower *Keep recent tokens / Threshold* in Settings → Agent & compaction.
-- **Step limit reached (max steps)** — the run exceeded `agent.max_steps` (default 100). Split
+- **Step limit reached (max steps)** — a turn hit `agent.max_steps` (default 100). It no
+  longer shows an error: the agent gets a final wrap-up step without tools and the task ends
+  idle with a summary of what is done and what is left. Send “continue” to keep going, split
   the work into smaller requests, raise the limit, or bind a [workflow](06-workflows.md) to
-  keep the agent focused; then **Resume**.
+  keep the agent focused.
+- **The agent keeps ending right after editing without running tests** — the verify nudge
+  (`agent.verify_nudge`, on by default) usually catches this; if the model still skips tests,
+  mention the exact test command in your request. Verification detection covers pytest,
+  python -m unittest/compileall, npm/pnpm/yarn test|build|lint, cargo, go, make, tsc, eslint,
+  ruff, mypy and similar.
 - **A new task keeps its message as title (e.g. “Refactor the billing module to u…”)** — that
   is the fallback used when the title model returned no text (no aux model, provider error,
   or a reasoning reply that ran out of tokens twice). Check the `title` capture in the Debug

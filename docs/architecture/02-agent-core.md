@@ -18,11 +18,16 @@ TaskSession (per task)
  ├─ worker: asyncio.Task | None       the _main coroutine while a turn is running
  ├─ stop_requested: bool
  ├─ live: {stream_id, content, reasoning} | None   current stream snapshot (served in task detail)
- └─ steps_since_turn: int             model steps in the current user turn (max_steps)
+ ├─ steps_since_turn: int             model steps in the current user turn (max_steps)
+ ├─ no_tools: bool                    final wrap-up step built without tools
+ └─ per-turn ledgers                  _tool_stats (repeat guardrail), _edited_paths/_verify_ok_step
+                                      (verify nudge), _length_streak/_empty_streak (continuations),
+                                      _web_calls, _budget_warned, _verify_nudges
 ```
 
-Try it mentally against `backend/salfa/runtime.py`: `class TaskSession` starts at the
-`StepLimitExceeded` marker, `Runtime.send_message` / `stop_task` / `resume_task` /
+Try it mentally against `backend/salfa/runtime.py`: `class TaskSession` (just below the
+module-level agent-loop constants and nudge texts) holds the loop state; `Runtime.send_message`
+/ `stop_task` / `resume_task` /
 `resolve_approval` / `answer_question` / `promote_queued` are the public entry points.
 
 ## 1. Starting a turn: `Runtime.send_message`
@@ -56,14 +61,20 @@ try:
         _promote_steers()                       # pending steers → active messages at the tail
         last ← last_active_message()
         if last is None or (last.role == "assistant" and no tool_calls):
+            if _maybe_verify_nudge(last): continue   # unverified code edit → one reminder
             if not _promote_queued(): break     # nothing queued → turn finished
-            steps_since_turn ← 0; continue
+            _turn_started ← False; steps_since_turn ← 0; continue
+        if not _turn_started: _begin_turn()     # reset per-turn guardrails/ledgers
         await _step_once()                      # one model call (+ its tool batch)
         steps_since_turn += 1
-        if steps_since_turn ≥ max_steps: raise StepLimitExceeded
+        if no_tools: no_tools ← False           # the tool-free wrap-up step just ran
+        if steps_since_turn ≥ max_steps:
+            if not _start_final_summary(max_steps): break
+            continue                            # one tool-free summary call, then idle
+        if max_steps ≥ 4 and not _budget_warned and steps_since_turn ≥ int(max_steps·0.8):
+            _budget_warned ← True; _append_budget_checkpoint(used, max_steps)
     status ← "idle"
 except CancelledError:      on_worker_cancelled()        # user pressed Stop
-except StepLimitExceeded:   fail_run(code="step_limit")
 except ProviderError:       fail_run(code=exc.code, retryable=…)
 except Exception:           fail_run(code="internal")
 finally:                    after_worker()                # emits run.finished, schedules reflection
@@ -73,17 +84,34 @@ Key points:
 
 - **The loop is driven by message roles, not by a plan.** After `_step_once` stores an
   assistant message with `tool_calls`, the tool messages are appended (inside
-  `_handle_tool_call`), the last active message is now a `tool` message, so the next iteration
+  `_run_tool_batch`), the last active message is now a `tool` message, so the next iteration
   calls `_step_once` again. When the model answers with no tool calls, the last active message
   is an assistant message without tool calls → the turn ends unless a queued message is
-  promoted.
+  promoted (or a verify nudge was due).
 - **Steers are promoted at the top of every iteration** — i.e. at the next *step boundary*,
   before the next model call — so the model sees them mid-run.
 - **Queued messages** are promoted only when the assistant would otherwise end the turn. The
-  loop then continues as a new user turn (with a fresh `steps_since_turn`).
-- **`max_steps`** (`agent.max_steps`, default 100) counts model calls per user turn. Hitting
-  it raises `StepLimitExceeded` → task `error` with “Reached the step limit…”; a new message
-  or Resume continues.
+  loop then continues as a new user turn (with a fresh `steps_since_turn` and fresh ledgers).
+- **`max_steps`** (`agent.max_steps`, default 100) counts model calls per user turn. Reaching it
+  no longer fails the run: `_start_final_summary` appends a synthetic user nudge and performs
+  **one tool-free call** (`no_tools=True` → the request is built with `tools=[]`) asking for a
+  concise wrap-up; the task then returns to `idle`. Any tool calls the model still emits on
+  that step are answered with `ok=false, tools_disabled=true` so the transcript stays valid.
+  At ~80 % of the budget (only when `max_steps ≥ 4`) a **checkpoint notice** is appended to the
+  latest tool message (``[SYSTEM NOTICE — iteration budget checkpoint]``; persisted with
+  `db.append_message_content`, `message.updated` emitted) telling the agent to save progress.
+  The old `StepLimitExceeded` → `run.error(step_limit)` path is gone.
+- **Verify nudge** (`agent.verify_nudge`, default `true`): a small in-memory ledger records
+  successful `write_file`/`edit_file` calls that touch non-documentation paths
+  (`_edited_paths`, `_last_edit_step`) and successful verification-looking shell commands
+  (`_verify_ok_step`; `_looks_like_verify_command` matches pytest, `python -m unittest/compileall`,
+  npm/pnpm/yarn test|build|lint, cargo/go/make/mvn/gradle/dotnet, jest/vitest/mocha, tsc,
+  eslint/ruff/flake8/mypy/pyright, shellcheck, golangci-lint, rspec, phpunit). If the model ends
+  its turn after an edit without a passing verification run, `_maybe_verify_nudge` appends one
+  synthetic user message (`meta: {kind: "nudge", nudge: "verify"}`) and the loop runs again.
+  `.md`/`.txt`/`.rst`/`.csv`/`.adoc` edits are ignored; at most one nudge per turn; disabled
+  (`verify_nudge: false`) in the backend test fixtures and the e2e server config so scripted
+  mock turns keep their exact shapes.
 
 ### Promotion (`_promote`)
 
@@ -113,7 +141,8 @@ if compaction.enabled:
 
 # b) resolve provider + model (error code "model_missing" when not configured)
 # c) build the request — deterministic from (task, agent, msgs)
-req = build_chat_request(task=task, agent=agent, messages=msgs)
+req = build_chat_request(task=task, agent=agent, messages=msgs,
+                         tools=[] if self.no_tools else None)   # wrap-up step offers no tools
 client = get_client(provider_cfg)
 
 stream_id ← new_id("stream")
@@ -132,7 +161,7 @@ loop (attempts):
       context_length & not retried & compaction enabled:
           compact (manual) → rebuild msgs + req → retry (compact_retry)
       retryable & attempt < 3 & nothing streamed yet & not stopping:
-          emit run.retrying {attempt, message}; sleep min(8, 1.5·attempt); retry
+          emit run.retrying {attempt, message}; sleep 2^attempt s (2 s, 4 s) + 0–0.5 s jitter, cap 30 s; retry
       else: raise
   on CancelledError:
       if partial text/reasoning: persist assistant message meta{interrupted, stream_id}; emit message.completed
@@ -145,7 +174,18 @@ msg ← db.add_message(role="assistant", content, reasoning, tool_calls, usage, 
 emit message.completed {message, stream_id}
 rt.record_usage(task, usage, purpose="main", latency_ms, model)   # task totals + usage_log
 
-for tc in tool_calls: await _handle_tool_call(task, agent, tc)
+# d) recoverable stops (no tool calls, tools offered): continue instead of ending empty-handed
+finish = done.finish_reason or "stop"
+if finish == "length" and not no_tools:
+    _length_streak += 1; if ≤ 2: add user nudge (kind=nudge, nudge=length, meta) and return
+    else: raise ProviderError(code="output_limit")
+if not content.strip() and not reasoning and finish in ("stop", "tool_calls") and not no_tools:
+    _empty_streak += 1; if ≤ 2: delete the empty assistant row (message.deleted) + nudge(empty); return
+    else: raise ProviderError(code="empty_response")
+
+if tool_calls:
+    no_tools → one tool message per call: "Tools are disabled on the last step…" {tools_disabled}
+    else     → await _run_tool_batch(task, agent, tool_calls)
 ```
 
 Details that matter:
@@ -164,20 +204,79 @@ Details that matter:
 - **Cancellation** stores whatever was streamed as an `assistant` message with
   `meta.interrupted = true` (shown as *(interrupted)*, no historical value lost), and marks
   the tool loop as stopped via the cancellation itself.
+- **Recoverable stops → nudges** (OpenCode-style continuations): a reply cut off by the output
+  limit gets a synthetic user message (`meta: {kind: "nudge", nudge: "length"}`) asking the
+  model to continue exactly where it left off (max 2 continuations per turn; a third raises
+  `ProviderError(code="output_limit")`). An empty reply (no text, no reasoning, no tool calls)
+  has its blank assistant row deleted and gets an `empty` nudge (max 2; then
+  `code="empty_response"`). Both counters reset on any normal reply. Nudge rows appear in the
+  transcript as normal `user` messages with `meta.kind="nudge"` and are counted by the loop
+  like any other model step.
+- **Retry backoff** is exponential with jitter: `min(30, 2·2^(attempt-1)) + rand(0, 0.5)` s.
 - Steps that happen only on the first user message: title generation is scheduled by
   `send_message` (not in `_step_once`).
 
-## 4. Tool handling: `TaskSession._handle_tool_call`
+## 4. Tool handling: tool-call repair, batches and guardrails
 
-Called once per tool call of the assistant message, sequentially (tool batches are not run in
-parallel — deterministic order, and approvals are answered in order).
+### 4.1 Batch runner: `TaskSession._run_tool_batch`
+
+One assistant message's tool calls are grouped into **runs of consecutive read-only calls**
+(`READ_ONLY_TOOLS = {read_file, grep, glob, skill_view, web_search, web_extract}`):
+
+- a run of **≥ 2** calls goes to `_handle_parallel_reads`: every call is prepared/validated,
+  `tool.started` is emitted in call order, the calls execute **concurrently**
+  (`asyncio.gather` over `execute_builtin`; `read_file`/`grep`/`glob` run in worker threads),
+  and the `tool` result rows are persisted **in the original call order**;
+- a single read-only call, and every non-read-only call (`shell`, `write_file`, `edit_file`,
+  `ask_user`, `memory`, `workflow_complete`, MCP/custom tools), runs through
+  `_handle_tool_call` as a **sequential barrier** — approvals and questions are answered one at
+  a time in order, and a write is visible to the next call.
+
+This gives the speed of parallel reads without breaking the deterministic transcript: replayed
+history always has results in the same order as the calls, which keeps the prompt-cache prefix
+stable.
+
+### 4.2 Tool-call repair: `tools/repair.py → repair_tool_call(name, args)`
+
+Before validation, every call is passed through an unambiguous, conservative repair pass
+(`_prepare_call`):
+- **name aliases** for common cross-provider names (`bash`/`sh`/`terminal` → `shell`,
+  `read`/`view`/`open` → `read_file`, `write`/`create` → `write_file`,
+  `edit`/`patch`/`replace` → `edit_file`, `search`/`find_in_files` → `grep`, `find`/`ls` → `glob`,
+  …) plus `functions.`/`default_api:`/`tool.` prefixes stripped;
+- **parameter aliases** (`file_path`/`filename`/`file` → `path`, `cmd` → `command`,
+  `cwd`/`dir`/`directory` → `workdir`, `oldString`/`oldText` → `old_string`,
+  `newString`/`newText` → `new_string`, `replaceAll` → `replace_all`, `startLine`/`offset` →
+  `start_line`, `endLine`/`limit` → `end_line`, …);
+- **scalar coercions** (`"5"` → `5` for integer args, `"false"` → `false` for booleans,
+  single URL string → `[url]` for `web_extract`, JSON-encoded list/dict strings decoded);
+- **unknown keys dropped** when the tool's schema is closed.
+
+Repairs are never silent: the tool result is prefixed with a `<tool-repair>…</tool-repair>`
+block naming each change (e.g. `There is no "bash" tool, so this ran as "shell"`), so the model
+learns the real schema.
+
+### 4.3 Guardrails and loop ledgers
+
+- **Repeated-call guardrail** (`_tool_sig` = `name + canonical JSON args`, `_tool_stats`
+  per turn): the 3rd identical call with the same result gets an inline note appended
+  (`[Note: identical call repeated 3 times …]`); from the 4th identical call on the call is
+  **not executed** — the tool result is `ok=false, guardrail=true` with “Not run again: this is
+  attempt N of the exact same call…”. A successful `write_file`/`edit_file`/`shell` resets the
+  streaks of all *other* signatures (progress). Web tools are also capped at 50 calls per turn.
+- **Verification ledger** (`_verification_ledger`) feeds the verify nudge described in §2.
+- **Segment budget checkpoint** at 80 % of `max_steps` (§2).
+
+### 4.4 Serial path: `TaskSession._handle_tool_call`
 
 ```
+name, args, parse_err, notes ← _prepare_call(tc)     # JSON parse + repair_tool_call
 emit tool.started {tool_call_id, name, args}                     # ephemeral
-parse arguments JSON → on error: finish(ok=False, "Tool call rejected: invalid JSON…")
+on parse error: finish(ok=False, "Tool call rejected: invalid JSON…")
 
 finish(ok, content, meta={}) =
-    db.add_message(role="tool", content, tool_call_id, tool_name=name,
+    _verification_ledger(name, args, ok, meta)
+    db.add_message(role="tool", _with_notes(content, notes), tool_call_id, tool_name=name,
                    meta={ok, …}, epoch=task.prompt_epoch)
     emit message.completed {message}
 
@@ -195,7 +294,7 @@ finish(ok, content, meta={}) =
        None (cancelled) → finish(False, "cancelled", {cancelled})
        else → answer_question(q.id, answer); finish(True, "User answered: …")
 5. approval gate:
-       read_only = name in READ_ONLY_TOOLS = {read_file, skill_view, web_search, web_extract}
+       read_only = name in READ_ONLY_TOOLS = {read_file, grep, glob, skill_view, web_search, web_extract}
        if needs_approval(settings, task.approval_mode, name, args, read_only):   (approval.py)
            preview = await asyncio.to_thread(rt.build_preview, task, name, args)
            decision = await rt.request_approval(task, tool_call_id, name, args, preview)
@@ -207,8 +306,11 @@ finish(ok, content, meta={}) =
                cancelled → finish(False, "approval cancelled", {cancelled})
                denied    → finish(False, "The user denied this action. Reason: …", {denied})
            if remember: add_rule(sm, remember_rule_for(name, args))
-6. execute: result = await execute_builtin(rt.tool_context(task), name, args)
-   finish(result.ok, result.content, result.meta)
+6. repeated-call guardrail check (_guardrail_block) → blocked: finish(False, msg, {guardrail: true})
+7. execute: result = await execute_builtin(rt.tool_context(task), name, args)
+   if the same call already produced this result twice: append the "identical call repeated" note
+   finish(result.ok, content_out, result.meta)
+   _note_tool_result(name, sig, content_base, ok, meta)
    if name in {write_file, edit_file, shell}: await asyncio.to_thread(rt.emit_files_changed, task_id)
 ```
 
@@ -216,9 +318,9 @@ finish(ok, content, meta={}) =
 
 ```python
 MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                 # approval.py
-SAFE_TOOLS     = {"read_file", "skill_view", "ask_user", "memory",  # tools/schemas.py
+SAFE_TOOLS     = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory",
                   "workflow_complete", "web_search", "web_extract"}
-READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}   # tools/schemas.py
+READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}   # tools/schemas.py
 
 def needs_approval(settings, mode, tool, args, *, read_only):
     if mode == "yolo": return False
@@ -230,7 +332,7 @@ def needs_approval(settings, mode, tool, args, *, read_only):
 ```
 
 So: **Manual** (`ask`) asks for every write/edit/shell; **Auto** additionally lets
-read-only tools (`read_file`, `skill_view`, `web_search`, `web_extract`) through; **YOLO**
+read-only tools (`read_file`, `grep`, `glob`, `skill_view`, `web_search`, `web_extract`) through; **YOLO**
 never asks. Both web tools sit in `SAFE_TOOLS`, so they never trigger an approval card in any
 mode — and `GET /api/tools` reports them with `read_only: true` from `READ_ONLY_TOOLS`. `remember_rule_for` derives the
 “Always allow” rule: for `shell` it is `{tool: "shell", prefix: <the exact command>}`, for
@@ -324,9 +426,11 @@ banner with **Resume**. Retryable provider failures were already retried up to 3
 
 - It does not plan or decompose tasks on its own (that's what [workflows](08-workflows-engine.md)
   and the prompt's operating rules are for).
-- It does not run tool calls in parallel or speculative loops.
+- It does not run *mutating* or approval-gated tool calls in parallel — only consecutive
+  read-only calls run concurrently, everything else is a sequential barrier (§4.1).
 - It does not mutate the system prompt or tool list between steps — only a new epoch (explicit
-  rebuild, compaction, model switch, workflow/workspace change) does that.
+  rebuild, compaction, model switch, workflow/workspace change) or the tool-free wrap-up step
+  (`tools=[]` on the final step) changes the request shape.
 - It does not hide provider errors; they are classified (`providers/base.py`), retried when
   retryable, and otherwise surfaced verbatim in the task.
 

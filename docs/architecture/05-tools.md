@@ -10,21 +10,27 @@ implementations), `web.py` + `web_worker.py` (free web search & page extraction)
 
 `tools/schemas.py` defines `BUILTIN_TOOLS` in a fixed order (`BUILTIN_TOOL_NAMES`):
 
-`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`,
-`web_search`, `web_extract` — the web pair is filtered out whenever `settings.web.enabled` is
-false (`WEB_TOOL_NAMES`, appended last so the historical order is unchanged) — plus
-`WORKFLOW_COMPLETE_TOOL`, appended last only while a workflow is bound.
+`shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ask_user`, `memory`,
+`skill_view`, `web_search`, `web_extract` — the web pair is filtered out whenever
+`settings.web.enabled` is false (`WEB_TOOL_NAMES`) — plus `WORKFLOW_COMPLETE_TOOL`, appended
+last only while a workflow is bound.
 
-**Why the file tools stay (token budget).** The whole nine-tool schema set serialises to
-5 377 JSON chars (≈ 1 344 tokens); `read_file` + `write_file` + `edit_file` are 1 523 chars
-(≈ 380 tokens). Dropping the three file tools in favour of shell would save at most ~380
-tokens of a *cached* prefix (a few hundredths of a cent once the epoch is warm) while costing
-more in practice: every `cat`/`sed`/`python` edit adds an extra model round trip (extra
-latency + a fresh uncached step), and `write_file`/`edit_file` are what produce hunk-level
-change review, approval previews and reliable revert. So the tools stay; turn count is reduced
-through the prompt rules instead (batch independent calls in one step, don't re-read unchanged
-files, act instead of narrating) — fewer steps is both faster and cache-friendlier, because
-each step re-sends a prefix that is mostly cached.
+`grep` (regex/literal content search with `include` glob filters) and `glob` (path search) are
+first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozens of
+`shell: grep -rn …` calls, inherit the search skip list
+(`.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, …), cap previews at 2 000
+chars per line and are auto-approved in *auto* mode because they sit in `READ_ONLY_TOOLS`.
+
+**Why the file tools stay (token budget).** The whole eleven-tool schema set serialises to
+~8.0 KB of JSON (≈ 2.0k tokens) — identical bytes on every request, so it is a cache hit;
+`read_file` + `write_file` + `edit_file` + `grep` + `glob` are ~5.7 KB. Dropping the file tools
+in favour of shell would save only a cached prefix slice while costing more in practice: every
+`cat`/`sed`/`python` edit adds an extra model round trip (extra latency + a fresh uncached
+step), and `write_file`/`edit_file` are what produce hunk-level change review, approval previews
+and reliable revert. Turn count is reduced through the prompt rules and the loop instead
+(batch independent calls in one step — they run in parallel, don't re-read unchanged files,
+act instead of narrating) — fewer steps is both faster and cache-friendlier, because each step
+re-sends a prefix that is mostly cached.
 
 ```python
 def tools_for_task(agent, *, kind="task", workflow_active=False, web_enabled=True):
@@ -61,7 +67,7 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the nine schemas are ~5.6 KB of JSON (~1.4k tokens, counted once in the cached
+- **Size**: the eleven schemas are ~8.0 KB of JSON (~2.0k tokens, counted once in the cached
   prefix); MCP/custom tools never enter the schema list (their existence is mentioned in the
   operating rules, and the agent calls them through the `shell` tool using the CLI).
 
@@ -73,35 +79,66 @@ converts them to `input_schema` tool blocks.
 
 `execute_builtin(ctx: ToolContext, name, args) -> {ok, content, meta}`. `ToolContext` carries
 `workdir` (Path), `task_id`, `agent`, `settings`, `paths`/`salfa_home`, `server_url`, `token`,
-`bin_dir`, `memory`, `skills`, `extra_env`, `tracker` etc. (built by `Runtime.tool_context`).
+`bin_dir`, `memory`, `skills`, `extra_env`, `tracker`, `spill_dir` (built by
+`Runtime.tool_context`; `spill_dir = <home>/cache/tool-output/<task_id>`), etc.
+
+Two companion modules keep the executor lean:
+
+- **`tools/output.py`** — the output contract shared by every tool that can produce a lot of
+  text: `MAX_LINES = 2 000`, `MAX_BYTES = 50 KiB`, `limit_output(text, max_lines, max_bytes,
+  spill_dir, label)` keeps a **head + tail** excerpt joined by
+  `[... output truncated: N lines / N chars cut — full output saved to <path>]` and writes the
+  complete text into a spill file under `spill_dir` (mini-swe-agent's pattern). Callers get
+  `.text`, `.truncated`, `.saved_path` and `.meta()` (`{truncated, output_path, …}`).
+- **`tools/repair.py`** — `repair_tool_call(name, args) -> (name, args, notes)`: conservative
+  alias/coercion repair of malformed tool calls before validation (name aliases like
+  `bash → shell`, parameter aliases like `file_path → path`, scalar coercions, JSON-encoded
+  list/dict decoding, dropping unknown keys on closed schemas). Notes are surfaced in the tool
+  result as a `<tool-repair>` block (see [02 §4.2](02-agent-core.md)).
 
 ### `shell` — `run_shell`
 
-- Argument: `command` (required non-empty string), optional `timeout_ms` (clamped 1 000–600 000).
-- Timeout: `agent.shell.timeout_s` (default 120 s) unless `timeout_ms` is given.
+- Arguments: `command` (required non-empty string), optional `workdir` (relative to the
+  working directory or absolute, must stay inside the workspace), optional `timeout_ms`
+  (clamped 1 000–600 000).
+- Timeout: `agent.shell.timeout_s` (default 120 s) unless `timeout_ms` is given. A timed-out
+  process is killed by process group and its **partial output is returned** with
+  `exit_code: null` + `meta.timed_out = true` instead of being discarded.
 - Process: `asyncio.create_subprocess_exec` with
   - Linux: `/bin/bash -lc <command>` (or `/usr/bin/bash`, `/bin/sh -lc` fallbacks);
   - macOS: same bash/sh;
   - Windows: `powershell -NoProfile -NonInteractive -Command <command>`;
-  - `cwd = workdir`, `stdin = DEVNULL`, `start_new_session=True` (POSIX process group so a
-    timeout can `killpg(SIGKILL)` the whole tree).
-- Environment (`build_shell_env`): inherited env + `ctx.extra_env` +
-  `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORKDIR`, `SALFA_SERVER_URL`, `SALFA_TOKEN`
-  (when known) and `PATH` prefixed with `<home>/bin` (contains the `salfa` CLI shim).
-- Result: `stdout` + `stderr` combined, head+tail truncated to `agent.shell.max_output_chars`
-  (default 60 000), with exit code, duration and a `timed_out` flag in `meta`. Non-zero exit
-  codes come back as `ok=True`? — see note: `run_shell` reports the process outcome in the
-  content (`exit code: N`) and `meta.exit_code`, and `ok` reflects `exit_code == 0` and not
-  timed out (the model is told to check exit codes rather than assume success).
+  - `cwd` = `workdir` arg or the task's working directory, `stdin = DEVNULL`,
+    `start_new_session=True` (POSIX process group so a timeout can `killpg(SIGKILL)` the whole
+    tree).
+- Environment (`build_shell_env`): inherited env + `ctx.extra_env` + **non-interactive
+  defaults applied with `setdefault`** (`PAGER=cat`, `GIT_PAGER=cat`, `MANPAGER=cat`, `LESS=-R`,
+  `PIP_PROGRESS_BAR=off`, `PIP_DISABLE_PIP_VERSION_CHECK=1`, `TQDM_DISABLE=1`,
+  `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`, `NO_COLOR=1` — the same set mini-swe-agent ships
+  so a pager or credential prompt never hangs a command) + `SALFA_HOME`, `SALFA_TASK_ID`,
+  `SALFA_WORKDIR`, `SALFA_SERVER_URL`, `SALFA_TOKEN` (when known) and `PATH` prefixed with
+  `<home>/bin` (contains the `salfa` CLI shim).
+- Result: `exit_code: N\n` followed by `stdout` + `stderr` (or `(no output)`), capped **head +
+  tail** by `limit_output` with the default 30 000-char budget (`agent.shell.max_output_chars`)
+  — the overflow is spilled to `<home>/cache/tool-output/<task_id>/shell-*.txt` and named in
+  the note (previously the output was simply cut, losing the tail where failures usually
+  are). `meta` carries `exit_code`, `duration_ms`, `truncated` (and `output_path` when
+  spilled), `timeout`, `cwd`. `ok` reflects `exit_code == 0` and not timed out.
 
 ### `read_file` — `read_file_sync`
 
-- Args: `path` (relative to workdir or absolute), `start_line` (1-based, optional),
-  `end_line` (optional). Returns `N<TAB>content` lines under a header
-  (`path (lines a-b of total):`), capped at `MAX_READ_LINES` lines / `MAX_READ_CHARS` chars
-  with a “use start_line/end_line for more” hint. Refuses binary files (NUL bytes) and
-  directories; missing files return a clear error. `ok=False` with the reason in `content` on
-  failure (never raises to the loop).
+- Args: `path` (relative to workdir or absolute), `start_line` / `end_line` with **OpenCode
+  aliases** `offset` / `limit` (either spelling accepted; a negative `offset` means “last N
+  lines”), 1-based. `must_exist=False` in path resolution so a miss can suggest close matches
+  (`Did you mean: …`, difflib cutoff 0.55).
+- Output: `Read file <rel>, lines a-b of <total>` header, then `N<TAB>content` lines. Pages are
+  capped at **50 KiB / 2 000 lines**; a truncated page ends with
+  `[Output truncated. Continue reading with start_line: N]` and `meta {next_line, truncated}`.
+  An `offset` past EOF returns the tail with a “past the end” note; a single line longer than
+  50 KiB is shown as its first 2 000 chars with an explicit notice.
+- Refuses binary files (NUL bytes) and directories (the error points at `glob`/`shell`); empty
+  files say so explicitly. `ok=False` with the reason in `content` on failure (never raises to
+  the loop).
 
 ### `write_file` — `write_file_sync`
 
@@ -112,11 +149,56 @@ converts them to `input_schema` tool blocks.
 ### `edit_file` — `edit_file_sync`
 
 - Args: `path`, `old_string`, `new_string`, optional `replace_all` (default false).
-- Exact-match replacement: not found → error explaining that `old_string` must match exactly
-  (with a hint to read the file again); multiple matches without `replace_all` → error asking
-  for a larger unique snippet; `new_string` equal to `old_string` → error. Returns
-  `Edited <rel>: replaced N occurrence(s).` with `meta {path, replaced}`. The Changes tab /
-  Files diff shows the actual diff afterwards (files are rescanned on `files.changed`).
+- The file is read/written with `newline=""` so **CRLF vs LF line endings survive an edit
+  byte-for-byte**.
+- **Progressive match tiers** (`_locate_edit`, aimed at the failure modes real models hit):
+  1. `exact` — literal substring;
+  2. `crlf` — LF `old_string` against a CRLF file (the replacement is converted to CRLF);
+  3. `unicode` — typographic quotes/dashes/non-breaking spaces normalised to ASCII
+     (length-preserving `str.translate`, so spans map back 1:1);
+  4. `lines` — whole-line match ignoring trailing whitespace and typographic variants, keeping
+     the file's EOL style;
+  5. `gutter+N` — strips `N<TAB>`/`N|` line-number prefixes pasted from `read_file` output,
+     then retries the tiers above (and the replacement is de-guttered too when it carries the
+     same prefixes).
+  Non-exact matches are reported in the result (`matched after normalizing line endings (CRLF)
+  …`) and in `meta.tier` so the model double-checks the boundary.
+- **Errors carry repair hints**: a miss returns `old_string was not found in <rel>` plus
+  `Closest lines in the file:` (up to 12 numbered context lines around the two most similar
+  file lines, difflib ≥ 0.55) and, when the snippet looks like read_file output, a note about
+  the line-number prefixes. Multiple matches without `replace_all` return
+  `old_string appears N times in <rel>` plus `Matches:` with line numbers
+  (`L41: …`) and the `replace_all: true` hint. An empty `old_string` explains to use
+  `write_file` and says “Do not re-send this call unchanged.”
+- **Idempotent retry**: if `old_string` is gone but `new_string` (≥ 8 chars) is already in the
+  file, the result is `ok=True, meta.already_applied=true` (“No changes needed … appears
+  already applied”) instead of an error, so a duplicated call doesn't push the model into a
+  re-read loop. `new_string == old_string` is still refused.
+- Success: `Edited <rel>: replaced N occurrence(s).` with `meta {path, replaced, tier}`. The
+  Changes tab / Files diff shows the actual diff afterwards (files are rescanned on
+  `files.changed`).
+
+### `grep` — `grep_sync`
+
+- Args: `pattern` (regex by default, `literal: true` for plain text), `path` (dir or file,
+  default the working directory), `include` (glob filter: `*.py`, `*.{ts,tsx}`, comma lists),
+  `case_sensitive` (default true), `limit` (default 100, max 500).
+- Walks the tree with `os.walk`, skipping `SEARCH_SKIP_DIRS` (`.git`, `.hg`, `.svn`,
+  `node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `dist`, `build`, `.next`,
+  `coverage`, …) and symlinked dirs, files > 2 MiB, binary files (NUL byte sniff) and more than
+  20 000 files. Results are formatted grouped per file in OpenCode style:
+  `Found N matches` / `<rel>:` / `  Line L: <preview>` (previews clipped around the match at
+  2 000 chars), with `(Results are truncated: …)` and `meta.truncated` when `limit` is hit.
+  Invalid regex → `ok=False, Invalid regex pattern: …`. Runs in a worker thread.
+
+### `glob` — `glob_sync`
+
+- Args: `pattern` (e.g. `**/*.py`; a pattern without `/` matches the basename anywhere),
+  `path` (default the working directory), `limit` (default 100, max 500).
+- Same skip list and bounds as `grep`; hidden files/dirs are skipped unless the pattern
+  mentions a dot-file/dot-dir. Paths are **workdir-relative** (so a returned path can be passed
+  straight to `read_file`), sorted, one per line; `No files found` when empty; `meta {files,
+  truncated}`.
 
 ### `memory` — `memory_sync`
 

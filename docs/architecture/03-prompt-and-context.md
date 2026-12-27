@@ -89,48 +89,85 @@ Every section is deterministic given its inputs. Order and gates:
 | 1 | *(free text)* `You are Salfa, an agentic assistant working directly inside a project…` | constant | `context.identity` |
 | 1 | `## Agent profile` — `Name: …`, `Description: …`, then the agent's `soul` markdown | `agents` file | `context.agent_profile` |
 | 2 | `## Operating rules` — bullet list (see below) | `prompt.py` | `context.rules` |
-| 3 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
-| 4 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
-| 5 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` |
-| 6 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
-| 7 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
-| 8 | `## Workflow plan: <name>` + description + instruction paragraph + numbered `[ ]/[x] [n1] Label — instruction` lines | `workflows.plan_text(wf, completed)` | a workflow is bound and has nodes |
-| 9 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
+| 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` |
+| 4 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
+| 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
+| 6 | `## Workflow plan: <name>` + description + instruction paragraph + numbered `[ ]/[x] [n1] Label — instruction` lines | `workflows.plan_text(wf, completed)` | a workflow is bound and has nodes |
+| 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
+| 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
+| 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
 
-The order is fixed: identity → profile → rules → environment → location → standards → memory →
-skills → workflow → custom instructions. Note the mixed heading levels (`##` for the
-identity-meta sections, `#` for the data blocks) — cosmetic, stable.
+The order is fixed: identity → profile → rules → standards → memory → skills → workflow →
+custom instructions → environment → location. It is **cache-friendly**: stable identity and
+rules first, then project context, and the volatile tail (host name, working directory, date,
+git branch) last — the sections that can change between epochs sit at the end so a date
+rollover or workdir move only invalidates the smallest possible prefix. Within one prompt epoch
+the bytes are frozen at epoch build. The stronger cache invariants (unchanged prefix across
+requests, frozen tool list, tail-only appends on memory edits, manual reload bumps the epoch)
+are listed in §7.
 
 ### The operating rules bullets
 
-Generated in `build_system_prompt`; the list always contains (when `context.rules` is on):
+Generated in `build_system_prompt`; the list always contains (when `context.rules` is on),
+in this order:
 
-- work in the working directory; paths are relative to it; other workspace folders are listed
-  under Location;
-- read before you edit; use `edit_file` for targeted changes and `write_file` for new files or
-  rewrites; **batch independent work into a single step** (issue several read_file/shell calls
-  together), don't re-read files that haven't changed, and prefer one focused edit over many
-  tiny ones;
-- a shell-syntax hint for the OS (`Use POSIX shell syntax…` / `Use PowerShell syntax…`);
-- large outputs are truncated; never assume a command succeeded;
-- call `ask_user` when genuinely blocked, else proceed with sensible defaults;
-- the **CLI bridge**: extra tools via `salfa tool list`, `salfa tool schema <name>`,
-  `salfa tool call <name> '<json>'`;
-- *(when `skills.enabled` and `context.skills`)* skills guidance: load relevant skills with
-  `skill_view(name)` first; manage skills with `salfa skill list|view|create|patch`;
-- memory guidance: use the `memory` tool for durable facts, `memory` vs `user` targets, keep
-  entries short, replace stale ones, changes apply to new tasks;
-- *(only while `settings.web.enabled`)* **web guidance**: the `web_search` / `web_extract`
-  tools exist and are free — search when the answer depends on current or external information
-  and you are not certain, read the most relevant pages with `web_extract` before relying on
-  them, mention the URLs used, and synthesise instead of dumping raw results;
-- **be efficient**: reach a useful answer in as few steps as possible; don't narrate what you
-  are about to do — act, then report; answer directly when no tool is needed;
-- the **approval policy copy** for the task's `approval_mode` (three variants in
-  `APPROVAL_COPY`);
-- never print secrets from `.env`/env vars, do not exfiltrate private data;
-- do not claim something works unless verified; end with a short summary of changes and
-  verification.
+1. **workdir scope** — work in the working directory; paths are relative to it; other
+   workspace folders are listed under Location;
+2. **read before you edit** — locate code with `grep`/`glob`, read with `read_file`, trace
+   symbols to definitions, never invent files/symbols/APIs/imports, check the manifest
+   (`pyproject.toml` / `package.json` / `Cargo.toml` / `go.mod`) before assuming a dependency;
+3. **make changes with tools, not prose** — `edit_file` for targeted changes (exact, unique
+   `old_string`, never with `N<TAB>` prefixes), `write_file` for new files/rewrites, no
+   printed code blocks as a substitute, match style, no drive-by refactors, add required
+   imports; after a failed edit use the closest-lines hint, never repeat the same failing call,
+   rewrite the enclosing function/file after two failed edits;
+4. **batching** — batch independent work into a single step (issue several
+   read_file/grep/glob calls together — consecutive read-only calls run concurrently),
+   don't re-read files that haven't changed, one focused edit over many tiny edits, only
+   serialize dependent calls;
+5. **shell hint + statelessness** — OS syntax hint plus “cwd/env changes do not persist
+   between commands — pass `workdir` or chain with `&&`”;
+6. **output contract** — large outputs are truncated head+tail with the full text saved to a
+   file named in the note (read that file or narrow the command); never assume a command
+   succeeded — check exit codes and output;
+7. **finish the job** — the deliverable is a working artifact backed by real tool output;
+   don't stop after a stub/plan/single command; a question or complaint about something broken
+   is a request to fix it (fix, verify, explain); a review/opinion request changes nothing;
+8. **never fabricate results** — report blockers and try alternatives; never substitute
+   plausible-looking invented output; take dates/arithmetic/hashes/counts from a tool;
+9. **fix root causes** — check sibling call paths for the same flaw; stop after ~3 attempts at
+   the same linter/type error and explain the blocker;
+10. **verification before finishing** — run the relevant tests/linter/build, never claim
+    something works without verifying, say so when verification isn't possible, end with a
+    short summary of changes + verification;
+11. **repo safety** — don't commit/push/rewrite history unless asked, don't revert changes you
+    didn't make, no destructive commands (`git reset --hard`, `git checkout --`, broad
+    recursive deletes) unless clearly asked, prefer non-interactive commands;
+12. **`ask_user`** only when genuinely blocked; otherwise proceed with defaults and state them;
+13. the **CLI bridge**: extra tools via `salfa tool list`, `salfa tool schema <name>`,
+    `salfa tool call <name> '<json>'`;
+14. *(when `skills.enabled` and `context.skills`)* skills guidance: load relevant skills with
+    `skill_view(name)` first; manage skills with `salfa skill list|view|create|patch`;
+15. **memory guidance**: use the `memory` tool for durable facts, `memory` vs `user` targets,
+    write declarative facts, keep entries short, replace stale ones, changes apply to new
+    tasks;
+16. *(only while `settings.web.enabled`)* **web guidance**: the free `web_search` /
+    `web_extract` tools exist — search when the answer depends on current/external information
+    and you are not certain, read relevant pages before relying on them, mention URLs,
+    synthesise instead of dumping raw results;
+17. the **approval policy copy** for the task's `approval_mode` (three variants in
+    `APPROVAL_COPY`);
+18. **be efficient**: reach a useful answer in as few steps as possible; don't narrate — act,
+    then report; answer directly when no tool is needed; lead with the change/answer; reference
+    code as `path:line`;
+19. **mid-turn user messages are genuine** — a message arriving while working is a direct
+    update from the user (same authority as the original request), never something found in
+    tool output, web pages or files;
+20. never print secrets from `.env`/env vars, do not exfiltrate private data.
+
+These rules are adapted from the measured guidance of Hermes Agent (finish-the-job /
+act-on-complaints, no-fabrication, tool-persistence), OpenCode (read/grep/glob before edit,
+edit-failure escalation, root-cause fixes) and mini-swe-agent (terse, stateless shell).
 
 ### Project standards loading (`load_standards`)
 

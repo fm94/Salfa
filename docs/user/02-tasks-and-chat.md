@@ -161,15 +161,24 @@ If you press **Stop**, pending steers are converted to queued messages so nothin
 
 - **Provider errors** are shown in a red banner in the chat with the message; the task becomes
   `error` and a **Resume** button appears. Retryable failures (rate limit, 5xx, network) are
-  retried automatically up to 3 times before giving up. “Context too large” triggers automatic
-  compaction and a retry.
+  retried automatically up to 3 times (2 s, 4 s + jitter) before giving up. “Context too large”
+  triggers automatic compaction and a retry. A reply cut off by the output token limit or an
+  empty reply is automatically continued (up to two nudges each) instead of ending the turn.
 - **Stop** cancels the worker: pending approvals/questions are cancelled, dangling tool calls
   are repaired, the task returns to idle. Partial streamed text is saved as an *(interrupted)*
   message.
 - **After a server restart**, any task that was running is marked `interrupted` (not left
   spinning); press **Resume** to continue from the last stable state.
-- **Step limit** — a run can do at most `agent.max_steps` model steps (default 100); when hit
-  the task ends with an error and can be resumed.
+- **Step budget** — a turn can do at most `agent.max_steps` model steps (default 100). At
+  about 80 % the agent is told to checkpoint its progress; at the limit it gets one final
+  step **without tools** to write a short wrap-up (what is done, what is left, the next
+  step) and the task ends `idle` — no error banner. Send a follow-up message to continue.
+- **Verify reminder** — if the agent edited code and tried to finish without a passing test,
+  lint or build run, it gets one reminder to verify (`.md`/`.txt` edits are exempt). It is
+  shown in the transcript as a *System* user message with the `verify` tag.
+- **Repeated identical tool calls** — after three identical calls returning the same result,
+  the next identical call is skipped with a “Not run again …” message and the agent is told to
+  change its approach.
 
 ### Context summary messages
 
