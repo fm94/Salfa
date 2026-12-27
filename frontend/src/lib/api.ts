@@ -4,6 +4,7 @@ import type {
   Agent, BrowseResult, BuiltinTool, ChangesData, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
   ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
   SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult,
+  WorkflowsData, WorkflowDef, WorkflowStage, SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
 } from './types';
 
 let TOKEN = '';
@@ -85,6 +86,10 @@ export const api = {
   fetchModels: (pid: string) => post<{ models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/fetch-models`),
   discoverModels: (draft: { provider_id?: string; name?: string; type: string; base_url: string; api_key?: string; models?: unknown[]; extra_headers?: Record<string, string> }) =>
     post<{ models: DiscoveredModel[]; count: number; provider: string }>('/api/providers/discover', draft),
+  copilotDevice: () => post<CopilotDevice>('/api/providers/copilot/device'),
+  copilotPoll: (provider_id: string, device_code: string) => post<CopilotPoll>('/api/providers/copilot/poll', { provider_id, device_code }),
+  copilotStatus: (provider_id: string) => get<{ connected: boolean; user?: string; error?: string; base_url?: string }>(`/api/providers/copilot/status${qs({ provider_id })}`),
+  copilotDisconnect: (provider_id: string) => post<{ ok: boolean; connected: boolean }>('/api/providers/copilot/disconnect', { provider_id }),
 
   // agents
   agents: () => get<{ agents: Agent[] }>('/api/agents'),
@@ -112,6 +117,8 @@ export const api = {
   updateSkill: (name: string, body: { description?: string; body?: string; enabled?: boolean }) => put<{ skill: SkillInfo }>(`/api/skills/${encodeURIComponent(name)}`, body),
   deleteSkill: (name: string) => del<{ ok: boolean }>(`/api/skills/${encodeURIComponent(name)}`),
   installSkill: (source_type: 'git' | 'zip' | 'path', value: string) => post<{ installed: string[] }>('/api/skills/install', { source_type, value }),
+  skillAssist: (messages: { role: 'user' | 'assistant'; content: string }[], taskId?: string) =>
+    post<SkillAssistResult>('/api/skills/assist', { messages, ...(taskId ? { task_id: taskId } : {}) }),
 
   // memory
   memory: () => get<MemoryData>('/api/memory'),
@@ -155,12 +162,21 @@ export const api = {
     post<{ result: { ok: boolean; error?: string }; changes: ChangesData }>(`/api/tasks/${taskId}/changes/file`, { path, action }),
 
   // files
-  files: (taskId: string, path = '') => get<{ path: string; entries: { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }[] }>(`/api/tasks/${taskId}/files${qs({ path })}`),
-  file: (taskId: string, path: string) => get<{ path: string; content: string; size: number; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path })}`),
-  writeFile: (taskId: string, path: string, content: string) => put<{ ok: boolean; path: string; size: number }>(`/api/tasks/${taskId}/file`, { path, content }),
+  files: (taskId: string, path = '', root = '') => get<{ path: string; root?: string; entries: { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }[] }>(`/api/tasks/${taskId}/files${qs({ path, root })}`),
+  file: (taskId: string, path: string, root = '') => get<{ path: string; root?: string; content: string; size: number; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path, root })}`),
+  writeFile: (taskId: string, path: string, content: string, root = '') => put<{ ok: boolean; path: string; root?: string; size: number }>(`/api/tasks/${taskId}/file`, { path, content, root }),
   searchText: (taskId: string, q: string, opts: { case_sensitive?: boolean; regex?: boolean; whole_word?: boolean; limit?: number } = {}) =>
     get<SearchResponse>(`/api/tasks/${taskId}/search${qs({ q, ...opts })}`),
-  fileIndex: (taskId: string) => get<{ files: string[]; truncated: boolean }>(`/api/tasks/${taskId}/file-index`),
+  fileIndex: (taskId: string) => get<{ files: string[]; truncated: boolean; roots?: WorkspaceRoot[] }>(`/api/tasks/${taskId}/file-index`),
+  symbols: (taskId: string, q = '', file = '', limit = 60) => get<{ symbols: SymbolInfo[] }>(`/api/tasks/${taskId}/symbols${qs({ q, file, limit })}`),
+
+  // workflows
+  workflows: () => get<WorkflowsData>('/api/workflows'),
+  createWorkflow: (name = '') => post<{ workflow: WorkflowDef } & WorkflowsData>('/api/workflows', name ? { name } : {}),
+  saveWorkflow: (id: string, body: Partial<WorkflowDef>) => put<{ workflow: WorkflowDef } & WorkflowsData>(`/api/workflows/${encodeURIComponent(id)}`, body),
+  deleteWorkflow: (id: string) => del<{ ok: boolean } & WorkflowsData>(`/api/workflows/${encodeURIComponent(id)}`),
+  saveStage: (id: string, body: Partial<WorkflowStage>) => put<{ stage: WorkflowStage } & WorkflowsData>(`/api/workflows/stages/${encodeURIComponent(id)}`, body),
+  deleteStage: (id: string) => del<{ ok: boolean } & WorkflowsData>(`/api/workflows/stages/${encodeURIComponent(id)}`),
 
   // self-update
   updateStatus: (fetch = true) => get<UpdateStatus>(`/api/update/status${qs({ fetch })}`),

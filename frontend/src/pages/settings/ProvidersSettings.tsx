@@ -1,14 +1,14 @@
 /* Providers settings: provider cards + preset picker + full provider editor with test. */
 
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, ChevronDown, FlaskConical, KeyRound, Pencil, Plus, Save, Sparkles, Trash2, XCircle,
+  CheckCircle2, ChevronDown, ExternalLink, FlaskConical, Github, KeyRound, Loader2, LogOut, Pencil, Plus, Save, Sparkles, Trash2, XCircle,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { cls } from '../../lib/format';
 import { applySettingsPatch } from '../../lib/settings';
 import { useStore } from '../../lib/store';
-import type { DiscoveredModel, ProviderSettings } from '../../lib/types';
+import type { CopilotDevice, DiscoveredModel, ProviderSettings } from '../../lib/types';
 import { Badge, Button, Field, InlineError, Input, Modal, SectionCard, Select, Switch, Textarea } from '../../components/ui';
 
 interface ModelDraft { id: string; context_window: number; max_tokens: number; reasoning: 'auto' | 'deepseek' | 'openai' | 'none' }
@@ -16,7 +16,7 @@ interface Draft {
   id: string;
   isNew: boolean;
   name: string;
-  type: 'openai_chat' | 'anthropic' | 'mock';
+  type: 'openai_chat' | 'anthropic' | 'mock' | 'copilot';
   base_url: string;
   api_key: string;
   api_key_set: boolean;
@@ -94,12 +94,13 @@ export function ProvidersSettings() {
       setError(`A provider with id "${id}" already exists.`);
       return null;
     }
+    if (draft.type === 'copilot' && !draft.base_url.trim()) draft.base_url = 'https://api.githubcopilot.com';
     if (draft.type !== 'mock' && !draft.base_url.trim()) {
       setError('Base URL is required (e.g. https://api.deepseek.com).');
       return null;
     }
     const models = draft.models.filter((m) => m.id.trim()).map((m) => ({ ...m, id: m.id.trim() }));
-    if (draft.type !== 'mock' && models.length === 0) {
+    if (draft.type !== 'mock' && draft.type !== 'copilot' && models.length === 0) {
       setError('Add at least one model id.');
       return null;
     }
@@ -240,7 +241,7 @@ export function ProvidersSettings() {
                   <div className="row" style={{ gap: 7 }}>
                     <span className="provider-row__name">{p.name || pid}</span>
                     <span className="mono muted" style={{ fontSize: 11.5 }}>{pid}</span>
-                    <Badge tone={p.type === 'anthropic' ? 'violet' : p.type === 'mock' ? 'neutral' : 'blue'}>{p.type === 'openai_chat' ? 'openai-compatible' : p.type}</Badge>
+                    <Badge tone={p.type === 'anthropic' || p.type === 'copilot' ? 'violet' : p.type === 'mock' ? 'neutral' : 'blue'}>{p.type === 'openai_chat' ? 'openai-compatible' : p.type === 'copilot' ? 'github copilot' : p.type}</Badge>
                     {p.enabled === false && <Badge>disabled</Badge>}
                   </div>
                   <div className="provider-row__url mono truncate">{p.base_url || '—'}</div>
@@ -301,18 +302,42 @@ export function ProvidersSettings() {
               <Field label="Provider id" hint="Used in task settings and model refs."><Input className="mono" value={draft.id} disabled={!draft.isNew} onChange={(e) => setDraft({ ...draft, id: e.target.value })} data-testid="provider-id" /></Field>
               <Field label="Display name"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} data-testid="provider-name" /></Field>
               <Field label="API type">
-                <Select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as Draft['type'] })} data-testid="provider-type">
+                <Select
+                  value={draft.type} data-testid="provider-type"
+                  onChange={(e) => {
+                    const t = e.target.value as Draft['type'];
+                    setDraft({ ...draft, type: t, ...(t === 'copilot' && !draft.base_url.trim() ? { base_url: 'https://api.githubcopilot.com' } : {}) });
+                  }}
+                >
                   <option value="openai_chat">OpenAI-compatible (chat completions)</option>
                   <option value="anthropic">Anthropic Messages</option>
+                  <option value="copilot">GitHub Copilot (sign in with GitHub)</option>
                   <option value="mock">Mock (offline tests)</option>
                 </Select>
               </Field>
             </div>
             <div className="grid-2">
-              <Field label="Base URL"><Input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://api.deepseek.com" data-testid="provider-base-url" /></Field>
-              <Field label="API key" hint={draft.api_key_set ? 'A key is saved — leave blank to keep it. A new value replaces it.' : 'Stored in ~/.salfa/.env as SALFA_<ID>_API_KEY.'}>
-                <Input className="mono" type="password" value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.api_key_set ? `•••• saved${draft.api_key_hint ? ` (…${draft.api_key_hint})` : ''}` : 'sk-…'} autoComplete="new-password" data-testid="provider-api-key" />
+              <Field label="Base URL" hint={draft.type === 'copilot' ? 'Copilot API endpoint (usually https://api.githubcopilot.com — taken from the token response when available).' : undefined}>
+                <Input className="mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder={draft.type === 'copilot' ? 'https://api.githubcopilot.com' : 'https://api.deepseek.com'} data-testid="provider-base-url" />
               </Field>
+              {draft.type === 'copilot' ? (
+                <Field label="GitHub account" hint="Uses GitHub's device flow — Salfa never sees your password. The token is stored in ~/.salfa/.env.">
+                  {draft.isNew ? (
+                    <div className="inline-warn" style={{ margin: 0 }}>Save the provider first, then connect your GitHub account.</div>
+                  ) : (
+                    <CopilotAuth
+                      providerId={draft.id}
+                      key={`${draft.id}:${draft.api_key_set ? 'set' : 'unset'}`}
+                      onConnected={() => setDraft((d) => (d ? { ...d, api_key_set: true, api_key: '' } : d))}
+                      onDisconnected={() => setDraft((d) => (d ? { ...d, api_key_set: false, api_key_hint: '' } : d))}
+                    />
+                  )}
+                </Field>
+              ) : (
+                <Field label="API key" hint={draft.api_key_set ? 'A key is saved — leave blank to keep it. A new value replaces it.' : 'Stored in ~/.salfa/.env as SALFA_<ID>_API_KEY.'}>
+                  <Input className="mono" type="password" value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} placeholder={draft.api_key_set ? `•••• saved${draft.api_key_hint ? ` (…${draft.api_key_hint})` : ''}` : 'sk-…'} autoComplete="new-password" data-testid="provider-api-key" />
+                </Field>
+              )}
             </div>
 
             <div>
@@ -422,3 +447,144 @@ export function ProvidersSettings() {
 }
 
 export default ProvidersSettings;
+
+
+/* ------------------------------------------------------------- GitHub Copilot auth */
+
+function CopilotAuth({ providerId, onConnected, onDisconnected }: {
+  providerId: string;
+  onConnected: () => void;
+  onDisconnected: () => void;
+}) {
+  const toast = useStore((s) => s.toast);
+  const refreshSettings = useStore((s) => s.refreshSettings);
+  const [status, setStatus] = useState<{ connected: boolean; user?: string; error?: string } | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [flow, setFlow] = useState<CopilotDevice | null>(null);
+  const [polling, setPolling] = useState(false);
+  const [flowError, setFlowError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const cancelledRef = useRef(false);
+
+  const check = useCallback(async () => {
+    setChecking(true);
+    try {
+      const res = await api.copilotStatus(providerId);
+      setStatus(res);
+    } catch (err) {
+      setStatus({ connected: false, error: (err as Error).message });
+    } finally {
+      setChecking(false);
+    }
+  }, [providerId]);
+
+  useEffect(() => {
+    cancelledRef.current = false;
+    void check();
+    return () => { cancelledRef.current = true; };
+  }, [check]);
+
+  const start = async () => {
+    setFlowError('');
+    setBusy(true);
+    try {
+      const dev = await api.copilotDevice();
+      setFlow(dev);
+      setPolling(true);
+      void pollLoop(dev);
+    } catch (err) {
+      toast('error', 'Could not start GitHub sign-in', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pollLoop = async (dev: CopilotDevice) => {
+    const deadline = Date.now() + (dev.expires_in || 900) * 1000;
+    let interval = Math.max(2, dev.interval || 5) * 1000;
+    while (!cancelledRef.current && Date.now() < deadline) {
+      await new Promise((r) => window.setTimeout(r, interval));
+      if (cancelledRef.current) return;
+      try {
+        const res = await api.copilotPoll(providerId, dev.device_code);
+        if (res.status === 'ok') {
+          setPolling(false);
+          setFlow(null);
+          toast('success', 'GitHub Copilot connected', res.user ? `Signed in as ${res.user}. Now click Discover models.` : 'Now click Discover models.');
+          await refreshSettings();
+          onConnected();
+          await check();
+          return;
+        }
+        if (res.status === 'slow_down') { interval += 5000; continue; }
+        if (res.status === 'expired') { setFlowError('The code expired — start again.'); break; }
+        if (res.status === 'denied') { setFlowError('Sign-in was cancelled on GitHub.'); break; }
+        if (res.status === 'error') { setFlowError(res.error || 'GitHub returned an error.'); break; }
+      } catch (err) {
+        setFlowError((err as Error).message);
+        break;
+      }
+    }
+    if (!cancelledRef.current) setPolling(false);
+  };
+
+  const cancel = () => {
+    cancelledRef.current = true;
+    setPolling(false);
+    setFlow(null);
+  };
+
+  const disconnect = async () => {
+    setBusy(true);
+    try {
+      await api.copilotDisconnect(providerId);
+      toast('success', 'Disconnected from GitHub');
+      await refreshSettings();
+      onDisconnected();
+      await check();
+    } catch (err) {
+      toast('error', 'Could not disconnect', (err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (checking && !status) {
+    return <div className="copilot-auth muted"><Loader2 size={13} className="spin" /> Checking GitHub sign-in…</div>;
+  }
+  if (status?.connected) {
+    return (
+      <div className="copilot-auth is-on" data-testid="copilot-connected">
+        <span className="copilot-auth__user"><Github size={14} />Connected{status.user ? <> as <b>{status.user}</b></> : ''}</span>
+        <Button size="xs" variant="ghost" icon={LogOut} loading={busy} onClick={() => void disconnect()} data-testid="copilot-disconnect">Disconnect</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="copilot-auth" data-testid="copilot-auth">
+      {flow ? (
+        <div className="copilot-flow" data-testid="copilot-flow">
+          <div className="copilot-flow__code" data-testid="copilot-user-code">{flow.user_code}</div>
+          <div className="copilot-flow__hint">
+            Open{' '}
+            <a href={flow.verification_uri_complete || flow.verification_uri} target="_blank" rel="noreferrer" className="link">
+              {flow.verification_uri.replace(/^https?:\/\//, '')} <ExternalLink size={11} />
+            </a>{' '}
+            and enter the code above. Waiting for you to authorize{polling ? '…' : ''}
+          </div>
+          {flowError && <InlineError>{flowError}</InlineError>}
+          <div className="row" style={{ gap: 6 }}>
+            <Button size="xs" variant="ghost" onClick={cancel}>Cancel</Button>
+            {!polling && <Button size="xs" variant="secondary" onClick={() => { setFlowError(''); setPolling(true); void pollLoop(flow); }}>Retry</Button>}
+          </div>
+        </div>
+      ) : (
+        <>
+          <Button size="sm" variant="secondary" icon={Github} loading={busy} onClick={() => void start()} data-testid="copilot-connect">Connect GitHub account</Button>
+          {flowError && <InlineError>{flowError}</InlineError>}
+          {status?.error && !flowError && <div className="field__hint" style={{ color: 'var(--amber)' }}>{status.error}</div>}
+        </>
+      )}
+    </div>
+  );
+}

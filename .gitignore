@@ -16,6 +16,7 @@ e2e/playwright-report/
 e2e/.playwright/
 e2e/.home/
 e2e/.repo/
+e2e/e2e-other/
 
 # Local state
 .env

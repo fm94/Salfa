@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bot, Check, ChevronDown, FileDiff, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
-  ShieldCheck, Sparkles, Folder,
+  Bot, Check, ChevronDown, FileDiff, Folder, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
+  ShieldCheck, Sparkles, Workflow as WorkflowIcon, Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { approvalLabel, cls, shortenPath } from '../lib/format';
+import { approvalLabel, cls, shortenPath, shortModel } from '../lib/format';
 import { emptyDetail, useStore } from '../lib/store';
 import type { ApprovalMode, TabId } from '../lib/types';
 import { useDismissable } from '../components/ui';
@@ -16,6 +16,7 @@ import { ChatTab } from './ChatTab';
 import { FilesTab, type FilesIntent } from './FilesTab';
 import { ChangesTab } from './ChangesTab';
 import { ReviewTab } from './ReviewTab';
+import { WorkflowTab } from './WorkflowTab';
 
 const APPROVAL_INFO: Record<ApprovalMode, { label: string; desc: string; icon: typeof Shield }> = {
   ask: { label: 'Manual approval', desc: 'Every shell command, file write and mutating tool asks first.', icon: ShieldAlert },
@@ -86,10 +87,24 @@ export function TaskView({ taskId }: { taskId: string }) {
 
   const setTab = (t: TabId) => patchDetail(taskId, { tab: t });
 
+  const quick = task.kind === 'quick';
+  const extraDirs = task.extra_dirs || [];
+
+  // splitRootPath: "other-project/src/a.js" with extra_dirs [other-project] → { root: 'other-project', path: 'src/a.js' }
+  const splitRootPath = (path: string): { root: string; path: string } => {
+    for (const d of extraDirs) {
+      if (path === d.name || path.startsWith(d.name + '/')) {
+        return { root: d.name, path: path.slice(d.name.length).replace(/^\//, '') };
+      }
+    }
+    return { root: '', path };
+  };
+
   const pickQuickOpenFile = (path: string) => {
     const cur = useStore.getState().details[taskId] || emptyDetail();
-    const changed = !!cur.changes?.files.some((f) => f.path === path || f.path.endsWith('/' + path));
-    patchDetail(taskId, { tab: 'files', filePath: path, fileMode: changed ? 'diff' : 'code' });
+    const { root, path: rel } = splitRootPath(path);
+    const changed = !root && !!cur.changes?.files.some((f) => f.path === rel || f.path.endsWith('/' + rel));
+    patchDetail(taskId, { tab: 'files', fileRoot: root, filePath: rel, fileMode: changed ? 'diff' : 'code' });
     setQuickOpen(false);
   };
 
@@ -174,18 +189,32 @@ export function TaskView({ taskId }: { taskId: string }) {
             </button>
           )}
           <div className="tv__meta">
-            <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
-              <Bot size={12} />{agent?.name || task.agent_id}
-            </span>
-            <span className="tv__meta-chip mono" title={`Working directory: ${task.workdir}`}>
-              <Folder size={12} />{shortenPath(task.workdir, 34)}
-            </span>
+            {quick ? (
+              <>
+                <span className="tv__meta-chip tv__meta-chip--quick" title="Quick chat: only the quick-chat system prompt — no workspace, tools, memory or skills">
+                  <Zap size={12} />Quick chat · no context
+                </span>
+                <span className="tv__meta-chip" title="Model / provider">
+                  <Bot size={12} />{shortModel(task.model)}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
+                  <Bot size={12} />{agent?.name || task.agent_id}
+                </span>
+                <span className="tv__meta-chip mono" title={[task.workdir, ...extraDirs.map((e) => `${e.name}: ${e.path}`)].join('\n')}>
+                  <Folder size={12} />{shortenPath(task.workdir, 34)}
+                  {extraDirs.length > 0 && <b className="tv__meta-plus" title={extraDirs.map((e) => e.name).join(', ')}>+{extraDirs.length}</b>}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         <div className="tv__controls">
           <ModelPicker task={task} />
-          <div className="pop-anchor" ref={approvalRef}>
+          {!quick && <div className="pop-anchor" ref={approvalRef}>
             <button className={cls('approval-pill', task.approval_mode === 'yolo' && 'is-yolo', task.approval_mode === 'ask' && 'is-ask')} onClick={() => setApprovalOpen((o) => !o)} title="Approval mode" data-testid="approval-pill">
               <approval.icon size={13} />
               <span>{approvalLabel(task.approval_mode)}</span>
@@ -207,41 +236,52 @@ export function TaskView({ taskId }: { taskId: string }) {
                 })}
               </div>
             )}
-          </div>
-          <span className="tv__divider" />
-          <button className="iconbtn" title="Reload context (new prompt epoch — re-reads memory, skills, AGENTS.md)" onClick={reloadContext} disabled={busy === 'reload'} data-testid="reload-context">
-            <RefreshCw size={15} className={busy === 'reload' ? 'spin' : ''} />
-          </button>
-          <button className="iconbtn" title="Compact context now (summarize earlier messages)" onClick={compact} disabled={busy === 'compact'} data-testid="compact-context">
-            <Minimize2 size={15} />
-          </button>
-          <button className="iconbtn" title="Learn from this task now (memory + skills)" onClick={learn} disabled={busy === 'learn'} data-testid="learn-now">
-            <Sparkles size={15} className={busy === 'learn' ? 'spin' : ''} />
-          </button>
+          </div>}
+          {!quick && (
+            <>
+              <span className="tv__divider" />
+              <button className="iconbtn" title="Reload context (new prompt epoch — re-reads memory, skills, AGENTS.md)" onClick={reloadContext} disabled={busy === 'reload'} data-testid="reload-context">
+                <RefreshCw size={15} className={busy === 'reload' ? 'spin' : ''} />
+              </button>
+              <button className="iconbtn" title="Compact context now (summarize earlier messages)" onClick={compact} disabled={busy === 'compact'} data-testid="compact-context">
+                <Minimize2 size={15} />
+              </button>
+              <button className="iconbtn" title="Learn from this task now (memory + skills)" onClick={learn} disabled={busy === 'learn'} data-testid="learn-now">
+                <Sparkles size={15} className={busy === 'learn' ? 'spin' : ''} />
+              </button>
+            </>
+          )}
         </div>
       </header>
 
-      <nav className="tv__tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'chat'} className={cls('tv__tab', tab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
-          <MessageSquare size={14} /><span>Chat</span>
-        </button>
-        <button role="tab" aria-selected={tab === 'files'} className={cls('tv__tab', tab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
-          <FolderTree size={14} /><span>Files</span>
-        </button>
-        <button role="tab" aria-selected={tab === 'changes'} className={cls('tv__tab', tab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
-          <FileDiff size={14} /><span>Changes</span>
-          {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
-        </button>
-        <button role="tab" aria-selected={tab === 'review'} className={cls('tv__tab', tab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
-          <GitCompareArrows size={14} /><span>Review</span>
-        </button>
-      </nav>
+      {!quick && (
+        <nav className="tv__tabs" role="tablist">
+          <button role="tab" aria-selected={tab === 'chat'} className={cls('tv__tab', tab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
+            <MessageSquare size={14} /><span>Chat</span>
+          </button>
+          <button role="tab" aria-selected={tab === 'files'} className={cls('tv__tab', tab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
+            <FolderTree size={14} /><span>Files</span>
+          </button>
+          <button role="tab" aria-selected={tab === 'changes'} className={cls('tv__tab', tab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
+            <FileDiff size={14} /><span>Changes</span>
+            {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
+          </button>
+          <button role="tab" aria-selected={tab === 'review'} className={cls('tv__tab', tab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
+            <GitCompareArrows size={14} /><span>Review</span>
+          </button>
+          <button role="tab" aria-selected={tab === 'workflow'} className={cls('tv__tab', tab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} data-testid="tab-workflow">
+            <WorkflowIcon size={14} /><span>Workflow</span>
+            {task.workflow_id && (task.workflow_state?.completed || []).length > 0 && <span className="tv__tab-badge" data-testid="workflow-badge" title="Completed workflow stages">{task.workflow_state!.completed!.length}</span>}
+          </button>
+        </nav>
+      )}
 
       <div className="tv__body">
         {tab === 'chat' && <ChatTab task={task} detail={d} />}
-        {tab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
-        {tab === 'changes' && <ChangesTab task={task} detail={d} />}
-        {tab === 'review' && <ReviewTab task={task} />}
+        {!quick && tab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
+        {!quick && tab === 'changes' && <ChangesTab task={task} detail={d} />}
+        {!quick && tab === 'review' && <ReviewTab task={task} />}
+        {!quick && tab === 'workflow' && <WorkflowTab task={task} />}
       </div>
 
       <QuickOpen taskId={taskId} open={quickOpen} onClose={() => setQuickOpen(false)} onPick={pickQuickOpenFile} />

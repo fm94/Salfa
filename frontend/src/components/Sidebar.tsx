@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
-  BookOpen, Bot, Brain, Plug, Plus, Search, Settings, Trash2, Wrench,
+  BookOpen, Bot, Brain, Plug, Plus, Search, Settings, Trash2, Wrench, X, Zap,
 } from 'lucide-react';
 import { useStore, type ActiveView } from '../lib/store';
 import { basename, cls, relativeTime, shortModel } from '../lib/format';
@@ -29,6 +29,10 @@ export function taskGlyphClass(task: Task, unread: boolean): string {
 }
 
 export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
+  const sidebarOpen = useStore((s) => s.sidebarOpen);
+  const setSidebarOpen = useStore((s) => s.setSidebarOpen);
+  const createTask = useStore((s) => s.createTask);
+  const [creatingQuick, setCreatingQuick] = useState(false);
   const tasks = useStore((s) => s.tasks);
   const taskOrder = useStore((s) => s.taskOrder);
   const active = useStore((s) => s.active);
@@ -63,17 +67,33 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const host = meta?.home ? 'local' : 'remote';
 
   return (
-    <aside className="sidebar">
+    <aside className={cls('sidebar', sidebarOpen && 'is-open')} data-testid="sidebar">
       <div className="brand">
         <SalfaMark size={28} />
         <span className="brand__name">Salfa</span>
         <span className="brand__ver">v{meta?.version || '0.1.0'}</span>
       </div>
 
+      <button className="sidebar__close iconbtn" onClick={() => setSidebarOpen(false)} title="Close menu" aria-label="Close menu">
+        <X size={16} />
+      </button>
       <div className="sidebar__top">
         <button className="newtask-btn" onClick={onNewTask} data-testid="new-task">
           <Plus size={16} strokeWidth={2.4} />
           <span>New task</span>
+        </button>
+        <button
+          className="quickchat-btn" data-testid="quick-chat"
+          title="Quick chat — no workspace, no context: just the quick-chat system prompt"
+          disabled={creatingQuick}
+          onClick={async () => {
+            setCreatingQuick(true);
+            await createTask({ kind: 'quick', title: 'Quick chat' });
+            setCreatingQuick(false);
+          }}
+        >
+          <Zap size={14} />
+          <span>Quick chat</span>
         </button>
         <div className="search">
           <Search size={13} />
@@ -88,41 +108,71 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         {filtered.length === 0 ? (
           <div className="tasklist__empty">{query ? 'No tasks match your search.' : 'No tasks yet. Create your first one.'}</div>
         ) : (
-          filtered.map((t) => {
-            const activeTask = active && active.kind === 'task' && active.id === t.id;
-            const unread = !!details[t.id]?.unread;
-            return (
-              <div
-                key={t.id}
-                role="button" tabIndex={0}
-                className={cls('task-item', activeTask && 'is-active')}
-                onClick={() => openTask(t.id)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t.id); } }}
-                data-testid={`task-item`} data-task-id={t.id} data-status={t.status}
-              >
-                <span className="task-item__glyph">
-                  <span className={taskGlyphClass(t, unread)} data-testid="task-glyph" />
-                </span>
-                <span className="task-item__body">
-                  <span className="task-item__title">{t.title}</span>
-                  <span className="task-item__meta">
-                    <b>{agentName[t.agent_id] || t.agent_id}</b>
-                    <span className="dot">·</span>
-                    <span>{shortModel(t.model)}</span>
-                    <span className="dot">·</span>
-                    <span>{relativeTime(t.updated_at)}</span>
-                  </span>
-                </span>
-                {unread && !activeTask && <span className="task-item__unread" title="Finished while you were away" />}
-                <button
-                  className="iconbtn task-item__del" title="Delete task" aria-label="Delete task"
-                  onClick={(e) => { e.stopPropagation(); setConfirmDelete(t); }}
+          (() => {
+            const quickTasks = filtered.filter((t) => t.kind === 'quick');
+            const normalTasks = filtered.filter((t) => t.kind !== 'quick');
+            const renderItem = (t: Task) => {
+              const activeTask = active && active.kind === 'task' && active.id === t.id;
+              const unread = !!details[t.id]?.unread;
+              const isQuick = t.kind === 'quick';
+              return (
+                <div
+                  key={t.id}
+                  role="button" tabIndex={0}
+                  className={cls('task-item', activeTask && 'is-active', isQuick && 'task-item--quick')}
+                  onClick={() => openTask(t.id)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t.id); } }}
+                  data-testid={`task-item`} data-task-id={t.id} data-status={t.status} data-kind={t.kind || 'task'}
                 >
-                  <Trash2 size={13} />
-                </button>
-              </div>
+                  <span className="task-item__glyph">
+                    <span className={taskGlyphClass(t, unread)} data-testid="task-glyph" />
+                  </span>
+                  <span className="task-item__body">
+                    <span className="task-item__title">
+                      {isQuick && <Zap size={11} className="task-item__quickicon" />}
+                      {t.title}
+                    </span>
+                    <span className="task-item__meta">
+                      {isQuick ? (
+                        <>
+                          <b>Quick chat</b>
+                          <span className="dot">·</span>
+                          <span>{shortModel(t.model)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <b>{agentName[t.agent_id] || t.agent_id}</b>
+                          <span className="dot">·</span>
+                          <span>{shortModel(t.model)}</span>
+                        </>
+                      )}
+                      <span className="dot">·</span>
+                      <span>{relativeTime(t.updated_at)}</span>
+                    </span>
+                  </span>
+                  {unread && !activeTask && <span className="task-item__unread" title="Finished while you were away" />}
+                  <button
+                    className="iconbtn task-item__del" title="Delete task" aria-label="Delete task"
+                    onClick={(e) => { e.stopPropagation(); setConfirmDelete(t); }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              );
+            };
+            return (
+              <>
+                {quickTasks.length > 0 && (
+                  <>
+                    <div className="tasklist__section" data-testid="quick-chats-section"><Zap size={11} /> Quick chats</div>
+                    {quickTasks.map(renderItem)}
+                  </>
+                )}
+                {normalTasks.length > 0 && quickTasks.length > 0 && <div className="tasklist__section">Tasks</div>}
+                {normalTasks.map(renderItem)}
+              </>
             );
-          })
+          })()
         )}
       </div>
 
@@ -144,7 +194,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         open={!!confirmDelete}
         onClose={() => setConfirmDelete(null)}
         title="Delete this task?"
-        subtitle={confirmDelete ? `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.` : ''}
+        subtitle={confirmDelete ? (confirmDelete.kind === 'quick' ? `“${confirmDelete.title}” and its whole conversation will be removed from Salfa.` : `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`) : ''}
         width={440}
         footer={
           <>

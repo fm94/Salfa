@@ -1,7 +1,7 @@
 /* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, clockTime, fmtPercent, fmtTokens, shortModel } from '../lib/format';
 import { useStore, type DetailState } from '../lib/store';
@@ -49,12 +49,30 @@ export function ReasoningBlock({ text, live, defaultOpen }: { text: string; live
   );
 }
 
+function cleanUserContent(content: string): string {
+  // strip the machine blocks Salfa appends to stored user messages (kept at the tail for cache safety)
+  return (content || '').split(/\n\n<(referenced-context|workflow-status)>/)[0].trim();
+}
+
 function UserMessage({ msg }: { msg: Message }) {
   const steer = !!(msg.meta && msg.meta.steer);
+  const refs: { path: string; symbol?: string | null; missing?: boolean }[] = Array.isArray(msg.meta?.refs) ? msg.meta!.refs : [];
+  const text = cleanUserContent(msg.content);
   return (
     <div className="msg msg--user" data-testid="msg-user">
       <div className="msg__bubble">
-        <div className="msg__text">{msg.content}</div>
+        <div className="msg__text">
+          {text}
+          {refs.length > 0 && (
+            <div className="msg__refs" data-testid="msg-refs">
+              {refs.map((r, i) => (
+                <span key={i} className={cls('ref-chip', r.missing && 'is-missing')} title={r.missing ? 'Symbol not found when the message was sent' : r.path}>
+                  <FileCode2 size={11} />{r.path}{r.symbol ? `#${r.symbol}` : ''}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="msg__meta">
           {steer && <span className="badge badge--violet">steered</span>}
           <span>{clockTime(msg.created_at)}</span>
@@ -237,14 +255,28 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
           {empty && (
             <div className="chat-empty">
               <AssistantOrb />
-              <div className="chat-empty__title">Ready when you are</div>
+              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : 'Ready when you are'}</div>
               <div className="chat-empty__sub">
-                You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.
+                {task.kind === 'quick' ? (
+                  <>This conversation has no project context: only the quick-chat system prompt (editable in Settings → Context &amp; learning). No tools, no workspace, no memory.</>
+                ) : (
+                  <>You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.</>
+                )}
               </div>
               <div className="chat-empty__tips">
-                <span><Check size={12} /> Files it edits show up for hunk-by-hunk review</span>
-                <span><Check size={12} /> Queue or steer while it works</span>
-                <span><Check size={12} /> Learning updates memory &amp; skills for next time</span>
+                {task.kind === 'quick' ? (
+                  <>
+                    <span><Check size={12} /> Fast answers without loading a repository</span>
+                    <span><Check size={12} /> Keep everything else in regular tasks</span>
+                  </>
+                ) : (
+                  <>
+                    <span><Check size={12} /> Files it edits show up for hunk-by-hunk review</span>
+                    <span><Check size={12} /> Type <span className="kbd">@</span> to reference files or functions like @src/app.ts#main</span>
+                    <span><Check size={12} /> Queue or steer while it works</span>
+                    <span><Check size={12} /> Learning updates memory &amp; skills for next time</span>
+                  </>
+                )}
               </div>
             </div>
           )}

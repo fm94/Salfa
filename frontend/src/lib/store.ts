@@ -19,6 +19,7 @@ export interface DetailState {
   changes: ChangesData | null;
   tab: TabId;
   filePath: string | null;
+  fileRoot: string;
   fileMode: 'code' | 'diff';
   focusChange: { path: string; nonce: number } | null;
   fileRefresh: number;
@@ -42,6 +43,7 @@ export function emptyDetail(): DetailState {
     changes: null,
     tab: 'chat',
     filePath: null,
+    fileRoot: '',
     fileMode: 'code',
     focusChange: null,
     fileRefresh: 0,
@@ -68,6 +70,8 @@ interface Store {
   memoryVersion: number;
   skillsVersion: number;
   mcpVersion: number;
+  workflowsVersion: number;
+  sidebarOpen: boolean;
 
   boot: () => Promise<void>;
   connectTo: (baseUrl: string, token: string) => Promise<boolean>;
@@ -90,6 +94,7 @@ interface Store {
   resolveApproval: (approval: Approval, decision: 'allow' | 'deny', reason?: string, remember?: boolean) => Promise<void>;
   answerQuestion: (q: Question, answer: string) => Promise<void>;
   applyUi: (settings: SettingsData) => void;
+  setSidebarOpen: (open: boolean) => void;
 }
 
 let wsHandle: WsHandle | null = null;
@@ -143,6 +148,10 @@ export const useStore = create<Store>((set, get) => ({
   memoryVersion: 0,
   skillsVersion: 0,
   mcpVersion: 0,
+  workflowsVersion: 0,
+  sidebarOpen: false,
+
+  setSidebarOpen: (open) => set({ sidebarOpen: open }),
 
   applyUi: (settings) => {
     applyUiToDom(settings);
@@ -272,6 +281,7 @@ export const useStore = create<Store>((set, get) => ({
       const prev = s.details[id];
       return {
         active: { kind: 'task', id },
+        sidebarOpen: false,
         details: { ...s.details, [id]: prev ? { ...prev, unread: false } : emptyDetail() },
       };
     });
@@ -282,7 +292,7 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   openPage: (page, param) => {
-    set({ active: { kind: 'page', page, param } });
+    set({ active: { kind: 'page', page, param }, sidebarOpen: false });
   },
 
   refreshDetail: async (id) => {
@@ -619,6 +629,28 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     }
     case 'settings.updated': {
       void get().refreshSettings();
+      break;
+    }
+    case 'workflow.updated': {
+      if (!tid) break;
+      const state = p.state as import('./types').WorkflowState | undefined;
+      const task = p.task as Task | undefined;
+      let curTask = task || s.tasks[tid];
+      if (curTask && state) {
+        curTask = { ...curTask, workflow_state: state, workflow_id: state.workflow_id ?? curTask.workflow_id ?? null };
+      }
+      if (curTask) {
+        const tasks = { ...s.tasks, [curTask.id]: curTask };
+        set({ tasks, taskOrder: sortTaskOrder(tasks) });
+      }
+      break;
+    }
+    case 'workflows.updated': {
+      set({ workflowsVersion: s.workflowsVersion + 1 });
+      if (tid) {
+        // a bound workflow (or its plan) changed — the backend rebuilt the task's epoch
+        void get().refreshDetail(tid);
+      }
       break;
     }
     case 'tools.updated': {

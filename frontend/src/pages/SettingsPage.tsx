@@ -347,6 +347,13 @@ function ContextSection() {
   const [skillDesc, setSkillDesc] = useState(String(settings.skills.index_desc_limit));
   const [maxWrites, setMaxWrites] = useState(String(settings.learning.max_writes_per_task));
   const [saving, setSaving] = useState<string | null>(null);
+  const cx = settings.context;
+  const [cxFlags, setCxFlags] = useState<Record<string, boolean>>({
+    identity: cx.identity, agent_profile: cx.agent_profile, rules: cx.rules, environment: cx.environment,
+    location: cx.location, standards: cx.standards, memory: cx.memory, skills: cx.skills,
+  });
+  const [cxCustom, setCxCustom] = useState(cx.custom_instructions);
+  const [cxQuick, setCxQuick] = useState(cx.quick_chat_prompt);
 
   const patch = async (key: string, body: Record<string, unknown>, msg: string) => {
     setSaving(key);
@@ -358,8 +365,55 @@ function ContextSection() {
     }
   };
 
+  const CX_TOGGLES: { key: keyof typeof cxFlags; label: string; hint: string }[] = [
+    { key: 'identity', label: 'Identity line', hint: '“You are Salfa, an agentic assistant…” at the top of the prompt.' },
+    { key: 'agent_profile', label: 'Agent profile', hint: 'Agent name, description and soul for this task.' },
+    { key: 'rules', label: 'Operating rules', hint: 'How to use tools, the CLI bridge, approvals, verification rules.' },
+    { key: 'environment', label: 'Environment', hint: 'OS, shell, date/time and git branch.' },
+    { key: 'location', label: 'Location', hint: 'Host name, working directory and extra workspace folders.' },
+    { key: 'standards', label: 'Project standards', hint: 'AGENTS.md / CLAUDE.md / … from the project tree (still honours the switch below).' },
+    { key: 'memory', label: 'Memory snapshot', hint: 'MEMORY.md and USER.md frozen at epoch start (still honours the Memory switch).' },
+    { key: 'skills', label: 'Skill index', hint: 'Names + descriptions of skills the agent can load with skill_view.' },
+  ];
+
   return (
     <>
+      <SectionCard
+        title="Context injection"
+        description="Exactly what Salfa puts into a task's system prompt. Each block is stamped once per prompt epoch, so turning a block off and reloading context keeps prefix caching hot. Quick chats ignore all of this and use only the quick-chat prompt below."
+        actions={
+          <Button
+            variant="primary" size="sm" icon={Save} loading={saving === 'ctx'} data-testid="save-context"
+            onClick={() => patch('ctx', { context: { ...cxFlags, custom_instructions: cxCustom.trim(), quick_chat_prompt: cxQuick.trim() } }, 'Context injection saved')}
+          >
+            Save context settings
+          </Button>
+        }
+      >
+        <div className="ctx-grid">
+          {CX_TOGGLES.map((t) => (
+            <label key={t.key} className={cls('ctx-toggle', cxFlags[t.key] && 'is-on')} title={t.hint}>
+              <Switch checked={!!cxFlags[t.key]} onChange={(v) => setCxFlags((f) => ({ ...f, [t.key]: v }))} label={t.label} testId={`ctx-toggle-${t.key}`} />
+              <span className="ctx-toggle__body">
+                <b>{t.label}</b>
+                <small>{t.hint}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="grid-2" style={{ marginTop: 12 }}>
+          <Field label="Custom instructions" hint="Appended to every task's system prompt as “# Custom instructions” (e.g. coding conventions, tone, do-nots). Empty = none.">
+            <Textarea rows={4} value={cxCustom} onChange={(e) => setCxCustom(e.target.value)} placeholder="e.g. Always answer in English. Prefer small commits. Never touch the legacy/ folder." data-testid="ctx-custom" />
+          </Field>
+          <Field label="Quick-chat system prompt" hint="Quick chats send ONLY this system prompt — no environment, memory, skills, tools or standards.">
+            <Textarea rows={4} value={cxQuick} onChange={(e) => setCxQuick(e.target.value)} data-testid="ctx-quick-prompt" />
+          </Field>
+        </div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+          Changes apply to new tasks and to existing tasks after “Reload context” (⟳ in the task header).
+        </div>
+      </SectionCard>
+
       <SectionCard
         title="Project standards (AGENTS.md and friends)"
         description="Files read from the working directory and its parents when a task starts, plus the global copy. They enter the system prompt once per prompt epoch. Also supports CLAUDE.md, GEMINI.md, .cursorrules and any custom names."

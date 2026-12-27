@@ -301,3 +301,225 @@ test('settings update section reports the checkout status', async ({ page }) => 
   await page.getByTestId('save-update-settings').click();
   await expect(page.locator('.toast', { hasText: 'Update settings saved' })).toBeVisible();
 });
+
+
+test('quick chat: no workspace, no tabs, just the system prompt', async ({ page }) => {
+  await boot(page);
+  await page.getByTestId('quick-chat').click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  await expect(page.locator('.tv__meta')).toContainText('Quick chat · no context');
+  // quick chats expose no Files / Changes / Review / Workflow tabs and no approval pill
+  await expect(page.locator('.tv__tabs')).toHaveCount(0);
+  await expect(page.getByTestId('approval-pill')).toHaveCount(0);
+  await expect(page.getByTestId('reload-context')).toHaveCount(0);
+  await expect(page.getByTestId('chat-empty-title')).toHaveCount(0);
+  await expect(page.locator('.chat-empty__title')).toContainText('Quick chat');
+  await expect(page.getByTestId('quick-chats-section')).toBeVisible();
+  await expect(page.locator('[data-testid=task-item][data-kind=quick]')).toContainText('Quick chat');
+  await send(page, 'hello quick');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello quick');
+  // no tool calls happen in a quick chat
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
+});
+
+test('context injection settings can be toggled and persisted', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-context').click();
+  await expect(page.locator('.ctx-toggle')).toHaveCount(8);
+  await expect(page.getByTestId('ctx-quick-prompt')).toHaveValue(/quick-chat mode/);
+  // location starts enabled → switch it off and save
+  await expect(page.getByTestId('ctx-toggle-location')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('ctx-toggle-location').click();
+  await expect(page.getByTestId('ctx-toggle-location')).toHaveAttribute('aria-checked', 'false');
+  await page.getByTestId('ctx-custom').fill('Always answer in English.');
+  await page.getByTestId('save-context').click();
+  await expect(page.locator('.toast', { hasText: 'Context injection saved' })).toBeVisible();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toContain('location: false');
+  const config = fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8');
+  expect(config).toContain('custom_instructions: Always answer in English.');
+  // switch location back on for later tests
+  await page.getByTestId('ctx-toggle-location').click();
+  await page.getByTestId('ctx-custom').fill('');
+  await page.getByTestId('save-context').click();
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toContain('location: true');
+});
+
+test('multi-root workspace: extra folder, root switcher and cross-root search', async ({ page }) => {
+  const OTHER = path.join(E2E_DIR, 'e2e-other');
+  fs.rmSync(OTHER, { recursive: true, force: true });
+  fs.mkdirSync(OTHER, { recursive: true });
+  fs.writeFileSync(path.join(OTHER, 'notes.md'), 'a cross-root needle lives here\n');
+  fs.writeFileSync(path.join(OTHER, 'lib.js'), 'export function helper(x) {\n  return x * 2;\n}\n');
+
+  await boot(page);
+  await page.getByTestId('new-task').click();
+  await page.getByTestId('new-task-workdir').fill(REPO);
+  await page.getByTestId('new-task-extra-input').fill(OTHER);
+  await page.getByTestId('add-extra-dir').click();
+  await expect(page.getByTestId('extra-dir-chip')).toContainText('e2e-other');
+  await page.locator('.modal input[placeholder="Auto"]').fill('E2E multi-root');
+  await page.getByTestId('create-task').click();
+  await expect(page.getByTestId('task-title')).toHaveText('E2E multi-root');
+  await expect(page.locator('.tv__meta')).toContainText('+1');
+
+  await page.getByTestId('tab-files').click();
+  const rootSel = page.getByTestId('root-select');
+  await expect(rootSel).toBeVisible();
+  await expect(rootSel.locator('option')).toHaveCount(2);
+  await rootSel.selectOption('e2e-other');
+  await expect(page.locator('[data-testid="tree-file"][data-path="notes.md"]')).toBeVisible();
+  await expect(page.locator('[data-testid="tree-file"][data-path="lib.js"]')).toBeVisible();
+
+  // Ctrl+Shift+F searches every root; clicking a hit jumps into that file (and switches root)
+  await page.keyboard.press('Control+Shift+F');
+  await page.getByTestId('search-input').fill('cross-root needle');
+  await expect(page.getByTestId('search-summary')).toContainText('1 result in 1 file');
+  await expect(page.locator('[data-testid="search-file"][data-path="e2e-other/notes.md"]')).toBeVisible();
+  await page.getByTestId('search-match').first().click();
+  await expect(page.locator('.files__view-head')).toContainText('notes.md');
+  await expect(page.locator('.cm-activeLine')).toContainText('cross-root needle');
+});
+
+test('@ mentions reference files and symbols like Copilot', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E mentions');
+  const input = page.getByTestId('composer-input');
+  await input.click();
+  await input.pressSequentially('explain @math');
+  await expect(page.getByTestId('composer-mentions')).toBeVisible();
+  await expect(page.locator('[data-testid="mention-item"][data-kind="file"]').first()).toContainText('math.js');
+  await input.press('Enter');
+  await expect(input).toHaveValue('explain @src/math.js');
+  await input.pressSequentially('#su');
+  await expect(page.locator('[data-testid="mention-item"][data-kind="symbol"]').first()).toContainText('sub');
+  await input.press('Enter');
+  await expect(input).toHaveValue('explain @src/math.js#sub');
+  await input.pressSequentially(' please');
+  await input.press('Enter');
+
+  const user = page.getByTestId('msg-user').last();
+  await expect(user).toContainText('explain @src/math.js#sub please');
+  await expect(user).not.toContainText('referenced-context');
+  await expect(user.getByTestId('msg-refs')).toContainText('src/math.js');
+  await expect(user.getByTestId('msg-refs')).toContainText('src/math.js#sub');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply:');
+});
+
+test('workflow tab: bind a plan, colour stages green as they complete, author workflows and stages', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E workflow');
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.getByTestId('workflow-tab')).toBeVisible();
+  await expect(page.locator('[data-testid="wf-stage"]')).toHaveCount(11);
+
+  // bind the premade "Quick fix" workflow (implement → test)
+  await page.getByTestId('wf-bind').selectOption('quick-fix');
+  await expect(page.locator('.toast', { hasText: 'Workflow bound' })).toBeVisible();
+  const node1 = page.locator('[data-testid="wf-node"][data-node-id="n1"]');
+  const node2 = page.locator('[data-testid="wf-node"][data-node-id="n2"]');
+  await expect(node1).toHaveAttribute('data-next', '1');
+
+  // complete the first stage from chat
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:workflow n1 implemented the feature');
+  await expect(page.locator('.chat__inner')).toContainText('Stage \'Implement\' marked complete');
+  await expect(page.locator('.chat__inner')).toContainText('Next stage: Test');
+  await page.getByTestId('tab-workflow').click();
+  await expect(node1).toHaveAttribute('data-done', '1');
+  await expect(node1).toHaveClass(/is-done/);
+  await expect(node2).toHaveAttribute('data-next', '1');
+  await expect(page.getByTestId('workflow-badge')).toHaveText('1');
+
+  // create a new workflow and build it from the palette (linear chain auto-connects)
+  await page.getByTestId('wf-new').click();
+  await expect(page.locator('.toast', { hasText: 'Workflow created' })).toBeVisible();
+  await expect(page.getByTestId('wf-name')).toHaveValue('New workflow');
+  await expect(page.getByTestId('wf-node')).toHaveCount(0);
+  await page.getByTestId('wf-name').fill('E2E flow');
+  await page.locator('[data-testid="wf-stage"][data-stage="plan"] [data-testid="wf-add-stage"]').click();
+  await page.locator('[data-testid="wf-stage"][data-stage="test"] [data-testid="wf-add-stage"]').click();
+  await page.locator('[data-testid="wf-stage"][data-stage="build"] [data-testid="wf-add-stage"]').click();
+  await expect(page.getByTestId('wf-node')).toHaveCount(3);
+  await expect(page.getByTestId('wf-edge')).toHaveCount(2);
+  // manual connection: node 1 → node 3
+  await page.locator('[data-testid="wf-node"]').first().getByTestId('wf-link').click();
+  await expect(page.getByTestId('wf-linking-hint')).toBeVisible();
+  await page.locator('[data-testid="wf-node"]').nth(2).click();
+  await expect(page.getByTestId('wf-edge')).toHaveCount(3);
+  await page.getByTestId('wf-save').click();
+  await expect(page.locator('.toast', { hasText: 'Workflow saved' })).toBeVisible();
+  await expect(page.getByTestId('wf-select').locator('option', { hasText: 'E2E flow' })).toHaveCount(1);
+
+  // create a custom stage from the stage editor
+  await page.getByTestId('wf-new-stage').click();
+  await page.getByTestId('wf-stage-id').fill('e2e-lint');
+  await page.getByTestId('wf-stage-name').fill('Lint');
+  await page.getByTestId('wf-stage-instructions').fill('Run the linter and fix every warning.');
+  await page.getByTestId('wf-stage-save').click();
+  await expect(page.locator('.toast', { hasText: 'Stage saved' })).toBeVisible();
+  await expect(page.locator('[data-testid="wf-stage"][data-stage="e2e-lint"]')).toBeVisible();
+  await expect(page.locator('[data-testid="wf-stage"][data-stage="e2e-lint"]')).toContainText('Lint');
+});
+
+test('skill creator assistant drafts a skill and saves it', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Skills' }).click();
+  await page.getByTestId('skill-assistant').click();
+  await expect(page.getByTestId('skill-assistant-modal')).toBeVisible();
+  await page.getByTestId('skill-assist-input').fill('deploy checklist');
+  await page.getByTestId('skill-assist-send').click();
+  await expect(page.getByTestId('skill-assist-msg-assistant')).toContainText('```skill');
+  const draft = page.getByTestId('skill-assist-draft');
+  await expect(draft).toContainText('deploy-checklist');
+  await page.getByTestId('skill-assist-use').click();
+  await expect(page.getByTestId('skill-name')).toHaveValue('deploy-checklist');
+  await page.getByTestId('save-skill').click();
+  await expect(page.locator('.toast', { hasText: 'Skill created' })).toBeVisible();
+  await expect(page.locator('[data-testid="skill-card"][data-skill="deploy-checklist"]')).toBeVisible();
+});
+
+test('provider editor offers GitHub Copilot sign-in', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-providers').click();
+  await page.getByTestId('add-provider').click();
+  await page.locator('[data-testid="preset-card"][data-preset="copilot"]').click();
+  await expect(page.getByTestId('provider-type')).toHaveValue('copilot');
+  await expect(page.getByTestId('provider-base-url')).toHaveValue('https://api.githubcopilot.com');
+  // a new unsaved provider is told to save first; no API-key field for Copilot
+  await expect(page.locator('.modal')).toContainText('Save the provider first, then connect your GitHub account.');
+  await expect(page.getByTestId('provider-api-key')).toHaveCount(0);
+  await page.getByTestId('save-provider').click();
+  await expect(page.locator('.toast', { hasText: 'Provider saved' })).toBeVisible();
+  // reopen the saved provider → device-flow connect button is available
+  await page.locator('[data-testid="provider-row"][data-provider="copilot"] [data-testid="provider-edit"]').click();
+  await expect(page.getByTestId('copilot-connect')).toBeVisible();
+  await expect(page.getByTestId('copilot-connect')).toContainText('Connect GitHub account');
+  await page.locator('.modal button', { hasText: 'Cancel' }).click();
+});
+
+test('phone layout: drawer navigation, quick chat and task view at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boot(page);
+  // sidebar starts off-canvas, the mobile bar is visible
+  await expect(page.getByTestId('mobilebar')).toBeVisible();
+  await expect(page.locator('.app')).not.toHaveClass(/is-sidebar-open/);
+  // open the drawer and start a quick chat
+  await page.getByTestId('mobile-menu').click();
+  await expect(page.locator('.app')).toHaveClass(/is-sidebar-open/);
+  await page.getByTestId('quick-chat').click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  await expect(page.locator('.app')).not.toHaveClass(/is-sidebar-open/);
+  await expect(page.getByTestId('mobilebar')).toContainText('Quick chat');
+  await send(page, 'hello phone');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello phone');
+  // open a regular task from the drawer: tabs + composer work, no horizontal overflow
+  await page.getByTestId('mobile-menu').click();
+  await page.locator('[data-testid=task-item][data-kind=task]').first().click();
+  await expect(page.locator('.app')).not.toHaveClass(/is-sidebar-open/);
+  await expect(page.getByTestId('tab-workflow')).toBeVisible();
+  await expect(page.getByTestId('composer-input')).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflow).toBe(false);
+});

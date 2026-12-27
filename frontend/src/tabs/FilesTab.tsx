@@ -89,6 +89,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const [searchError, setSearchError] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [focusTick, setFocusTick] = useState(0);
+  const [root, setRoot] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   // editor plumbing
   const codeRef = useRef<CodeViewHandle>(null);
@@ -100,10 +101,18 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const filePath = detail.filePath;
   const fileMode = detail.fileMode;
   const changes = detail.changes;
+  const extraDirs = task.extra_dirs || [];
+  const roots = useMemo(() => [
+    { name: task.workdir.split(/[\\/]/).filter(Boolean).pop() || 'root', path: task.workdir, primary: true },
+    ...extraDirs.map((d) => ({ name: d.name, path: d.path, primary: false })),
+  ], [task.workdir, extraDirs]);
+  const rootPath = root ? (roots.find((r) => r.name === root)?.path || task.workdir) : task.workdir;
+  const rootRef = useRef(root);
+  rootRef.current = root;
 
   const loadDir = useCallback(async (path: string) => {
     try {
-      const res = await api.files(task.id, path);
+      const res = await api.files(task.id, path, rootRef.current);
       if (path === '') setRootEntries(res.entries);
       else setChildren((prev) => ({ ...prev, [path]: res.entries }));
       setTreeError('');
@@ -125,9 +134,24 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     setResults(null);
     setSearchError('');
     setCollapsed({});
+    setRoot('');
+    rootRef.current = '';
     void loadDir('');
     void fetchChanges(task.id);
   }, [task.id, loadDir, fetchChanges]);
+
+  // a file opened from another root (quick open / changes tab) switches the tree root too
+  useEffect(() => {
+    const want = detail.fileRoot || '';
+    if (want !== rootRef.current) {
+      rootRef.current = want;
+      setRoot(want);
+      setRootEntries(null);
+      setChildren({});
+      setExpanded({ '': true });
+      void loadDir('');
+    }
+  }, [detail.fileRoot, loadDir]);
 
   // live refresh when files change on disk (agent edits, saves, accept/reject): keep the tree expanded
   const expandedRef = useRef(expanded);
@@ -152,7 +176,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     let cancelled = false;
     setFileLoading(true);
     setFileError('');
-    api.file(task.id, filePath)
+    api.file(task.id, filePath, root)
       .then((res) => {
         if (cancelled) return;
         setFile(res);
@@ -165,14 +189,15 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
       .catch((err) => { if (!cancelled) { setFileError(parseErrorText(err)); setFile(null); } })
       .finally(() => { if (!cancelled) setFileLoading(false); });
     return () => { cancelled = true; };
-  }, [task.id, filePath, reloadTick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id, filePath, reloadTick, root]);
 
   // clear buffer state when switching files (a pending "open at line" targets the new file)
   useEffect(() => {
     setDraft(null);
     setDiskChanged(false);
-    setGoto((g) => (g && g.path === filePath ? g : null));
-  }, [filePath, task.id]);
+    setGoto((g) => (g && g.path === filePath && (g as any).root === root ? g : null));
+  }, [filePath, task.id, root]);
 
   // intents from global shortcuts (TaskView)
   useEffect(() => {
@@ -207,9 +232,10 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   // spinner to give way to the editor — codeRef is null while the spinner shows)
   useEffect(() => {
     if (!goto || fileLoading || !file || file.path !== goto.path || fileMode !== 'code') return;
+    if (((goto as any).root || '') !== root) return;
     setGoto(null);
     codeRef.current?.gotoLine(goto.line);
-  }, [goto, file, fileMode, fileLoading]);
+  }, [goto, file, fileMode, fileLoading, root]);
 
   // project text search (debounced, cancellable)
   useEffect(() => {
@@ -235,8 +261,27 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [q, optCase, optWord, optRegex, panel, task.id]);
 
-  const changedFor = useCallback((p: string) => changes?.files.find((f) => f.path === p || f.path.endsWith('/' + p)), [changes]);
+  const changedFor = useCallback((p: string) => (root ? undefined : changes?.files.find((f) => f.path === p || f.path.endsWith('/' + p))), [changes, root]);
   const changedCount = changes?.files.length || 0;
+
+  const switchRoot = (r: string) => {
+    rootRef.current = r;
+    setRoot(r);
+    setRootEntries(null);
+    setChildren({});
+    setExpanded({ '': true });
+    setPanel('tree');
+    patchDetail(task.id, { fileRoot: r, filePath: null });
+    void loadDir('');
+  };
+
+  // "other-project/src/a.js" → { root: 'other-project', path: 'src/a.js' } when that root exists
+  const splitRootPath = (p: string): { root: string; path: string } => {
+    for (const d of extraDirs) {
+      if (p === d.name || p.startsWith(d.name + '/')) return { root: d.name, path: p.slice(d.name.length).replace(/^\//, '') };
+    }
+    return { root: '', path: p };
+  };
 
   const toggleDir = async (entry: Entry) => {
     const open = !expanded[entry.path];
@@ -246,12 +291,13 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
 
   const openFile = (entry: Entry) => {
     const changed = !!changedFor(entry.path);
-    patchDetail(task.id, { filePath: entry.path, fileMode: changed ? 'diff' : 'code' });
+    patchDetail(task.id, { filePath: entry.path, fileRoot: root, fileMode: changed ? 'diff' : 'code' });
   };
 
   const openFileAt = (path: string, line: number) => {
-    patchDetail(task.id, { tab: 'files', filePath: path, fileMode: 'code' });
-    setGoto({ path, line, nonce: Date.now() });
+    const { root: r, path: rel } = splitRootPath(path);
+    patchDetail(task.id, { tab: 'files', fileRoot: r, filePath: rel, fileMode: 'code' });
+    setGoto({ path: rel, line, nonce: Date.now(), root: r } as any);
   };
 
   const reloadFromDisk = () => {
@@ -269,7 +315,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     setReloadTick((t) => t + 1);
   };
 
-  const diffFile = changes?.files.find((f) => f.path === filePath || f.path.endsWith('/' + (filePath || ''))) || null;
+  const diffFile = root ? null : (changes?.files.find((f) => f.path === filePath || f.path.endsWith('/' + (filePath || ''))) || null);
   const isEditable = !!file && fileMode === 'code' && !file.binary && !file.truncated;
   const dirty = draft !== null && file !== null && draft !== file.content;
 
@@ -282,7 +328,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     setSaving(true);
     const content = draft;
     try {
-      const res = await api.writeFile(task.id, file.path, content);
+      const res = await api.writeFile(task.id, file.path, content, root);
       setFile((prev) => (prev ? { ...prev, content, size: res.size } : prev));
       setDraft(null);
       setDiskChanged(false);
@@ -340,7 +386,18 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
         <div className="files__tree-head">
           {panel === 'tree' ? (
             <>
-              <span className="truncate grow" title={task.workdir}>{task.workdir.split(/[\\/]/).filter(Boolean).pop() || task.workdir}</span>
+              {roots.length > 1 ? (
+                <select
+                  className="root-select" value={root} onChange={(e) => switchRoot(e.target.value)}
+                  title={rootPath} data-testid="root-select"
+                >
+                  {roots.map((r, i) => (
+                    <option key={r.name} value={i === 0 ? '' : r.name}>{r.primary ? `${r.name} (primary)` : r.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="truncate grow" title={task.workdir}>{roots[0].name}</span>
+              )}
               <button
                 className="iconbtn" title="Search in project (Ctrl+Shift+F)" data-testid="open-search"
                 onClick={() => { setPanel('search'); setFocusTick((t) => t + 1); }}

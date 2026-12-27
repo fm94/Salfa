@@ -50,10 +50,10 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
   );
 }
 
-export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean }) {
+export function Switch({ checked, onChange, label, disabled, title, testId }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean; title?: string; testId?: string }) {
   return (
     <button
-      type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
+      type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} title={title} data-testid={testId}
       className={cls('switch', checked && 'is-on')} onClick={() => onChange(!checked)}
     >
       <span className="switch__thumb" />

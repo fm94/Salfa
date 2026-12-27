@@ -3,7 +3,7 @@
 export type ApprovalMode = 'ask' | 'auto' | 'yolo';
 export type SendMode = 'queue' | 'steer';
 export type TaskStatus = 'idle' | 'running' | 'awaiting_approval' | 'awaiting_input' | 'error' | 'interrupted';
-export type TabId = 'chat' | 'files' | 'changes' | 'review';
+export type TabId = 'chat' | 'files' | 'changes' | 'review' | 'workflow';
 export type PageId = 'tools' | 'mcp' | 'agents' | 'skills' | 'memory' | 'settings';
 
 export interface Pricing { input_per_m: number; cached_input_per_m: number; output_per_m: number }
@@ -18,7 +18,7 @@ export interface ModelSpec {
 
 export interface ProviderSettings {
   name: string;
-  type: 'openai_chat' | 'anthropic' | 'mock';
+  type: 'openai_chat' | 'anthropic' | 'mock' | 'copilot';
   base_url: string;
   api_key?: string;
   api_key_set?: boolean;
@@ -76,10 +76,24 @@ export interface SettingsData {
   memory: { enabled: boolean; memory_char_limit: number; user_char_limit: number; refresh: 'next_task' | 'new_epoch' };
   skills: { enabled: boolean; disabled: string[]; max_index_items: number; index_desc_limit: number };
   standards: { enabled: boolean; files: string[]; max_chars_per_file: number; max_total_chars: number };
+  context: ContextSettings;
   mcp_servers: Record<string, McpServerConfig>;
   ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[] };
   update: UpdateSettings;
   home?: string;
+}
+
+export interface ContextSettings {
+  identity: boolean;
+  agent_profile: boolean;
+  rules: boolean;
+  environment: boolean;
+  location: boolean;
+  standards: boolean;
+  memory: boolean;
+  skills: boolean;
+  custom_instructions: string;
+  quick_chat_prompt: string;
 }
 
 export interface UpdateSettings {
@@ -156,7 +170,15 @@ export interface SearchMatch {
 
 export interface SearchFile {
   path: string;
+  root?: string;
   matches: SearchMatch[];
+}
+
+export interface WorkspaceRoot {
+  name: string;
+  path: string;
+  primary: boolean;
+  description?: string;
 }
 
 export interface SearchResponse {
@@ -202,12 +224,22 @@ export interface Message {
   created_at: number;
 }
 
+export interface WorkflowState {
+  workflow_id?: string;
+  completed?: string[];
+  notes?: Record<string, string>;
+}
+
 export interface Task {
   id: string;
   title: string;
   title_source: string;
+  kind?: 'task' | 'quick';
   agent_id: string;
   workdir: string;
+  extra_dirs?: WorkspaceRoot[] | null;
+  workflow_id?: string | null;
+  workflow_state?: WorkflowState | null;
   provider_id: string;
   model: string;
   reasoning_effort: string | null;
@@ -457,4 +489,85 @@ export interface WsEvent {
   type: string;
   payload: any;
   ts: number;
+}
+
+
+export interface WorkflowStage {
+  id: string;
+  name: string;
+  description: string;
+  kind: 'text' | 'skill';
+  instructions: string;
+  skill: string;
+  color: string;
+  builtin?: boolean;
+}
+
+export interface WorkflowNode {
+  id: string;
+  stage_id: string;
+  x: number;
+  y: number;
+  label?: string;
+}
+
+export interface WorkflowEdge {
+  from: string;
+  to: string;
+}
+
+export interface WorkflowDef {
+  id: string;
+  name: string;
+  description: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  builtin?: boolean;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface WorkflowsData {
+  stages: WorkflowStage[];
+  workflows: WorkflowDef[];
+}
+
+export interface SymbolInfo {
+  path: string;
+  root: string;
+  name: string;
+  kind: string;
+  line: number;
+}
+
+export interface SkillDraft {
+  name: string;
+  description: string;
+  category?: string | null;
+  body: string;
+}
+
+export interface SkillAssistResult {
+  reply: string;
+  skill: SkillDraft | null;
+  provider_id?: string;
+  model_id?: string;
+}
+
+export interface CopilotDevice {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete?: string;
+  expires_in: number;
+  interval: number;
+}
+
+export interface CopilotPoll {
+  status: 'pending' | 'slow_down' | 'expired' | 'denied' | 'error' | 'ok';
+  interval?: number;
+  error?: string;
+  user?: string;
+  provider_id?: string;
+  connected?: boolean;
 }

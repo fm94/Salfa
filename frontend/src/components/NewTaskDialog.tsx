@@ -1,7 +1,7 @@
 /* New task dialog: agent + working directory + provider + model + approval mode. */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Bot, FolderOpen, Play } from 'lucide-react';
+import { Bot, FolderOpen, FolderPlus, Play, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { shortModel, shortenPath } from '../lib/format';
 import { useStore } from '../lib/store';
@@ -18,6 +18,9 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
 
   const [agentId, setAgentId] = useState('default');
   const [workdir, setWorkdir] = useState('');
+  const [extraDirs, setExtraDirs] = useState<string[]>([]);
+  const [extraInput, setExtraInput] = useState('');
+  const [browseTarget, setBrowseTarget] = useState<'primary' | 'extra'>('primary');
   const [providerId, setProviderId] = useState('');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
@@ -66,6 +69,21 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  const addExtraDir = (raw: string) => {
+    const path = raw.trim();
+    if (!path) return;
+    const norm = path.replace(/\/+$/, '');
+    if (norm === workdir.trim().replace(/\/+$/, '')) {
+      setError('That folder is already the primary working directory.');
+      return;
+    }
+    if (extraDirs.includes(norm)) return;
+    setExtraDirs((cur) => [...cur, norm]);
+    setExtraInput('');
+    setError('');
+  };
+  const removeExtraDir = (path: string) => setExtraDirs((cur) => cur.filter((p) => p !== path));
+
   const currentProvider = settings?.providers[providerId];
   const models = currentProvider?.models || [];
   const canCreate = !!workdir.trim() && !!providerId && !!model && !creating;
@@ -80,6 +98,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
     const task = await createTask({
       agent_id: agentId,
       workdir: workdir.trim(),
+      ...(extraDirs.length ? { extra_dirs: extraDirs } : {}),
       provider_id: providerId,
       model,
       reasoning_effort: effort || null,
@@ -90,6 +109,8 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
     if (task) {
       setTitle('');
       setWorkdir('');
+      setExtraDirs([]);
+      setExtraInput('');
       onClose();
     }
   };
@@ -147,7 +168,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
               className="grow mono" placeholder="/home/you/projects/my-app" value={workdir}
               onChange={(e) => setWorkdir(e.target.value)} data-testid="new-task-workdir"
             />
-            <Button variant="secondary" icon={FolderOpen} onClick={() => setBrowsing(true)}>Browse…</Button>
+            <Button variant="secondary" icon={FolderOpen} onClick={() => { setBrowseTarget('primary'); setBrowsing(true); }}>Browse…</Button>
           </div>
         </Field>
         {recent.length > 0 && (
@@ -159,6 +180,30 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
             ))}
           </div>
         )}
+
+        <Field label="Workspace folders (optional)" hint="Add other projects like a VS Code multi-root workspace — they are listed in the agent's context and browsable in the Files tab.">
+          {extraDirs.length > 0 && (
+            <div className="wsextra" data-testid="extra-dirs">
+              {extraDirs.map((d) => (
+                <span key={d} className="wsextra__chip" title={d} data-testid="extra-dir-chip">
+                  <FolderPlus size={12} />
+                  <span className="mono truncate">{d}</span>
+                  <button type="button" className="iconbtn" title="Remove folder" onClick={() => removeExtraDir(d)} data-testid="remove-extra-dir"><X size={11} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="row">
+            <Input
+              className="grow mono" placeholder="/path/to/another/project" value={extraInput}
+              onChange={(e) => setExtraInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExtraDir(extraInput); } }}
+              data-testid="new-task-extra-input"
+            />
+            <Button variant="secondary" icon={FolderPlus} onClick={() => addExtraDir(extraInput)} data-testid="add-extra-dir">Add</Button>
+            <Button variant="secondary" icon={FolderOpen} onClick={() => { setBrowseTarget('extra'); setBrowsing(true); }} data-testid="browse-extra-dir">Browse…</Button>
+          </div>
+        </Field>
 
         <div className="grid-2">
           <Field label="Provider">
@@ -209,8 +254,12 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
 
       <DirBrowser
         open={browsing} onClose={() => setBrowsing(false)}
-        onSelect={(p) => { setWorkdir(p); setBrowsing(false); }}
-        initialPath={meta?.home ? undefined : undefined} title="Choose the working directory"
+        onSelect={(p) => {
+          if (browseTarget === 'extra') addExtraDir(p);
+          else setWorkdir(p);
+          setBrowsing(false);
+        }}
+        initialPath={meta?.home ? undefined : undefined} title={browseTarget === 'extra' ? 'Add a workspace folder' : 'Choose the working directory'}
       />
     </>
   );

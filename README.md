@@ -16,9 +16,17 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Changes tab** — every file the agent touches is diffed against the task's start state (git baseline or snapshot for plain folders). Accept or reject **individual hunks** or whole files; rejected hunks are reverted on disk.
 - **Review tab (SourceTree-style)** — pick any repo folder; see the working copy, compare two branches, browse stashes and commit history, click any file for its diff.
 - **Files tab — editor and search** — directory tree + CodeMirror 6 editor with VS Code–style syntax colours. Text files are **editable** (`Ctrl+S` saves straight to disk, unsaved badge, discard/reload, warning if the file changes on disk underneath you); changed files open in diff mode. **In-file find** (`Ctrl+F`, with replace and match-case/regex/word options), **project-wide text search** (`Ctrl+Shift+F`, case/word/regex toggles, results grouped by file, click to jump to the line) and **quick open** (`Ctrl+Shift+P`, fuzzy file-name search, arrows + Enter) work like VS Code.
+- **Quick chats** — a lightning-fast conversation with *only* a system prompt (editable in Settings → Context): no workspace, no tools, no memory, no skills, no AGENTS.md. Listed separately in the sidebar; doesn’t touch a project.
+- **Workspace folders (multi-root)** — add extra project folders to a task like a VS Code workspace; they are listed in the agent’s Location block, browsable in the Files tab (root switcher), searched by Ctrl+Shift+F and quick open, and referenceable with @mentions.
+- **@ references in chat** — type `@` in the composer to pick a file, then `#` to pick a function/class (`@src/math.js#sub`). Picks are fuzzy-filtered from the workspace index; on send the referenced file content (or the exact symbol block for `#symbol`) is appended to the message so the agent sees it — the UI shows compact ref chips instead of raw text.
+- **Context injection controls** — every block Salfa injects into the system prompt (identity, agent profile, operating rules, environment, location/workspace, AGENTS.md standards, memory snapshot, skill index) can be toggled in Settings → Context & learning, plus free-text *custom instructions* appended to every task.
+- **Workflow tab** — design stage graphs on a canvas: drag nodes from a palette of premade stages (Plan, Research, Implement, Build, Test, Fix, Review, Document, Refactor, Deploy, plus a skill stage), connect them, label nodes (e.g. *Implement project 1 → Build → Implement project 2 → Build → Test*), and save/reuse workflows. Creating stages is easy (name + instructions or a skill reference). Bind a workflow to a task and the plan is injected into its system prompt; the agent calls `workflow_complete` as it finishes each stage, nodes turn green/next-highlighted in the tab, and the tab badge shows progress. No workflow bound → the agent ignores it entirely.
+- **Skill creator assistant** — Skills → *Create with assistant*: chat with a focused assistant that asks what it needs and drafts a complete `SKILL.md`; load the draft into the editor or save it directly.
+- **GitHub Copilot provider** — add a Copilot provider and sign in with GitHub’s device flow (no API key to paste); Salfa exchanges the GitHub token for a short-lived Copilot API token, lists your Copilot models with *Discover models* and chats through them. Tokens are stored in `~/.salfa/.env`, never in `config.yaml`.
+- **Phone-ready UI** — below 860 px the sidebar becomes a slide-in drawer with a top bar (hamburger + title), tabs scroll horizontally, the composer uses a 16 px input, Files/Review/Workflow panels stack, and modals fit the viewport — tasks and quick chats both work on a phone.
 - **Agents** — a name, a soul (markdown instructions), and a small config: model, reasoning effort, approval default, built-in/custom tools, MCP servers, skills, memory on/off.
 - **Memory & skills that grow** — Hermes-compatible `MEMORY.md` / `USER.md` (`§`-separated entries, char budgets, history + restore) and `SKILL.md` skill folders (built-in pack + install from git/zip/folder). A background reflection pass proposes memory edits and new skills after each turn: **auto**, **suggest** or **off**, with one-click undo. Learned writes never disturb a running task's prompt.
-- **Providers and per-purpose models** — add any OpenAI-compatible endpoint or Anthropic; presets for CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini, Ollama and LM Studio. **Discover models** asks the provider for its full model list (works for unsaved drafts too), suggests each model's reasoning dialect and context/output limits, and lets you tick the ones to add instead of typing ids by hand. Route *title generation*, *compaction* and *reflection* to separate providers/models (or follow the task's model); test connections from the GUI.
+- **Providers and per-purpose models** — add any OpenAI-compatible endpoint or Anthropic; presets for CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini, **GitHub Copilot** (device-flow sign-in), Ollama and LM Studio. **Discover models** asks the provider for its full model list (works for unsaved drafts too), suggests each model's reasoning dialect and context/output limits, and lets you tick the ones to add instead of typing ids by hand. Route *title generation*, *compaction* and *reflection* to separate providers/models (or follow the task's model); test connections from the GUI.
 - **Self-update** — Settings → Update checks the checkout's git remote, lists incoming commits, fast-forward pulls, reinstalls the Python package, rebuilds the web UI and restarts the backend; the page waits for the server to come back and reloads. It refuses a dirty tree or a diverged branch, shows a per-step log, and supports custom install/build commands.
 - **Everything is a setting** — loop, compaction thresholds, shell limits, approval rules, AGENTS.md-style standards, memory budgets, learning mode, UI theme/accent/status-bar segments, backend bind address.
 - **Persistent** — close the browser and come back: tasks, chats, approvals, changes and settings are stored in `~/.salfa` (SQLite + YAML + Markdown files). The GUI can connect to a local or remote backend with a token.
@@ -139,7 +147,7 @@ Open `http://<host>:8788` from another computer (or serve the `frontend/dist` fo
 | Models & auxiliary | Route title generation, compaction and reflection to their own provider/model/effort or follow the task's model |
 | Agent & compaction | Compaction on/off, threshold %, kept recent tokens, summary budget, shell timeout and output limit |
 | Approvals | Explanation of the modes + "always allow" rules |
-| Context & learning | Standards files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, …), memory budgets & refresh policy, skill index limits, learning mode/trigger/cap |
+| Context & learning | Context injection toggles (identity, profile, rules, environment, location, standards, memory, skills), custom instructions, quick-chat prompt; standards files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, …), memory budgets & refresh policy, skill index limits, learning mode/trigger/cap |
 | Appearance | Dark/light, density, accent colour, which status-bar segments to show |
 | Backend | Bind host/port, current connection, home path, disconnect |
 | Update | Check the git remote for new commits, pull + reinstall + rebuild + restart, remote/branch, custom install & build commands, enable/disable |
@@ -186,13 +194,13 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ## Development
 
 ```bash
-# Backend tests (112)
+# Backend tests (125)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
 
-# End-to-end tests (14 Playwright specs; starts its own isolated backend + git fixture on :8792)
+# End-to-end tests (22 Playwright specs; starts its own isolated backend + git fixture on :8792)
 cd e2e && npm install && npx playwright test
 ```
 
@@ -212,6 +220,11 @@ backend/salfa/
 ├── db.py, events.py, approval.py        SQLite state, event bus (REST + WebSocket), approval rules
 ├── runtime.py                           tasks, sessions, workers, streaming, steer/queue, compaction, title, context reload, workdir files + search
 ├── update.py                            self-update: git status/check, fast-forward apply, install/build hooks, detached restart
+├── workflows.py                         stage + workflow store (premade + user graphs), plan text for the prompt, progress status
+├── agent/prompt.py                      system prompt builder with context-injection toggles, quick-chat prompt, workflow + custom sections
+├── agent/refs.py                        @file / @file#symbol parsing, regex symbol index, block extraction
+├── providers/copilot.py                 GitHub device flow, Copilot token exchange/cache, Copilot client, model list
+├── skills/assist.py                     skill-creator assistant (prompt, SKILL.md draft extraction, task-transcript seeding)
 ├── agents.py                            markdown agent profiles
 ├── providers/                           base, openai_compat, anthropic, mock, registry
 ├── agent/                               prompt (epoch system prompt), context, compact, learning (reflection)
@@ -250,6 +263,9 @@ scripts/                                 install.sh / run.sh (Linux, macOS) and 
 - **Remote GUI can't connect** — start with `--host 0.0.0.0`, open the firewall for the port, and paste the token from the backend host.
 - **Update says “No such git remote” / “not a git checkout”** — self-update needs a git checkout with a configured remote (`git remote add origin <url>`); for local-only checkouts there is nothing to pull.
 - **Search finds nothing in an ignored folder** — project search and quick open skip `.git`, `node_modules`, `dist`, `build`, `.venv` and similar noise folders; files larger than 1.5 MB and binary files are skipped.
+- **Copilot sign-in fails after authorizing** — the GitHub account needs an active Copilot subscription; Salfa reports this when exchanging the token. Also make sure the provider was saved before connecting.
+- **Workflow stages don’t turn green** — the workflow must be bound under *Task workflow* and the stage ids in the plan are what the agent passes to `workflow_complete`; check the tool result in the chat (it lists the remaining stages). Editing a bound workflow rebuilds the task’s prompt epoch, so the next turn re-reads the plan.
+- **`@ref` isn’t expanded** — the path must exist relative to a workspace folder (or start with an extra folder’s name) and the file must be UTF-8 text; unknown symbols are skipped and flagged with a struck-through chip.
 
 ## Credits
 

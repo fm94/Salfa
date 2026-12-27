@@ -6,6 +6,7 @@ import './styles/chat.css';
 import './styles/tabs.css';
 import './styles/pages.css';
 import './styles/dialogs.css';
+import './styles/features.css';
 import App from './App';
 
 const root = document.getElementById('root');
