@@ -70,6 +70,7 @@
   background: var(--amber-soft); color: var(--amber); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 .tv__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tv__loading { flex: 1; display: grid; place-items: center; color: var(--text-3); font-size: 12.5px; }
 
 /* --------------------------------------------------------------- diff view */
 

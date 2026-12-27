@@ -1,6 +1,6 @@
 /* Task view: header (title, agent, model, workdir, approval mode, actions) + tabs. */
 
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Bot, Bug, Check, ChevronDown, FileDiff, Folder, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
   ShieldCheck, Sparkles, Workflow as WorkflowIcon,
@@ -14,11 +14,15 @@ import { EffortPicker } from '../components/EffortPicker';
 import { ModelPicker } from '../components/ModelPicker';
 import { QuickOpen } from '../components/QuickOpen';
 import { ChatTab } from './ChatTab';
-import { FilesTab, type FilesIntent } from './FilesTab';
-import { ChangesTab } from './ChangesTab';
-import { ReviewTab } from './ReviewTab';
-import { WorkflowTab } from './WorkflowTab';
-import { DebugTab } from './DebugTab';
+import type { FilesIntent } from './FilesTab';
+
+// Non-chat tabs are code-split: CodeMirror (Files), diff tooling (Changes/Review), the workflow
+// canvas and the debug viewer only load when the tab is opened. Chat stays in the main chunk.
+const FilesTab = lazy(() => import('./FilesTab').then((m) => ({ default: m.FilesTab })));
+const ChangesTab = lazy(() => import('./ChangesTab').then((m) => ({ default: m.ChangesTab })));
+const ReviewTab = lazy(() => import('./ReviewTab').then((m) => ({ default: m.ReviewTab })));
+const WorkflowTab = lazy(() => import('./WorkflowTab').then((m) => ({ default: m.WorkflowTab })));
+const DebugTab = lazy(() => import('./DebugTab').then((m) => ({ default: m.DebugTab })));
 
 const APPROVAL_INFO: Record<ApprovalMode, { label: string; desc: string; icon: typeof Shield }> = {
   ask: { label: 'Manual approval', desc: 'Every shell command, file write and mutating tool asks first.', icon: ShieldAlert },
@@ -289,12 +293,14 @@ export function TaskView({ taskId }: { taskId: string }) {
       )}
 
       <div className="tv__body">
-        {effTab === 'chat' && <ChatTab task={task} detail={d} />}
-        {!quick && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
-        {!quick && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
-        {!quick && effTab === 'review' && <ReviewTab task={task} />}
-        {!quick && effTab === 'workflow' && <WorkflowTab task={task} />}
-        {debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
+        <Suspense fallback={<div className="tv__loading">Loading…</div>}>
+          {effTab === 'chat' && <ChatTab task={task} detail={d} />}
+          {!quick && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
+          {!quick && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
+          {!quick && effTab === 'review' && <ReviewTab task={task} />}
+          {!quick && effTab === 'workflow' && <WorkflowTab task={task} />}
+          {debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
+        </Suspense>
       </div>
 
       <QuickOpen taskId={taskId} open={quickOpen} onClose={() => setQuickOpen(false)} onPick={pickQuickOpenFile} />

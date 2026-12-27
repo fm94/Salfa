@@ -1,6 +1,6 @@
 /* App shell: boot gate, connect screen, sidebar + main area + status bar. */
 
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
@@ -11,8 +11,11 @@ import { Landing } from './components/Landing';
 import { NewTaskDialog } from './components/NewTaskDialog';
 import { Toasts } from './components/ui';
 import { TaskView } from './tabs/TaskView';
-import { Pages } from './pages/Pages';
 import { useStore } from './lib/store';
+
+// Pages (Tools, MCP, Agents, Skills, Memory, Settings) load on demand — keeps the initial
+// bundle to the task workspace and defers the settings/codepath-heavy chunks.
+const Pages = lazy(() => import('./pages/Pages').then((m) => ({ default: m.Pages })));
 
 export default function App() {
   const booted = useStore((s) => s.booted);
@@ -74,7 +77,7 @@ export default function App() {
         {active?.kind === 'task' ? (
           <TaskView key={active.id} taskId={active.id} />
         ) : active?.kind === 'page' ? (
-          <Pages page={active.page} param={active.param} />
+          <Suspense fallback={null}><Pages page={active.page} param={active.param} /></Suspense>
         ) : mobile ? (
           <HomeScreen onNewTask={() => setNewTaskOpen(true)} />
         ) : (
