@@ -7,7 +7,7 @@ No programming required — though Salfa is aimed at people who work on code.
 | - | --- | --- |
 | 1 | [Install & first task](01-install-setup.md) | Installing on Linux/macOS/Windows, starting the server, connecting from another device, adding a provider, your first task, CLI basics, self-update |
 | 2 | [Tasks & the Chat tab](02-tasks-and-chat.md) | Creating tasks, approvals, questions, steering vs. queueing, stopping/retrying, what each header control does |
-| 3 | [Quick chats](03-quick-chats.md) | The context-free, tool-free chat mode |
+| 3 | [Quick chats](03-quick-chats.md) | The context-free chat mode (with web search and page reading) |
 | 4 | [Files, editor & search](04-files-editor-search.md) | Browsing, editing, searching and quick-opening files; the Changes tab; the Review tab |
 | 5 | [Workspace folders & @references](05-workspace-references.md) | Adding extra project folders, `@file#symbol` mentions, project standards files |
 | 6 | [Workflows](06-workflows.md) | Designing stage graphs and having the agent follow them |
@@ -17,6 +17,7 @@ No programming required — though Salfa is aimed at people who work on code.
 | 10 | [Settings reference](10-settings-reference.md) | Every setting, section by section |
 | 11 | [Shortcuts & phone UI](11-shortcuts-mobile.md) | Keyboard shortcuts and using Salfa from a phone |
 | 12 | [Troubleshooting](12-troubleshooting.md) | Common problems and how to fix them |
+| 13 | [Debugging: requests, responses & prompt cache](13-debugging.md) | The Debug tab (exact requests incl. injected context and raw responses), capture settings, why the cache rate can read 0%, recipes |
 
 > **Tip:** the GUI has a **Settings → About** page that shows your version, home directory
 > and useful paths; the [architecture docs](../architecture/README.md) explain *how* each

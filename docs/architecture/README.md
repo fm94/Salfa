@@ -11,7 +11,7 @@ injected into a model call.
 | 2 | [The agent core](02-agent-core.md) | `TaskSession`, the worker loop, one model step, tool handling, approvals & questions, steering/queue promotion, stop/resume/interrupts, retries, background jobs |
 | 3 | [Prompt & context assembly](03-prompt-and-context.md) | The prompt epoch, every system-prompt section and the setting that gates it, the quick-chat prompt, per-message injected blocks (`<referenced-context>`, `<workflow-status>`), wire-format message conversion, cache invariants |
 | 4 | [Tokens, usage & compaction](04-tokens-and-compaction.md) | Usage normalisation, cache accounting, cost, the context meter, the auto-compaction algorithm and handoff summary |
-| 5 | [Tools](05-tools.md) | Fixed tool schemas, `tools_for_task` + `web.enabled` gate, builtin executor, **free web access implementation** (`web.py`: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown), shell environment, approval policy & previews, the `salfa` CLI bridge, custom YAML tools, MCP manager |
+| 5 | [Tools](05-tools.md) | Fixed tool schemas (nine built-ins), `tools_for_task` + `web.enabled` gate + quick-chat web-only rule, builtin executor, **free web access implementation** (`web.py`: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown), shell environment, approval policy & previews, the `salfa` CLI bridge, custom YAML tools, MCP manager |
 | 6 | [Providers & models](06-providers.md) | The client protocol, OpenAI-compatible client (SSE, reasoning dialects, tool calls), Anthropic client, Copilot auth/transport, mock provider, registry & discovery, auxiliary routing, error classification |
 | 7 | [Memory, skills & learning](07-memory-skills-learning.md) | Memory store (entries, budgets, history), skill store (layout, index, `skill_view`, install, assistant), the reflection pipeline, apply/undo |
 | 8 | [Workflows engine](08-workflows-engine.md) | Store format, builtin stages/workflows, validation, topological order, plan & status text, `workflow_complete`, epoch rebuilds |
@@ -20,6 +20,7 @@ injected into a model call.
 | 11 | [Persistence](11-persistence.md) | `SALFA_HOME` layout, SQLite schema table by table, config/.env/secrets, files on disk |
 | 12 | [Change tracking, review & self-update](12-changes-review-update.md) | Baselines, diff/hunk model, accept/reject, git review service, update pipeline & restart |
 | 13 | [Development guide](13-development.md) | Repo layout, running dev servers, tests & e2e harness, checklists for adding tools/providers/settings/events/pages, conventions, pitfalls |
+| 14 | [Debugging & observability](14-debugging.md) | Debug capture (`debug.enabled`): capture protocol in provider clients, runtime lifecycle, `debug_log` schema, events/API, the Debug tab, prompt-cache diagnostics with measured numbers, tests, adding capture to a new provider |
 
 ## The 60-second version
 

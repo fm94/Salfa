@@ -32,8 +32,8 @@ writes outside the home (and the working directories of tasks, through tools).
 
 - **`config.yaml`** mirrors the `Settings` Pydantic model: `server`, `model` (default
   provider/model), `auxiliary` (title/compaction/reflection overrides), `providers` (dict),
-  `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `mcp_servers`,
-  `ui`, `update`. `SettingsManager.load()` reads it (creating defaults on first run),
+  `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `web`, `debug`,
+  `mcp_servers`, `ui`, `update`. `SettingsManager.load()` reads it (creating defaults on first run),
   `sm.patch(partial)` deep-merges and writes atomically, emitting `settings.updated`.
 - **Secrets**: a provider's `api_key` given to the GUI/API is never written to `config.yaml`.
   `SettingsManager` stores it in `.env` as `SALFA_<UPPER_ID>_API_KEY` and writes
@@ -61,12 +61,13 @@ callbacks). `Database.__init__` creates tables if missing and runs idempotent
 | `questions` | `id, task_id, tool_call_id, question, options, status, answer, created_at, answered_at` | status `pending|answered|cancelled`; `options` JSON list or null. |
 | `events` | `id, task_id, type, payload, created_at` | persistent events (audit trail); never replayed to clients. |
 | `usage_log` | `id, task_id, purpose, provider_id, model, input_tokens, cached_tokens, output_tokens, cost_usd, latency_ms, created_at` | one row per model call (`main`, `title`, `compaction`, `reflection`, `skill_assist`). |
+| `debug_log` | `id, task_id, created_at, purpose, provider_id, model, attempt, latency_ms, status, request, response, request_chars, response_chars` | debug captures (only while `debug.enabled`): `request`/`response` are capped JSON texts (`debug.max_chars`), list-reads omit the payloads, pruned to `debug.max_entries` per task; deleted with the task. |
 | `memory_history` | `id, target, content, source, task_id, learning_id, created_at` | snapshot of the **old** content before each write; `source` = manual/agent/reflection/restore/undo. |
 | `learnings` | `id, task_id, kind, summary, payload, status, result, source, created_at, resolved_at` | `kind` memory/user/skill_create/skill_patch; `status` pending/applied/dismissed/failed/undone; `result` holds the undo recipe. |
 | `accepted_hunks` | `task_id, path, hunk_hash, created_at` | accepted/rejected hunk hashes per task so they don't reappear in the Changes tab. |
 | `kv` | `key, value` | JSON key-value: `epoch_meta:<task_id>` (memory/skills hashes), misc. |
 
-Indexes: `messages(task_id, seq)`, `usage_log(task_id)`, `events(task_id, id)` (see db.py).
+Indexes: `messages(task_id, seq)`, `usage_log(task_id)`, `events(task_id, id)`, `debug_log(task_id, created_at)` (see db.py).
 `db.list_messages(task_id, active_only=…)` is the single read used by the agent loop;
 `deactivate_messages(task_id, up_to_seq)` flips `active=0` for the compacted head;
 `reset_running_tasks()` and `cancel_all_pending()` are called on boot.

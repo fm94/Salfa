@@ -54,8 +54,9 @@ All three shortcuts match VS Code:
 - Results are grouped by file with line numbers and a snippet; the summary shows the number of
   matches and files (up to 200 matches by default, 500 max).
 - Click a result to jump straight to that file and line — the editor opens, switches to code
-  mode if needed, scrolls to the line and highlights it. Results from an extra workspace
-  folder also switch the tree's root selector.
+  mode if needed, scrolls to the line and highlights it. Results from another workspace
+  folder also switch the tree's root selector. The Files tab's root switcher lists exactly the
+  task's workspace folders — never their parent directory.
 - Search skips `.git`, `node_modules`, `__pycache__`, virtualenvs, `dist`/`build`, caches and
   files larger than 1.5 MB; binary files are skipped.
 

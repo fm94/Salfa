@@ -1,23 +1,34 @@
 # 5. Workspace folders, @references & project standards
 
-## Workspace folders (multi-root)
+## Workspace folders (multi-root, no parent folder)
 
-A task normally works in one **working directory**. Like a VS Code workspace, Salfa tasks can
-also include **extra folders** so one agent can work across several projects at once.
+A task can work across **several project folders at once** — e.g. two or three repos that
+together form one feature. There is **no parent folder**: every folder you add is a workspace
+root, and the Files tab shows exactly the folders in the workspace.
 
 ### Adding folders
 
-In the **New task** dialog, under *Workspace folders*, type a path or click *Browse*, then
-**Add** (each becomes a chip, ✕ removes it). Duplicate folders are ignored and the primary
-working directory cannot be added again. Extra folders are chosen when the task is created;
-the task header shows them as `+N`. To change them for an existing task, use the API:
-`PATCH /api/tasks/{id}` with a new `extra_dirs` list — the task picks the change up on its
-next message (which starts a new prompt epoch).
+In the **New task** dialog, use the *Workspace folders* field:
+
+1. Type a path (or click **Browse…**) and press **Enter** / **Add folder** — the folder is
+   added as a chip. Repeat for as many folders as you need (chips of recently used folders
+   are one-click adds too).
+2. The **first** folder is marked **main**: it is the primary folder used for relative paths,
+   project standards (`AGENTS.md`) and change tracking/baselines. The other folders are
+   additional roots. Removing a chip and re-adding changes which folder is main.
+3. If you typed a path and didn't press Enter, **Start task** counts the typed path as a
+   folder too — so a single-folder task is just paste + Start.
+
+The task header shows the main folder and `+N` for the other roots. Workspace folders are
+chosen when the task is created; for an existing task you can still change the *extra*
+folders via the API (`PATCH /api/tasks/{id}` with `extra_dirs` — the task picks the change up
+on its next message, starting a new prompt epoch); to replace a parent folder that was
+mistakenly added as the main folder, create a new task with the right folders.
 
 Each folder gets a short **name** (its directory name, made unique with `-2`, `-3`… if two
 folders share a name). That name is how you address the folder in `@references`.
 
-### What extra folders change
+### What multiple folders change
 
 - **Prompt (Location block)** — the system prompt lists:
 
@@ -36,12 +47,12 @@ folders share a name). That name is how you address the folder in `@references`.
   extra folder; browsing, opening, editing and saving work in all of them.
 - **Project search and quick open** cover every root; results from extra roots are shown with
   a `<folder-name>/` prefix (`api-server/src/app.py`), clicking still opens the right file.
-- **@references** — reference files in an extra folder as `@api-server/src/app.py` or
+- **@references** — reference files in another folder as `@api-server/src/app.py` or
   `@api-server/src/app.py#create_user`.
-- **Changes tab / baselines** — track the main working directory only. Extra folders are not
-  snapshotted or diffed per task (use the Review tab or git inside them if you need diffs).
+- **Changes tab / baselines** — track the main folder only. The other workspace folders are
+  not snapshotted or diffed per task (use the Review tab or git inside them if you need diffs).
 - **`GET /api/tasks/{id}/files|search|file-index|symbols` and `?root=<name>`** on the file
-  endpoint are what the GUI uses; extra folders never change the task's working directory.
+  endpoint are what the GUI uses; adding folders never changes the task's main folder.
 
 ## @references in the chat composer
 

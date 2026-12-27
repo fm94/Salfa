@@ -8,11 +8,18 @@ are completed.
 
 Typical examples:
 
+- Just `Implement` — the premade **Default** workflow (first in the list): one node that
+  simply does what the user asked. A good starting point for most tasks — bind it, duplicate
+  it and add stages as needed.
 - `Plan → Implement → Build → Test → Review → Deploy` (premade **Standard delivery**)
 - `Implement project A → Build → Implement project B → Build → Test` (premade
   **Multi-project delivery**, for tasks with several workspace folders)
 - `Implement → Test` (premade **Quick fix**)
 - `Research → Plan → Implement → Test → Document` (premade **Research & ship**)
+
+Premade workflows that are missing from your `workflows.json` are added automatically when
+Salfa starts (a stored copy wins, so your edits are kept; a builtin workflow you delete stays
+deleted).
 
 ## The Workflow tab
 
@@ -63,9 +70,19 @@ it from the palette without breaking existing workflows that still use it.
   node), then click the target node. A hint shows you are in linking mode; Esc or clicking
   empty canvas cancels it.
 - **Disconnect**: click an edge line to remove it.
-- **Select** a node to open the inspector: rename its **label** (for example *“Implement
-  project 1”*; the label is shown on the canvas and used in the plan, while the stage's own
-  instructions stay as defined), or **delete** the node.
+- **Edit** a node with the **pencil** on the node (on hover), the **Edit node** button that
+  appears in the bar under the canvas once a node is selected, or by **double-clicking** the
+  node. A modal opens where you can:
+  - change its **label** (for example *“Implement project 1”* — shown on the canvas and used
+    in the plan; leave it empty to show the stage name; this also allows one stage to appear
+    twice with different labels and instructions context),
+  - pick a different **stage** for the node (its colour, instructions and skill follow the
+    stage; a missing stage can be fixed here too),
+  - read the stage's definition and jump to **Edit stage definition…** to change what the
+    agent is told to do at this step (the stage editor opens; saving updates every node that
+    uses the stage),
+  - **Remove node** from the workflow.
+  Changes apply to the workflow draft immediately — press **Save** to persist them.
 - Edges are drawn as dependencies; the execution order is a topological order of the graph
   (ties broken by node order), so the plan text is deterministic.
 

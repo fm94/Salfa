@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 147 tests, ~25 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 159 tests, ~20 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -75,7 +75,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 25 specs, ~1–2 min (serial, 1 worker)
+npx playwright test                  # 28 specs, ~2 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -126,7 +126,8 @@ new bundle (index.html is `no-store`, assets are immutable/hashed).
 3. `frontend/src/lib/types.ts`: mirror the type; `SettingsPage.tsx` (or a sub-page): input
    bound to `settings…` → `api.patchSettings({section: {key: value}})`.
 4. `docs/user/10-settings-reference.md` (+ relevant user guide) and this docs folder.
-5. Backend test in `test_config.py`.
+5. Backend test in `test_config.py`. For a capture hook see [14 §8](14-debugging.md#8-tests--extending)
+   (e.g. adding `capture=` to a provider client).
 
 ### Add a builtin tool
 
@@ -163,8 +164,10 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
 ## 5. Non-negotiable invariants (the things that break silently)
 
 1. **Epoch stability**: `task.system_prompt` and the tool list never change between bumps;
-   per-request data goes into the new message tail. (Tests: context/quick-chat/workflow tests
-   assert prompt content; e2e status bar shows cache rate.)
+   per-request data goes into the new message tail, and per-request parameters (reasoning
+   effort, approval mode, model limits) stay out of the prompt. (Tests: context/quick-chat/
+   workflow tests assert prompt content; e2e status bar shows cache rate; the Debug tab shows
+   the exact request for manual verification — see [14](14-debugging.md).)
 2. **Append-only transcript**: promotion = new active row at the tail + delete shadow row;
    compaction = deactivate prefix + append summary row. Never reorder active rows.
 3. **Secrets never leave the server**: `api_key` is write-only; never log `.env` values,

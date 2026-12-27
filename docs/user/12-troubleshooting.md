@@ -80,6 +80,18 @@ database, config, frontend build, token and reports readable answers.
 - **Cache rate dropped after an action** — anything that changes the system prompt starts a
   new epoch: *Reload context*, switching model, binding/editing a workflow, changing workspace
   folders, model switch, compaction with `new_epoch` refresh. Normal chatting does not.
+  Changing the **reasoning effort** does not either (it is only a request parameter).
+- **Cache rate stays at 0%** — usually not a bug: providers only cache prompts above a
+  minimum size (a few hundred tokens; tiny quick chats and first greetings legitimately
+  report 0), and some providers don't report cached tokens at all. Regular tasks with a frozen
+  epoch usually hit 90 %+ from the second turn. Quick chats now carry the web tool schemas
+  (~600 tokens), so they start hitting the cache once the conversation grows. Check the raw
+  numbers in the **Debug** tab (Response → `usage.cached_tokens`); see
+  [Debugging](13-debugging.md#why-does-the-cache-rate-show-0).
+- **A workflow node's edit didn't seem to do anything** — click the node's **pencil** (or
+  double-click the node, or select it and press **Edit node** in the bar under the canvas):
+  an **Edit node** dialog opens with the label, the stage selector and a shortcut to the stage
+  definition. Changes are part of the draft — press **Save** to persist them.
 - **My steered message didn't take effect immediately** — steers are injected at the *next
   step* (after the current model call finishes). If the model is in a long tool call, wait or
   press Stop. Queued messages wait for the run to end.
@@ -104,8 +116,8 @@ database, config, frontend build, token and reports readable answers.
 - **Two people editing the same file** — if the file changed on disk after you opened it, a
   banner warns you; *Reload* re-reads it before you save over the change.
 - **Changes tab looks empty although files changed** — the baseline was taken when the task
-  was created in the *main* working directory only (extra workspace folders are not tracked
-  here); accepted hunks are hidden from the pending list by design.
+  was created in the *main* working directory only (the other workspace folders are not
+  tracked here); accepted hunks are hidden from the pending list by design.
 - **Reject hunk failed / “stale”** — the working file changed since the diff was computed
   (e.g. the agent wrote it again). Refresh the Changes tab and retry.
 - **Review tab says “not a git repository”** — pick another folder with *Browse*; the Review

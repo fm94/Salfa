@@ -101,7 +101,7 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
 | `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?, workflow_id?}` → `{task}`; quick chats skip workdir checks; non-quick tasks take a change baseline; first epoch built |
 | `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
-| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, workflow_id?, extra_dirs?}` → `{task}` (workflow/extra_dirs rebuild the epoch; forbidden on quick chats) |
+| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, workflow_id?, extra_dirs?}` → `{task}` (workflow/extra_dirs rebuild the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode` are plain updates — no epoch bump, applied from the next request) |
 | `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
 | `DELETE /api/tasks/{tid}` | → `{ok}`; stops the worker, deletes rows, emits `task.deleted` |
 | `GET /api/tasks/{tid}/messages?after_seq=` | → `{messages, stream}` |
@@ -115,6 +115,14 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `POST /api/tasks/{tid}/queue/{seq}/promote` | promote a pending message now |
 | `POST /api/approvals/{aid}` | `{decision: "allow"|"deny", reason?, remember?}` → `{approval}` |
 | `POST /api/questions/{qid}` | `{answer?} ` or `{cancelled: true}` → `{question}` |
+
+### Debug capture (when `debug.enabled`)
+
+| Method & path | Body → Response |
+| --- | --- |
+| `GET /api/tasks/{tid}/debug` | → `{enabled, entries: [{id, purpose, provider_id, model, attempt, status, latency_ms, created_at, request_chars, response_chars}]}` (oldest → newest, no payloads) |
+| `GET /api/tasks/{tid}/debug/{entry_id}` | → `{entry: {…metadata, task_id, request, response}}` (parsed JSON or null; 404 if unknown) |
+| `DELETE /api/tasks/{tid}/debug` | → `{ok, cleared}` — removes the task's captures, emits `debug.cleared` |
 
 ### Files, search, changes, review
 
@@ -210,6 +218,8 @@ the GUI resyncs via REST on reconnect).
 | `learning.updated` | `{learning}` | ✓ | learning row status changed |
 | `learning.error` | `{task_id, message}` | ✓ | reflection failed |
 | `tools.updated` · `mcp.updated` · `agents.updated` · `settings.updated` | `{}` | – | catalogs/settings changed — pages reload |
+| `debug.recorded` | `{entry: {id, purpose, status, attempt, latency_ms, …}}` | – | a model call was captured (Debug tab auto-refreshes); payloads are fetched on demand |
+| `debug.cleared` | `{task_id}` | – | the task's debug captures were cleared |
 | `__reconnected` *(client-side only)* | – | – | synthetic event injected by `lib/ws.ts` after a reconnect: the store resyncs everything |
 
 `ctx` for the reader: the GUI store (`lib/store.ts: handleEvent`) is the authoritative consumer

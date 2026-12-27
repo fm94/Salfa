@@ -12,6 +12,7 @@ handlers in `server/api.py`. The GUI editor is `frontend/src/tabs/WorkflowTab.ts
 ```json
 {
   "hidden_stages": ["fix"],
+  "removed_workflows": [],
   "stages": {
     "lint": {"id": "lint", "name": "Lint", "kind": "instructions", "color": "#22d3ee",
               "description": "…", "instructions": "Run the linter and fix every warning.",
@@ -59,16 +60,23 @@ removes a custom stage or, for a builtin id, removes any override and adds the i
 `hidden_stages` — a hidden builtin disappears from the palette and from `stage_map()`, so
 nodes still referencing it render as “missing stage”.
 
-### Builtin workflows (seeded once when the file is created)
+### Builtin workflows (merged into every store on load)
 
 | id | name | nodes |
 | --- | --- | --- |
+| `default` | Default | Implement (the single node a fresh task needs — just does what the user asked) |
 | `standard-delivery` | Standard delivery | Plan → Implement → Build → Test → Review → Deploy |
 | `multi-project` | Multi-project delivery | Implement project 1 → Build project 1 → Implement project 2 → Build project 2 → Test → Review |
 | `quick-fix` | Quick fix | Implement → Test |
 | `research-and-ship` | Research & ship | Research → Plan → Implement → Test → Document |
 
 Each is stored in `workflows.json` as a normal editable workflow (`builtin: true`).
+`WorkflowStore._load()` merges every premade workflow that is missing from the file — so new
+builtins (like `default`) reach existing installs — while a stored copy wins over the premade
+one (user edits are kept). Deleting a builtin workflow records its id in `removed_workflows`,
+which keeps it from being re-added on the next load. `WorkflowStore.workflows()` orders
+workflows with `default` first, then the other three builtins, then custom workflows by name —
+the Workflow tab selects `workflows[0]` for unbound tasks, i.e. **Default**.
 
 ### Store API (`WorkflowStore`)
 

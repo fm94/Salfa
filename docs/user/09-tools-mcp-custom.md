@@ -34,9 +34,9 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
 `salfa` and any shims you drop there work). Each agent can turn built-ins off in its
 *Tools* list; a call to a disabled/unknown tool returns an explanatory error to the model.
 
-> Quick chats get **zero** tools. `workflow_complete` is added only while a workflow is bound
-> to the task, and `web_search` / `web_extract` only while **Web access** is enabled in
-> Settings (see below).
+> Quick chats get **only the web tools** (`web_search` / `web_extract`, while **Web access**
+> is enabled): no shell, file tools, memory, skills or workflow tool. `workflow_complete` is
+> added only while a workflow is bound to a regular task.
 
 ## Web search & extraction (free, no API keys)
 

@@ -17,7 +17,7 @@ installers in `scripts/`.
 ### Linux / macOS
 
 ```sh
-git clone <your-salfa-repo> salfa          # or unzip/copy the project folder
+git clone https://github.com/fm94/Salfa.git salfa   # or unzip/copy the project folder
 cd salfa
 ./scripts/install.sh
 ```

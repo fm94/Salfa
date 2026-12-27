@@ -1,29 +1,33 @@
 # 3. Quick chats
 
-A **quick chat** is a task with no context and no tools: the model receives *only* the
-quick-chat system prompt plus the conversation itself. Nothing else is injected — no
+A **quick chat** is a task with no project context: the model receives *only* the quick-chat
+system prompt plus the conversation itself (and, while Web access is enabled, the two web
+tools `web_search` / `web_extract`). Nothing else is injected — no
 identity/environment/location sections, no `AGENTS.md` standards, no memory snapshot, no skill
-index, no workspace folders, no workflow plan and no tool definitions.
+index, no workspace folders, no workflow plan and no file/shell tools.
 
 ## When to use it
 
 - A quick question, translation, wording check, definition — anything that is plain chat.
+- A question that needs **current information** (“what’s the latest release of X?”, “find
+  reviews of …”): quick chats can search the web and read pages (`web_search` / `web_extract`)
+  without loading a repository.
 - Trying things out without picking an agent, directory or model override.
 - On a phone: a quick chat is one tap away and doesn't touch a project.
 
-If a request turns out to need files or commands (or you want project standards/memory to
-apply), start a normal task instead — the quick-chat prompt tells the model to say so plainly
-when something needs a real task.
+If a request turns out to need files, commands, memory or skills, start a normal task instead
+— the quick-chat prompt tells the model to say so plainly when something needs a real task.
 
 ## Starting and using a quick chat
 
 Click **⚡ Quick chat** under *New task* in the sidebar (or the same button inside the
 collapsed *Quick chats* section). A new conversation opens immediately:
 
-- The header shows **Quick chat · no context** and the model picker (switch provider/model per
-  chat if you like).
-- There are no Files / Changes / Review / Workflow tabs, no approval pill, no *Reload context*,
-  *Compact* or *Learn now* buttons.
+- The header shows **Quick chat · no context**, the model picker and the reasoning-effort
+  picker (switch provider/model/effort per chat if you like).
+- There are no Files / Changes / Review / Workflow / Debug tabs, no approval pill, no
+  *Reload context*, *Compact* or *Learn now* buttons. (Web tools never need approval, so there
+  is no approval pill in quick chats.)
 - The empty state explains the mode. Just type and press Enter (or the send button).
 - While a quick chat is working, the composer shows **Queue | Steer** exactly like a task; on a
   phone the same drawer + chat layout applies.
@@ -33,28 +37,37 @@ They can be renamed by clicking the title and deleted like any task.
 
 ## What the model sees
 
-Only `settings.context.quick_chat_prompt`. The default is:
+Only `settings.context.quick_chat_prompt` (plus tool schemas). The default is:
 
-> You are Salfa in quick-chat mode: a concise, helpful assistant. You have no tools, no files
-> and no project workspace in this conversation — answer directly from the conversation and
-> your knowledge. Say so plainly if something needs a real project task (with files and tools)
-> to be done.
+> You are Salfa in quick-chat mode: a concise, helpful assistant. You have no files and no
+> project workspace in this conversation, but you can search the web with the `web_search` tool
+> and read pages with `web_extract` (free, no API keys) — use them when the answer depends on
+> current or external information and mention the URLs you relied on. Answer directly from the
+> conversation and your knowledge otherwise. Say so plainly if something needs a real project
+> task (with files and tools) to be done.
 
-Edit it in **Settings → Context & learning → Context injection → Quick-chat system prompt**
-(the textarea is saved with the rest of the context settings). The prompt is read fresh for
-each quick chat, so changes apply immediately to new quick chats; existing quick chats keep
-their prompt epoch until you send again after a change (a quick-chat epoch never drifts, so
-just start a new one to pick up edits).
+If you customized the prompt and it doesn't mention `web_search`, a short note (“You can
+search the web with the `web_search` tool and read pages with `web_extract` …”) is appended
+automatically while Web access is enabled (Settings → Agent & compaction → Web access). With
+Web access disabled the quick chat gets no tools and no note.
+
+Edit the prompt in **Settings → Context & learning → Context injection → Quick-chat system
+prompt** (the textarea is saved with the rest of the context settings). The prompt is read
+fresh for each quick chat, so changes apply immediately to new quick chats; existing quick
+chats keep their prompt epoch until you send again after a change (a quick-chat epoch never
+drifts, so just start a new one to pick up edits). Configs that stored the old default text
+verbatim are upgraded automatically on load.
 
 ## What quick chats do *not* do
 
-- No tools at all: no shell, file reads/writes, `ask_user`, `memory`, `skill_view`,
-  `web_search`, `web_extract` or `workflow_complete` — the model isn't offered any tool
-  schemas, and a hallucinated tool call is rejected as unknown.
+- **Only** the two web tools: no shell, file reads/writes, `ask_user`, `memory`, `skill_view`
+  or `workflow_complete` — the model isn't offered those schemas, and a call to them is
+  rejected. `web_search` / `web_extract` are read-only and never ask for approval.
 - No memory reads or writes (no snapshot injected, no `memory` tool) and no learning
   reflection is scheduled after a quick chat turn.
 - No workflow binding, no workspace folders, no approvals.
 - The model is still auto-titled from your first message (unless you renamed it), and usage
   (tokens, cache, cost) is recorded for it like for any task.
 
-That's the whole feature — a deliberately minimal mode that behaves like a plain chat.
+That's the whole feature — a deliberately minimal mode that behaves like a plain chat with web
+lookup.

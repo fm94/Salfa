@@ -74,6 +74,21 @@ Config-file-only keys (no GUI field, edit `config.yaml` and restart): `web.searc
 (`auto` or a comma list such as `brave,duckduckgo,startpage,yahoo,mojeek`), `web.region`
 (`us-en`, `de-de`, …) and `web.safesearch` (`on` · `moderate` · `off`).
 
+### Debug
+
+The card *Debug — request & response capture* records every model call of a task (request
+body incl. the system prompt and injected context, raw response events, usage) for the task's
+**Debug** tab. See [Debugging](13-debugging.md) for the tab itself and cache diagnostics.
+
+| Setting | Key | Default |
+| --- | --- | --- |
+| Capture model requests | `debug.enabled` | off (adds a **Debug** tab to every task while on) |
+| Captures kept per task | `debug.max_entries` | 30 (1–500; older captures are pruned) |
+| Max payload size | `debug.max_chars` | 400 000 bytes per stored request/response (shown as **KB** in the GUI, 2–5 000 KB) |
+
+Captures live in `debug_log` inside `state.db`; API keys/headers are redacted (`***`) before
+storage; captures are deleted with their task.
+
 ## Approvals
 
 - Explains the three modes (Manual: every side-effect action asks; Auto: reads run freely,

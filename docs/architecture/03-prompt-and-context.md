@@ -56,16 +56,28 @@ modified. `build_chat_request` reads `task["system_prompt"]` verbatim; nothing i
 
 ## 2. Quick chats
 
-`build_system_prompt(kind="quick")` returns only:
+`build_system_prompt(kind="quick")` returns only the quick-chat prompt
+(`agent/prompt.py: build_quick_prompt`):
 
-```
-(<settings.context.quick_chat_prompt or "").strip() + "\n"
+```python
+base = (settings.context.quick_chat_prompt or "").strip()
+if settings.web.enabled and "web_search" not in base:
+    base += "\n\n" + QUICK_WEB_NOTE      # short note: web_search/web_extract are available
+return base + "\n"
 ```
 
-and `tools_for_task(kind="quick")` returns `[]`. No identity line, no agent profile, no rules,
-no environment/location, no standards, no memory, no skills, no workflow, no custom
-instructions. `_epoch_drifted` is always False for quick chats, and `update_task` refuses
-`workflow_id`/`extra_dirs` on them.
+and `tools_for_task(kind="quick", web_enabled=True)` returns **only the web tools**
+(`tools_for_agent(agent, web_enabled=..., only=WEB_TOOL_NAMES)` — so the default agent's
+allowlist still applies); with `web.enabled` false it returns `[]`. No identity line, no agent
+profile, no rules, no environment/location, no standards, no memory, no skills, no workflow, no
+custom instructions. `_epoch_drifted` is always False for quick chats, and `update_task`
+refuses `workflow_id`/`extra_dirs` on them. The default `context.quick_chat_prompt` mentions
+the web tools; configs that stored the pre-web-tools default verbatim are upgraded on load
+(`SettingsManager.load` compares against `OLD_QUICK_CHAT_PROMPT`), and custom prompts that
+don't mention `web_search` get `QUICK_WEB_NOTE` appended at build time. Because the prompt
+plus two web tool schemas is ~600 tokens, quick chats are large enough for provider prompt
+caching once the conversation grows — see [Debugging & observability](14-debugging.md) for
+cache diagnostics.
 
 ## 3. The system prompt, section by section
 

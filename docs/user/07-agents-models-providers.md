@@ -11,7 +11,7 @@ start; create more on the **Agents** page (New agent / edit / delete). Fields:
 | **Description** | One line about the agent's purpose. |
 | **Soul / instructions** | Markdown text injected as the agent's profile — its role, style, rules (“you are a careful reviewer; never touch migrations; always run tests”). |
 | **Provider / Model** (optional) | Default model for this agent's tasks (`inherit` = the global default model). A task can override it in the header model picker. |
-| **Reasoning effort** (optional) | Default reasoning effort for the agent's tasks (off / low / high / max; `provider default` lets the provider decide). |
+| **Reasoning effort** (optional) | Default reasoning effort for the agent's tasks (off / low / high / max; `provider default` lets the provider decide). Any task can override it at any time from the **effort chip** in the task header — see [Tasks & chat](02-tasks-and-chat.md). |
 | **Approval mode** (optional) | Default approval mode for its tasks; a task can change it. |
 | **Tools** | Which of the built-in tools are offered: `shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`. The selector starts on **All**; click *All* off to choose specific tools (nothing selected = no tools). `web_search`/`web_extract` are also gated by Settings → Web access. |
 | **MCP servers** | Which configured MCP servers this agent may call through the CLI bridge — **All** by default; click *All* off to allow only specific servers. |

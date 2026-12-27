@@ -23,9 +23,10 @@ frontend/src/
 │   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot
 │   ├── StatusBar.tsx     segments per settings.ui.status_bar
 │   ├── Landing.tsx       empty state when no task is selected
-│   ├── NewTaskDialog.tsx agent, workdir (+DirBrowser), extra workspace folders chips, provider/model, reasoning effort, approval, title
+│   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title
 │   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent
 │   ├── ModelPicker.tsx   provider/model/effort dropdown for the task header
+│   ├── EffortPicker.tsx  reasoning-effort chip (default/Off/Low/High/Max) → PATCH /tasks/{tid} reasoning_effort (no epoch bump)
 │   ├── CodeView.tsx      CodeMirror 6: read-only or editable, VS Code-like highlight, Ctrl+F search panel, goto-line, Mod-s save
 │   ├── DiffView.tsx      unified diff renderer (line classes add/del/ctx/hunk) used by Changes, Files diff, Review, approvals
 │   ├── QuickOpen.tsx     Ctrl+Shift+P fuzzy file palette (portal modal)
@@ -33,7 +34,7 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      header (title edit, meta chips, model/approval pills, reload/compact/learn, stop/resume), tab bar, shortcuts, children
+│   ├── TaskView.tsx      header (title edit, meta chips, model + effort + approval pills, reload/compact/learn, stop/resume), tab bar (Debug only while debug.enabled; never in quick chats), shortcuts, children
 │   ├── ChatTab.tsx       message list, live message (smooth reveal), ReasoningBlock, approvals/questions attachment, error banner, empty state
 │   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining)
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
@@ -44,7 +45,8 @@ frontend/src/
 │   ├── FilesTab.tsx      root switcher, lazy tree, viewer (CodeView editable / diff / markdown preview), unsaved badge, search panel
 │   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
 │   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
-│   └── WorkflowTab.tsx   toolbar, stage palette, canvas (nodes drag, edges, linking), node inspector, stage editor modal
+│   ├── WorkflowTab.tsx   toolbar, stage palette, canvas (nodes drag, edges, linking, double-click = edit), selected-node bar, NodeEditorModal (label, stage select, edit-stage jump, remove), StageEditorModal
+│   └── DebugTab.tsx      captured model calls: list (purpose/status/attempt/sizes) + detail views Request / Response / Stream events, Copy view, Clear, disabled banner
 ├── pages/
 │   ├── Pages.tsx         page switch
 │   ├── ToolsPage.tsx     builtin tools + custom YAML tool list + YAML editor modal (template, save) + MCP summary
@@ -63,7 +65,7 @@ frontend/src/
     ├── tabs.css          task view header/tabs, files, changes, review, workflow
     ├── pages.css         page layouts, cards, tables, modals-in-pages
     ├── dialogs.css       modals, popovers, toasts, quick open, dir browser
-    └── features.css      quick chats, mentions, context settings, copilot, skill assistant, workflows + phone/tablet media queries (≤ 860 px)
+    └── features.css      quick chats, mentions, context settings, copilot, skill assistant, workflows, node editor, debug tab, effort chip + phone/tablet media queries (≤ 860 px)
 ```
 
 ## 1. Boot and connection
@@ -132,6 +134,7 @@ persist via localStorage for the active id), `sendMessage(id, text, mode?)`, `st
 | `workflows.updated` | bump `workflowsVersion` (WorkflowTab reloads data; keeps dirty drafts) |
 | `memory.updated` / `skills.updated` / `learning.updated` / `learning.error` | bump the respective version counters / toast errors |
 | `tools.updated` / `mcp.updated` / `agents.updated` / `settings.updated` | bump versions / refresh the relevant entities (`settings` refetched for settings events) |
+| `debug.recorded` / `debug.cleared` | bump `debugVersion` (DebugTab reloads its list and the selected capture) |
 | `__reconnected` | `refreshTasks` + refresh loaded details quietly + (if WS was down) re-open stream state |
 
 Details of the live-delta coalescing: `queueLiveDelta` accumulates text/reasoning per task in
@@ -213,19 +216,22 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
 
 - Header: editable title (`data-testid="task-title"`), meta line (workdir + `+N` extra
   folders, agent, model/provider, kind badge for quick chats), pills: approval mode selector
-  (PATCH), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), icon buttons:
-  *Reload context* (`reload-context`), *Compact* (`compact-context`), *Learn now*
-  (`learn-now`), Stop / Resume when relevant.
-- Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`): Chat always;
-  Files/Changes/Review/Workflow for non-quick tasks. Badges: number of changed files on
+  (PATCH), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), **effort picker**
+  (`EffortPicker`, `effort-picker` → `PATCH /tasks/{tid}` `reasoning_effort`; shows `effort:
+  default|Off|Low|High|Max`), icon buttons: *Reload context* (`reload-context`), *Compact*
+  (`compact-context`), *Learn now* (`learn-now`), Stop / Resume when relevant.
+- Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
+  `tab-debug` only while `settings.debug.enabled`): Chat always; Files/Changes/Review/
+  Workflow/Debug for non-quick tasks. `effTab` falls back to `chat` when the debug tab is
+  open while capture is disabled or in quick chats. Badges: number of changed files on
   Changes, completed workflow stages on Workflow, pending approvals indicator.
 - Global keydown handler: Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
   Files; Ctrl/Cmd+Shift+P → QuickOpen; Ctrl/Cmd+F (when not inside `.cm-editor`) →
   `filesIntent.find` if a file is open. `QuickOpen` rendered at top level of the view;
   `NewTaskDialog` etc. live in `App`.
 - Renders the active tab component: `ChatTab`, `FilesTab` (props: task, `intent`),
-  `ChangesTab`, `ReviewTab`, `WorkflowTab` — all read from the store (`useStore`) and call
-  `api.*` directly for actions.
+  `ChangesTab`, `ReviewTab`, `WorkflowTab`, `DebugTab` — all read from the store
+  (`useStore`) and call `api.*` directly for actions.
 
 ### FilesTab / CodeView
 
@@ -268,7 +274,12 @@ auto-run on mount.
 
 See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Data from
 `GET /workflows`; bound selector → `PATCH /tasks/{tid}`; progress from
-`task.workflow_state`.
+`task.workflow_state`. Editing a node: the pencil on the node (`wf-edit-node`), the *Edit
+node* button in the selected-node bar (`wf-selected-bar`, `wf-edit-selected`) or a
+double-click open **`NodeEditorModal`** (`wf-node-editor`: `wf-node-label`, `wf-node-stage`,
+`wf-node-stage-info`, `wf-edit-stage-from-node`, `wf-node-remove`, `wf-node-done`) which
+patches the draft through `updateNode` (empty label deletes the key) and can hand over to
+`StageEditorModal` for the node's stage. The old bottom inspector is gone.
 
 ## 5. Pages
 
@@ -277,7 +288,9 @@ See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Data from
   `api.*` → toast → refresh; `data-testid` hooks for e2e.
 - **SettingsPage**: sidebar nav + sections (all write via `PATCH /api/settings` with a partial
   object and then `refreshSettings()`); large sections are components inside the same file
-  (`General`, `Models & auxiliary`, `Agent & compaction`, `Approvals`, `Context & learning`,
+  (`General`, `Models & auxiliary`, `Agent & compaction` — with the **Web access** (`WebSection`)
+  and **Debug** (`DebugSection`: `debug-enabled`, `debug-max-entries`, `debug-max-chars`,
+  `save-debug-settings`) cards — `Approvals`, `Context & learning`,
   `Appearance`, `Backend`, `Update`, `About`); providers live in `settings/ProvidersSettings.tsx`
   (cards, modal editor, preset grid → prefill, **Test**, **Discover models** with a
   filterable picker and merge into the draft's `models`, Copilot connect panel with device-code

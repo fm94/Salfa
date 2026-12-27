@@ -17,16 +17,25 @@ false (`WEB_TOOL_NAMES`, appended last so the historical order is unchanged) —
 
 ```python
 def tools_for_task(agent, *, kind="task", workflow_active=False, web_enabled=True):
-    if kind == "quick": return []
+    if kind == "quick":
+        return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
     if workflow_active: tools = tools + [WORKFLOW_COMPLETE_TOOL]
     return tools
 
-def tools_for_agent(agent, *, web_enabled=True):
-    return [t for t in BUILTIN_TOOLS
-            if agent.allows_tool(t["function"]["name"])
-            and (web_enabled or t["function"]["name"] not in WEB_TOOL_NAMES)]
+def tools_for_agent(agent, *, web_enabled=True, only=None):
+    out = []
+    for t in BUILTIN_TOOLS:
+        name = t["function"]["name"]
+        if only is not None and name not in only: continue
+        if not web_enabled and name in WEB_TOOL_NAMES: continue
+        if agent.allows_tool(name): out.append(t)
+    return out
 ```
+
+- **Quick chats** pass `only=WEB_TOOL_NAMES`, so they get `web_search` + `web_extract` (while
+  `web.enabled` and the agent allows them) and nothing else — no shell, files, memory, skills
+  or `workflow_complete`.
 
 - **Agent filter**: `agent.tools` is `"all"` (default) or a list of names
   (`agent.allows_tool`); the same `_allows` logic governs `mcp_servers`, `custom_tools` and

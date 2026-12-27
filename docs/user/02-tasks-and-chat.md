@@ -32,9 +32,13 @@ plain), and a small unread dot when a task finished while you were looking elsew
 The header shows the title (click to rename), the working directory and workspace folders,
 the agent, and the controls:
 
-- **Model picker** — switch provider/model/reasoning effort for *this task*. A new model
-  starts a fresh prompt epoch (the next request re-sends the system prompt; caches warm up
-  again). You can also set “inherit from agent”.
+- **Model picker** — switch provider/model for *this task*. A new model starts a fresh
+  prompt epoch (the next request re-sends the system prompt; caches warm up again). You can
+  also set “inherit from agent”.
+- **Effort chip** (`effort: default | Off | Low | High | Max`) — change the **reasoning
+  effort** of this task at any time, mid-conversation. Unlike a model switch this does *not*
+  rebuild the prompt epoch: it is just a request parameter, so the cached prefix stays valid
+  and the new effort applies from the very next turn.
 - **Approval pill** — shows the approval mode (Ask / Auto / YOLO); click to change it for the
   rest of the task.
 - **Reload context** — rebuilds the prompt epoch right now. Use it after you changed memory,
@@ -47,9 +51,10 @@ the agent, and the controls:
 - **Stop** / **Resume** — the red stop button cancels the current run; after an error or an
   interruption a *Resume* button re-enters the loop.
 
-Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**.
-Quick chats only have Chat. The selected tab (and the open file / search state) is remembered
-per task for the session.
+Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**, and —
+while debug capture is enabled in Settings — **Debug** (see
+[Debugging](13-debugging.md)). Quick chats only have Chat. The selected tab (and the open
+file / search state) is remembered per task for the session.
 
 Footer (status bar) shows server health, task status, context usage, cache rate, tokens
 in/out, last cost and latency.
@@ -138,9 +143,10 @@ visible in the transcript, dimmed. The next request starts a fresh prompt epoch.
 
 In the task header / sidebar menu: **Rename** (click the title), **Delete** (removes the task,
 its messages, approvals etc.; files on disk are not touched). Changing the agent is done at
-creation; changing the model, approval mode or workflow is possible while the task exists (a workflow
-change bumps the prompt epoch on the next message; extra workspace folders are chosen at
-creation and changed via the API, `PATCH /api/tasks/{id}` with `extra_dirs`).
+creation; changing the model, reasoning effort, approval mode or workflow is possible while
+  the task exists (a workflow change bumps the prompt epoch on the next message; reasoning
+  effort does not; workspace folders are chosen at creation, and the additional folders can
+  be changed via the API, `PATCH /api/tasks/{id}` with `extra_dirs`).
 
 ## Statuses
 

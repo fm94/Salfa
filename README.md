@@ -4,6 +4,8 @@
 
 Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://github.com/NousResearch/hermes-agent): a Python backend that runs the agent loop and a React GUI that can live on the same machine or connect to a remote backend. It is built around one obsession — **prompt-cache efficiency** — so long sessions stay cheap (steady-state cache hit rates of 99%+), while giving you a first-class interface for approvals, steering, hunk-by-hunk change review, git inspection, skills and memory.
 
+**Repository:** [github.com/fm94/Salfa](https://github.com/fm94/Salfa)
+
 ![Chat with approval](docs/screenshots/01-chat-approval.png)
 
 ## Documentation
@@ -14,7 +16,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 
 ## Highlights
 
-- **Cache-first agent loop** — a frozen "prompt epoch" (system prompt + tool schemas) reused byte-for-byte, strictly append-only history, late compaction, and frozen memory/skill snapshots. DeepSeek reasoning (`reasoning_content`, thinking effort, cache hit/miss usage) is first-class.
+- **Cache-first agent loop** — a frozen "prompt epoch" (system prompt + tool schemas) reused byte-for-byte, strictly append-only history, late compaction, and frozen memory/skill snapshots. DeepSeek reasoning (`reasoning_content`, thinking effort, cache hit/miss usage) is first-class. The header **effort chip** changes the task's **reasoning effort mid-chat** without breaking the cached prefix (it's only a request parameter).
 - **Tiny fixed tool schema** — 9 function tools (`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`; the web pair follows Settings → Web access). `shell` is bash on Linux/macOS and PowerShell on Windows. Everything else (MCP servers, custom tools) is reached through the `salfa` CLI bridge, so the prompt stays small and stable.
 - **Free web search & page reading** — `web_search` runs keyless metasearch (DuckDuckGo, Brave, Startpage, … through the `ddgs` package, isolated in a hard-capped subprocess) with an optional self-hosted **SearXNG** fallback; `web_extract` fetches up to 5 pages and turns them into clean readable markdown (stdlib parser, no third-party reader), truncated head+tail with a clear footer. Both are read-only and never ask for approval; a strict SSRF guard blocks private/internal addresses and cloud-metadata endpoints on every redirect hop. No API keys anywhere — backed by a prompt rule telling the agent when to search and cite URLs, and switchable in Settings → Agent & compaction → Web access.
 - **Parallel tasks** — every task has its own worker. Switch tasks while one is working; the sidebar shows a spinner while it runs, a "done" marker and an unread dot when it finishes in the background.
@@ -24,11 +26,12 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Review tab (SourceTree-style)** — pick any repo folder; see the working copy, compare two branches, browse stashes and commit history, click any file for its diff.
 - **Files tab — editor and search** — directory tree + CodeMirror 6 editor with VS Code–style syntax colours. Text files are **editable** (`Ctrl+S` saves straight to disk, unsaved badge, discard/reload, warning if the file changes on disk underneath you); changed files open in diff mode. **In-file find** (`Ctrl+F`, with replace and match-case/regex/word options), **project-wide text search** (`Ctrl+Shift+F`, case/word/regex toggles, results grouped by file, click to jump to the line) and **quick open** (`Ctrl+Shift+P`, fuzzy file-name search, arrows + Enter) work like VS Code.
 - **Smooth streaming chat** — provider deltas are coalesced (~20 ms) and the live bubble reveals text at a steady pace: slow streams appear as they arrive, while a single big burst still types itself out (the reveal adapts to catch up in ~0.5 s and finishes seamlessly on the completed message). Markdown is rendered block-by-block while streaming (finished blocks are memoised, a code fence stays plain until it closes) so long answers stay fluid. **Thinking is shown in a small, collapsed “Thought” bar** above the answer — click to expand (smaller, dimmer text); `<think>…</think>` blocks inlined by gateways are split into the same reasoning channel, and reasoning-only phases show a “Thinking…” indicator.
-- **Quick chats** — a lightning-fast conversation with *only* a system prompt (editable in Settings → Context): no workspace, no tools, no memory, no skills, no AGENTS.md. Listed separately in the sidebar; doesn’t touch a project.
-- **Workspace folders (multi-root)** — add extra project folders to a task like a VS Code workspace; they are listed in the agent’s Location block, browsable in the Files tab (root switcher), searched by Ctrl+Shift+F and quick open, and referenceable with @mentions.
+- **Quick chats** — a lightning-fast conversation with *only* a system prompt (editable in Settings → Context): no workspace, memory, skills or AGENTS.md — but it keeps **web search and page reading** (`web_search` / `web_extract`, when Web access is on), so you can ask about current information. Listed separately in the sidebar; doesn’t touch a project.
+- **Debug tab** — flip *Settings → Agent & compaction → Debug* on and every model call of a task is captured: the **exact request** (system prompt with all injected context, full history, tool schemas, effort; API keys redacted), the assembled response/usage/errors and the **raw stream events**, in a per-task Debug tab with copy & clear. The go-to tool for “what did the agent actually see?” and for checking prompt-cache numbers (see [Debugging](docs/user/13-debugging.md)).
+- **Workspace folders (no parent folder)** — the New-task dialog adds the folders you pick as the workspace (one per repo, first one is *main*); the Files tab lists exactly those folders, not their parent. They are listed in the agent’s Location block, browsable via the root switcher, searched by Ctrl+Shift+F and quick open, and referenceable with @mentions.
 - **@ references in chat** — type `@` in the composer to pick a file, then `#` to pick a function/class (`@src/math.js#sub`). Picks are fuzzy-filtered from the workspace index; on send the referenced file content (or the exact symbol block for `#symbol`) is appended to the message so the agent sees it — the UI shows compact ref chips instead of raw text.
 - **Context injection controls** — every block Salfa injects into the system prompt (identity, agent profile, operating rules, environment, location/workspace, AGENTS.md standards, memory snapshot, skill index) can be toggled in Settings → Context & learning, plus free-text *custom instructions* appended to every task.
-- **Workflow tab** — design stage graphs on a canvas: drag nodes from a palette of premade stages (Plan, Research, Implement, Build, Test, Fix, Review, Document, Refactor, Deploy, plus a skill stage), connect them, label nodes (e.g. *Implement project 1 → Build → Implement project 2 → Build → Test*), and save/reuse workflows. Creating stages is easy (name + instructions or a skill reference). Bind a workflow to a task and the plan is injected into its system prompt; the agent calls `workflow_complete` as it finishes each stage, nodes turn green/next-highlighted in the tab, and the tab badge shows progress. No workflow bound → the agent ignores it entirely.
+- **Workflow tab** — design stage graphs on a canvas: drag nodes from a palette of premade stages (Plan, Research, Implement, Build, Test, Fix, Review, Document, Refactor, Deploy, plus a skill stage), connect them, label nodes (e.g. *Implement project 1 → Build → Implement project 2 → Build → Test*), and save/reuse workflows. The premade **Default** workflow is a single *Implement* node — one step that just does what you asked — and sits first in the list. Click a node’s pencil (or double-click it) for the **node editor**: label, stage switcher and a jump into the stage definition. Creating stages is easy (name + instructions or a skill reference). Bind a workflow to a task and the plan is injected into its system prompt; the agent calls `workflow_complete` as it finishes each stage, nodes turn green/next-highlighted in the tab, and the tab badge shows progress. No workflow bound → the agent ignores it entirely.
 - **Skill creator assistant** — Skills → *Create with assistant*: chat with a focused assistant that asks what it needs and drafts a complete `SKILL.md`; load the draft into the editor or save it directly.
 - **GitHub Copilot provider** — add a Copilot provider and sign in with GitHub’s device flow (no API key to paste); Salfa exchanges the GitHub token for a short-lived Copilot API token, lists your Copilot models with *Discover models* and chats through them. Tokens are stored in `~/.salfa/.env`, never in `config.yaml`.
 - **Phone-ready UI** — below 860 px the sidebar becomes a slide-in drawer with a top bar (hamburger + title), tabs scroll horizontally, the composer uses a 16 px input, Files/Review/Workflow panels stack, and modals fit the viewport — tasks and quick chats both work on a phone.
@@ -59,7 +62,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 ### Linux / macOS
 
 ```bash
-git clone <this-repo> salfa && cd salfa
+git clone https://github.com/fm94/Salfa.git salfa && cd salfa
 ./scripts/install.sh        # creates backend/.venv, installs salfa, builds the UI
 ./scripts/run.sh            # or: backend/.venv/bin/salfa serve
 ```
@@ -69,7 +72,7 @@ Then open **http://127.0.0.1:8788** — the browser opens automatically unless y
 ### Windows (PowerShell)
 
 ```powershell
-git clone <this-repo> salfa; cd salfa
+git clone https://github.com/fm94/Salfa.git salfa; cd salfa
 .\scripts\install.ps1       # creates backend\.venv, installs salfa, builds the UI
 .\scripts\run.ps1           # or: backend\.venv\Scripts\salfa.exe serve
 ```
@@ -202,13 +205,13 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ## Development
 
 ```bash
-# Backend tests (147)
+# Backend tests (159)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
 
-# End-to-end tests (25 Playwright specs; starts its own isolated backend + git fixture on :8792)
+# End-to-end tests (28 Playwright specs; starts its own isolated backend + git fixture on :8792)
 cd e2e && npm install && npx playwright test
 ```
 
