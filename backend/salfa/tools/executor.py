@@ -16,6 +16,7 @@ from ..config import Settings
 from ..memory.store import MemoryStore
 from ..skills.store import SkillStore
 from ..util import ensure_within, truncate_text
+from ..web import WebError, web_extract as web_extract_pages, web_search as web_search_pages
 
 MAX_READ_LINES = 2000
 MAX_READ_CHARS = 80_000
@@ -292,6 +293,60 @@ def skill_view_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# web_search / web_extract (free web access — see salfa/web.py)
+# ---------------------------------------------------------------------------
+
+def _web_disabled_error() -> dict[str, Any]:
+    return _err("Web access is disabled — enable it in Settings → Agent & compaction → Web access (web.enabled).")
+
+
+async def run_web_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    cfg = ctx.settings.web
+    if not cfg.enabled:
+        return _web_disabled_error()
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return _err("web_search requires a non-empty `query` string.")
+    try:
+        out = await web_search_pages(query, limit=args.get("limit"), cfg=cfg)
+    except WebError as exc:
+        return _err(str(exc))
+    results = out.get("results") or []
+    payload = {"query": query, "backend": out.get("backend"), "results": results}
+    if not results:
+        payload["note"] = "No results. Try a shorter or more specific query."
+    content = json.dumps(payload, ensure_ascii=False, indent=2)
+    return _ok(content, backend=out.get("backend"), engine=out.get("engine"), results=len(results))
+
+
+async def run_web_extract(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    cfg = ctx.settings.web
+    if not cfg.enabled:
+        return _web_disabled_error()
+    urls = args.get("urls")
+    if isinstance(urls, str):
+        urls = [urls]
+    if not isinstance(urls, list) or not [u for u in urls if str(u or "").strip()]:
+        return _err("web_extract requires a non-empty `urls` list (up to 5 URLs).")
+    try:
+        out = await web_extract_pages(urls, cfg=cfg, char_limit=args.get("char_limit"))
+    except WebError as exc:
+        return _err(str(exc))
+    results = out.get("results") or []
+    payload: dict[str, Any] = {"results": results}
+    if out.get("dropped"):
+        payload["dropped"] = out["dropped"]
+        payload["note"] = f"{out['dropped']} URL(s) were skipped (only 5 per call)."
+    content = json.dumps(payload, ensure_ascii=False)
+    ok_count = sum(1 for r in results if not r.get("error"))
+    err_count = len(results) - ok_count
+    meta = {"urls": len(results), "ok": ok_count, "errors": err_count}
+    if ok_count == 0:
+        return {"ok": False, "content": content, "meta": meta}
+    return _ok(content, **meta)
+
+
+# ---------------------------------------------------------------------------
 # dispatcher
 # ---------------------------------------------------------------------------
 
@@ -311,6 +366,10 @@ async def execute_builtin(ctx: ToolContext, name: str, args: dict[str, Any]) -> 
         return memory_sync(ctx, args)
     if name == "skill_view":
         return skill_view_sync(ctx, args)
+    if name == "web_search":
+        return await run_web_search(ctx, args)
+    if name == "web_extract":
+        return await run_web_extract(ctx, args)
     if name == "ask_user":
         return _err("ask_user is handled by the task runtime")
     return _err(f"unknown tool: {name}", duration_ms=int((time.time() - started) * 1000))

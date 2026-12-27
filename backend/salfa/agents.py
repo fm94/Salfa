@@ -26,9 +26,10 @@ from typing import Any
 
 import yaml
 
+from .tools.schemas import BUILTIN_TOOL_NAMES
 from .util import atomic_write_text, slugify
 
-BUILTIN_TOOL_NAMES = ["shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view"]
+# Re-exported for callers that filter agents' tool allowlists (builtins only).
 
 DEFAULT_SOUL = (
     "You are Salfa, a capable and careful agentic assistant. You work inside the user's "

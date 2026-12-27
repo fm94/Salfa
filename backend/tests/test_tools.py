@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 from conftest import mock_runtime, wait_idle, wait_until
@@ -83,12 +84,17 @@ async def test_memory_and_skill_view_tools(home: Path, repo: Path):
 
 def test_tool_schemas_are_small_and_complete():
     assert {t["function"]["name"] for t in BUILTIN_TOOLS} == set(BUILTIN_TOOL_NAMES)
-    assert len(BUILTIN_TOOL_NAMES) == 7
+    assert len(BUILTIN_TOOL_NAMES) == 9
     names = {t["function"]["name"] for t in BUILTIN_TOOLS}
-    assert names == {"shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view"}
+    assert names == {
+        "shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view",
+        "web_search", "web_extract",
+    }
     for t in BUILTIN_TOOLS:
         fn = t["function"]
         assert fn["description"] and fn["parameters"]["type"] == "object"
+    # the fixed schema set stays lean (token budget for the cached prefix): < 6 KB of JSON
+    assert len(json.dumps(BUILTIN_TOOLS, ensure_ascii=False)) < 6000
 
 
 def test_custom_tool_store_validation_and_run(tmp_path: Path):

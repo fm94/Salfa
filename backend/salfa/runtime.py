@@ -38,7 +38,7 @@ from .review import ReviewService
 from .skills.store import SkillStore
 from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin
-from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, tools_for_agent
+from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES, tools_for_agent
 from .util import dumps, ensure_within, new_id, now, sha256_text
 from .workflows import WorkflowStore, topological_order
 
@@ -197,7 +197,7 @@ class TaskSession:
                 f"Provider '{task['provider_id']}' or model '{task['model']}' is not configured. Pick another model in the task header or fix Settings → Providers.",
                 code="model_missing",
             )
-        req = build_chat_request(task=task, agent=agent, messages=msgs)
+        req = build_chat_request(task=task, agent=agent, messages=msgs, settings=settings)
         client = get_client(provider_cfg)
 
         stream_id = new_id("stream")
@@ -254,7 +254,7 @@ class TaskSession:
                     if comp.get("compacted"):
                         task = db.get_task(task_id) or task
                         msgs = db.list_messages(task_id, active_only=True)
-                        req = build_chat_request(task=task, agent=agent, messages=msgs)
+                        req = build_chat_request(task=task, agent=agent, messages=msgs, settings=settings)
                         continue
                 if exc.retryable and attempt < 3 and not text_parts and not reasoning_parts and not self.stop_requested:
                     rt.emit(task_id, "run.retrying", {"attempt": attempt, "message": exc.message}, persist=False)
@@ -409,6 +409,9 @@ class TaskSession:
                 f"Unknown tool `{name}`. Only the tools in your tool definitions can be called directly. "
                 "For MCP servers and custom tools use the `salfa` CLI: `salfa tool list` then `salfa tool call <name> '<json>'`.",
             )
+            return
+        if name in WEB_TOOL_NAMES and not settings.web.enabled:
+            await finish(False, "Web access is disabled — enable it in Settings → Agent & compaction → Web access (web.enabled).")
             return
         if not agent.allows_tool(name):
             await finish(False, f"Tool `{name}` is not enabled for agent '{agent.name}'.")

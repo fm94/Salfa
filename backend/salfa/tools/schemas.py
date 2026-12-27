@@ -5,11 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 # Tools that never need approval and are auto-allowed in every mode.
-SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory", "workflow_complete"}
-# Tools that only read state.
-READ_ONLY_TOOLS = {"read_file", "skill_view"}
+SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory", "workflow_complete", "web_search", "web_extract"}
+# Tools that only read state (no side effects on the machine or project).
+READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}
 
-BUILTIN_TOOL_NAMES = ["shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view"]
+# Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
+WEB_TOOL_NAMES = {"web_search", "web_extract"}
+
+BUILTIN_TOOL_NAMES = [
+    "shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view",
+    "web_search", "web_extract",
+]
 
 
 def _fn(name: str, description: str, properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -111,6 +117,32 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
         },
         ["name"],
     ),
+    _fn(
+        "web_search",
+        (
+            "Search the web (free, no API key) for current information, docs, release notes or facts you are unsure about. "
+            "Returns JSON: results with title, url and snippet. Read the useful pages with web_extract. "
+            "Use operators like site:example.com, \"exact phrase\" or -term when they help."
+        ),
+        {
+            "query": {"type": "string", "description": "What to search for on the web."},
+            "limit": {"type": "integer", "description": "Maximum number of results (1-20, default from settings)."},
+        },
+        ["query"],
+    ),
+    _fn(
+        "web_extract",
+        (
+            "Fetch web pages and return their readable content (markdown/text, no summarisation) for up to 5 URLs. "
+            "Use it on web_search result URLs or any link the user mentions. Long pages are truncated head+tail — pass a "
+            "larger char_limit when you need more. Plain-text/JSON pages are returned as text; PDFs are not supported."
+        ),
+        {
+            "urls": {"type": "array", "items": {"type": "string"}, "description": "URLs to extract (max 5)."},
+            "char_limit": {"type": "integer", "description": "Per-page character budget (default from settings, 1000-100000)."},
+        },
+        ["urls"],
+    ),
 ]
 
 
@@ -130,19 +162,24 @@ WORKFLOW_COMPLETE_TOOL: dict[str, Any] = _fn(
 )
 
 
-def tools_for_task(agent: Any, *, kind: str = "task", workflow_active: bool = False) -> list[dict[str, Any]]:
+def tools_for_task(agent: Any, *, kind: str = "task", workflow_active: bool = False, web_enabled: bool = True) -> list[dict[str, Any]]:
     """Tool schemas exposed for one task: none for quick chats, + workflow tool when bound."""
     if kind == "quick":
         return []
-    tools = tools_for_agent(agent)
+    tools = tools_for_agent(agent, web_enabled=web_enabled)
     if workflow_active:
         tools = tools + [WORKFLOW_COMPLETE_TOOL]
     return tools
 
 
-def tools_for_agent(agent: Any) -> list[dict[str, Any]]:
-    """The function schemas exposed to the model for this agent."""
-    return [t for t in BUILTIN_TOOLS if agent.allows_tool(t["function"]["name"])]
+def tools_for_agent(agent: Any, *, web_enabled: bool = True) -> list[dict[str, Any]]:
+    """The function schemas exposed to the model for this agent (web tools only when enabled)."""
+    return [
+        t
+        for t in BUILTIN_TOOLS
+        if agent.allows_tool(t["function"]["name"])
+        and (web_enabled or t["function"]["name"] not in WEB_TOOL_NAMES)
+    ]
 
 
 def tool_schema(name: str) -> dict[str, Any] | None:

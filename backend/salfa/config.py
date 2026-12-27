@@ -92,6 +92,21 @@ class ShellSettings(_Model):
     max_output_chars: int = 60_000
 
 
+class WebSettings(_Model):
+    """Free web access tools: web_search (ddgs / SearXNG) and web_extract (httpx + readable markdown)."""
+
+    enabled: bool = True
+    search_backend: Literal["auto", "ddgs", "searxng"] = "auto"  # auto = ddgs, fall back to SearXNG if configured
+    searxng_url: str = ""                      # e.g. http://localhost:8080 (its JSON API must be enabled)
+    search_engines: str = "auto"               # ddgs backend: "auto" or comma list (brave, duckduckgo, startpage, yahoo, mojeek, wikipedia)
+    region: str = "us-en"                      # ddgs region (e.g. de-de, uk-en)
+    safesearch: Literal["on", "moderate", "off"] = "moderate"
+    max_results: int = 8                       # default web_search result count (clamped 1..20)
+    timeout_s: int = 20                        # per HTTP request / search budget
+    extract_max_chars: int = 15_000            # default per-page char budget for web_extract
+    allow_private_urls: bool = False           # SSRF guard off for localhost/LAN pages (metadata endpoints stay blocked)
+
+
 class AgentSettings(_Model):
     max_steps: int = 100
     reasoning_effort: str | None = None  # off|low|high|max|None(provider default)
@@ -228,6 +243,7 @@ class Settings(_Model):
     skills: SkillsSettings = Field(default_factory=SkillsSettings)
     standards: StandardsSettings = Field(default_factory=StandardsSettings)
     context: ContextSettings = Field(default_factory=ContextSettings)
+    web: WebSettings = Field(default_factory=WebSettings)
     mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
     ui: UISettings = Field(default_factory=UISettings)
     update: UpdateSettings = Field(default_factory=UpdateSettings)

@@ -21,7 +21,7 @@ from ..presets import PRESETS
 from ..providers.base import ProviderConfig, ProviderError
 from ..providers.registry import discover_models, fetch_models, test_provider
 from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
-from ..tools.schemas import BUILTIN_TOOLS, SAFE_TOOLS
+from ..tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS
 from ..config import _env_slug
 from ..providers import copilot
 from ..skills.assist import skill_assist
@@ -325,7 +325,7 @@ async def list_tools(request: Request, task_id: str | None = None) -> dict[str, 
         fn = t["function"]
         builtin.append({
             "name": fn["name"], "description": fn["description"], "source": "builtin",
-            "read_only": fn["name"] in ("read_file", "skill_view"),
+            "read_only": fn["name"] in READ_ONLY_TOOLS,
             "safe": fn["name"] in SAFE_TOOLS,
             "input_schema": fn["parameters"],
         })

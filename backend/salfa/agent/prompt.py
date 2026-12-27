@@ -173,6 +173,13 @@ def build_system_prompt(
             "Use the `memory` tool to persist durable facts across tasks: target `memory` for environment/conventions/lessons, `user` for the user's profile and preferences. "
             "Keep entries short and declarative; replace or remove stale entries instead of piling up duplicates. Memory changes apply to new tasks."
         )
+        if settings.web.enabled:
+            rules.append(
+                "You can reach the web with `web_search` (free, no key) and `web_extract` (clean page content as markdown). "
+                "Search when the answer depends on current or external information and you are not certain — releases, prices, docs, APIs, people, news; "
+                "read the most relevant result pages with `web_extract` before relying on them, and mention the URLs you used. "
+                "Do not dump raw search results to the user; synthesise the answer."
+            )
         rules.append(f"Approval policy for this task: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
         rules.append("Never print secrets (API keys, tokens) from .env files or environment variables. Do not exfiltrate private data.")
         rules.append("Do not claim something works unless you verified it (ran the test, the build or the command). Finish with a short summary of what changed and how you verified it.")
@@ -231,8 +238,8 @@ def _hostname() -> str:
         return "unknown"
 
 
-def tools_spec_for(agent: Agent, *, kind: str = "task", workflow_active: bool = False) -> tuple[list[dict[str, Any]], str]:
-    tools = tools_for_task(agent, kind=kind, workflow_active=workflow_active)
+def tools_spec_for(agent: Agent, *, kind: str = "task", workflow_active: bool = False, web_enabled: bool = True) -> tuple[list[dict[str, Any]], str]:
+    tools = tools_for_task(agent, kind=kind, workflow_active=workflow_active, web_enabled=web_enabled)
     return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
 
 
@@ -273,5 +280,5 @@ def build_epoch_payload(
         workflow_text=workflow_text,
         kind=kind,
     )
-    tools, tools_hash = tools_spec_for(agent, kind=kind, workflow_active=bool(workflow_text) and not quick)
+    tools, tools_hash = tools_spec_for(agent, kind=kind, workflow_active=bool(workflow_text) and not quick, web_enabled=settings.web.enabled)
     return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}
