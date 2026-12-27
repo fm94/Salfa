@@ -39,12 +39,25 @@ task starts, which is why changing an agent affects new tasks (and existing task
 | Base URL | API endpoint root, e.g. `https://api.commandcode.ai/v1`, `https://api.deepseek.com`, `https://openrouter.ai/api/v1`, `http://localhost:11434/v1`. Filled by presets. |
 | API key | Stored in `~/.salfa/.env` as `SALFA_<ID>_API_KEY`; the GUI never shows it again (it only shows “set”). You may type `${ENV_VAR}` to reference an environment variable instead of a literal key. |
 | Max tokens param | Usually `max_tokens`; some gateways expect `max_completion_tokens`. |
+| Extra headers (JSON) | Headers sent with every request — e.g. CommandCode's `x-cmd-zdr: 1` (zero data retention). Prefilled by presets. |
 | Extra body (JSON) | Extra fields merged into every request body. |
 | Enabled | Disable instead of deleting to keep the key. |
 | Models | The model list for this provider (ids, context window, max output, reasoning mode, pricing). |
 
-**Presets** fill type/base URL/suggested model for CommandCode, DeepSeek, OpenRouter, OpenAI,
+**Presets** fill type/base URL/suggested model for CommandCode, OpenRouter, OpenAI,
 Anthropic, Gemini, GitHub Copilot, Ollama and LM Studio; pick *Custom* for anything else.
+(The standalone DeepSeek endpoint preset was removed — DeepSeek models are served through
+CommandCode, or add `https://api.deepseek.com` as a Custom OpenAI-compatible provider.)
+
+**CommandCode and zero data retention (ZDR)** — the CommandCode preset ships with
+`x-cmd-zdr: 1` in *Extra headers*, so every request runs only on ZDR-capable upstreams: no
+prompt or completion storage, no training. CommandCode providers you already had receive the
+header once automatically when Salfa starts (existing configs are migrated; a header you set
+yourself is left alone). To turn ZDR off, edit the provider and remove `x-cmd-zdr` from
+*Extra headers* — the migration is one-shot and won't add it back. If the chosen model has no
+ZDR-capable upstream the request fails with `422 cmd_zdr_no_providers`; pick another model
+or remove the header. On models where ZDR isn't included it can route to a different,
+sometimes more expensive upstream, and costs follow that upstream's rates.
 
 ### Buttons
 

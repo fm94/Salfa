@@ -96,7 +96,7 @@ Auxiliary call sites — each creates and finishes its own capture:
 
 | Purpose | Location | Trigger |
 | --- | --- | --- |
-| `title` | `Runtime._generate_title` | first message of an auto-titled task |
+| `title` | `Runtime._generate_title` | first message of an auto-titled task; one capture is reused across the optional retry, so the entry shows the final attempt (`max_tokens` 512, retry 1 536 on truncated reasoning-only replies) |
 | `compaction` | `agent/compact.py` (`compact_task`) | automatic threshold compaction, manual Compact, context-length retry |
 | `reflection` | `agent/learning.py` (`run_reflection`) | learning trigger / Learn now |
 
@@ -151,8 +151,9 @@ is; the GUI fetches the full capture on selection. `GET /api/tasks/{tid}` is unc
 - `lib/api.ts`: `debugEntries`, `debugEntry`, `clearDebug`.
 - `lib/store.ts`: `debugVersion` counter bumped by `debug.recorded` / `debug.cleared`.
 - `tabs/TaskView.tsx`: the **Debug** tab button (`data-testid="tab-debug"`) exists only while
-  `settings.debug.enabled` and never in quick chats; an effective-tab fallback shows Chat if
-  the tab is open while capture gets disabled.
+  `settings.debug.enabled` — in regular tasks next to the other tabs, and in **quick chats**
+  as one of two tabs (Chat · Debug; quick chats have no tab bar while capture is off). The
+  effective-tab `effTab` falls back to Chat when the tab was open while capture got disabled.
 - `tabs/DebugTab.tsx`: two panes — capture list (reloads on mount, on `debugVersion` changes
   and via *Refresh*) and detail. Detail offers three views over the selected capture:
   **Request** (`entry.request`), **Response** (`entry.response` without `raw_events`) and

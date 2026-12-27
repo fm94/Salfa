@@ -15,6 +15,17 @@ implementations), `web.py` + `web_worker.py` (free web search & page extraction)
 false (`WEB_TOOL_NAMES`, appended last so the historical order is unchanged) — plus
 `WORKFLOW_COMPLETE_TOOL`, appended last only while a workflow is bound.
 
+**Why the file tools stay (token budget).** The whole nine-tool schema set serialises to
+5 377 JSON chars (≈ 1 344 tokens); `read_file` + `write_file` + `edit_file` are 1 523 chars
+(≈ 380 tokens). Dropping the three file tools in favour of shell would save at most ~380
+tokens of a *cached* prefix (a few hundredths of a cent once the epoch is warm) while costing
+more in practice: every `cat`/`sed`/`python` edit adds an extra model round trip (extra
+latency + a fresh uncached step), and `write_file`/`edit_file` are what produce hunk-level
+change review, approval previews and reliable revert. So the tools stay; turn count is reduced
+through the prompt rules instead (batch independent calls in one step, don't re-read unchanged
+files, act instead of narrating) — fewer steps is both faster and cache-friendlier, because
+each step re-sends a prefix that is mostly cached.
+
 ```python
 def tools_for_task(agent, *, kind="task", workflow_active=False, web_enabled=True):
     if kind == "quick":

@@ -34,15 +34,15 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      header (title edit, meta chips, model + effort + approval pills, reload/compact/learn, stop/resume), tab bar (Debug only while debug.enabled; never in quick chats), shortcuts, children
-│   ├── ChatTab.tsx       message list, live message (smooth reveal), ReasoningBlock, approvals/questions attachment, error banner, empty state
+│   ├── TaskView.tsx      header (title edit, meta chips, model + effort + approval pills, reload/compact/learn, stop/resume), tab bar (Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on), shortcuts, children
+│   ├── ChatTab.tsx       message list with transcript detail (`ui.chat_detail`: everything / thinking / answer — tool steps collapse into `steps-hidden` markers), live message (smooth reveal), ReasoningBlock, approvals/questions attachment, error banner, empty state
 │   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining)
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
 │   ├── chat/QuestionCard.tsx  question + option buttons / free text / dismiss
 │   ├── chat/ToolCard.tsx      collapsible tool call card (name, args, status, output)
 │   ├── chat/Markdown.tsx      rich markdown; streaming mode = block-split + memoised StreamBlocks
 │   ├── chat/useSmoothText.ts  adaptive smooth reveal hook (16 ms timer)
-│   ├── FilesTab.tsx      root switcher, lazy tree, viewer (CodeView editable / diff / markdown preview), unsaved badge, search panel
+│   ├── FilesTab.tsx      root switcher + tree that follows/highlights the active file, multi-tab strip (`file-tabs` / `file-tab` / `file-tab-close`, per-tab mode & draft), viewer (CodeView editable / diff / markdown preview), unsaved badge, search panel
 │   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
 │   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
 │   ├── WorkflowTab.tsx   toolbar, stage palette, canvas (nodes drag, edges, linking, double-click = edit), selected-node bar, NodeEditorModal (label, stage select, edit-stage jump, remove), StageEditorModal
@@ -98,7 +98,7 @@ State (see `interface Store`):
 | `meta`, `settings`, `agents` | server metadata, settings tree, agent list |
 | `tasks: Record<id, Task>`, `taskOrder: string[]` | task list (order: newest first) |
 | `active` | `{kind:'task', id}` \| `{kind:'page', page, param?}` \| null |
-| `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, live, changes, tab, filePath, fileRoot, fileMode, focusChange, fileRefresh, unread}` |
+| `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, live, changes, tab, filePath, fileRoot, fileMode, openFiles: [{root, path, mode}], focusChange, fileRefresh, unread}` — `openFiles` is the Files-tab tab strip (session-only, survives switching Chat ↔ Files) |
 | `toasts[]` | transient notifications (`toast(kind, title, desc?)`) |
 | `learningsVersion`, `memoryVersion`, `skillsVersion`, `mcpVersion`, `workflowsVersion` | counters bumped by events so pages reload |
 | `sidebarOpen` | phone drawer state |
@@ -159,6 +159,31 @@ message supersedes).
 - `pendingApprovals` / `pendingQuestions` not yet answered are appended as interactive cards
   at the end (an approval is tied to its `tool_call_id` so it appears in place).
 - `live` (if text/reasoning non-empty) becomes a `<LiveMessage key={streamId}>`.
+
+### Transcript detail (`ui.chat_detail`)
+
+After the items list is built, `level = settings.ui.chat_detail` (`everything` default) is
+applied inside the same memo:
+
+- `everything` output is returned unchanged (assistant steps with `ReasoningBlock` and
+  `ToolCard`s, as described above).
+- `thinking`: a tool-driving assistant message (has `tool_calls`) with **no** text content and
+  **no** reasoning is collapsed; consecutive collapsed steps merge into one
+  `{kind:'collapsed', count, names}` item rendered as `.steps-hidden`
+  (`data-testid="steps-hidden"`, `data-count`, title explains the setting). Messages that
+  carry reasoning still render (reasoning block visible, tool cards suppressed).
+- `answer`: every assistant message with `tool_calls` collapses (unless it has pending
+  approvals/questions — those items stay so Approvals/Question cards can never be hidden);
+  `ReasoningBlock` is not rendered for stored or live messages; tool cards are not rendered.
+  Narrower modes still render pending `ApprovalCard`/`QuestionCard` attachments stripped of
+  their `ToolCard`, plus user messages, summaries, the changes card, error cards and
+  `LiveMessage` (with `showReasoning={level !== 'answer'}`).
+- In every mode `leftoverApprovals` / `leftoverQuestions` remain visible.
+
+`Settings → Appearance → Chat transcript` exposes the three choices as a `Segmented`
+(`chat-detail-everything|thinking|answer`, `data-value`; `Segmented` options accept a `testId`)
+and shows the current value in `chat-detail-current`; the change is a normal
+`PATCH /api/settings {ui: {chat_detail}}` and applies immediately.
 
 ### Streaming reveal
 
@@ -221,9 +246,11 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
   default|Off|Low|High|Max`), icon buttons: *Reload context* (`reload-context`), *Compact*
   (`compact-context`), *Learn now* (`learn-now`), Stop / Resume when relevant.
 - Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
-  `tab-debug` only while `settings.debug.enabled`): Chat always; Files/Changes/Review/
-  Workflow/Debug for non-quick tasks. `effTab` falls back to `chat` when the debug tab is
-  open while capture is disabled or in quick chats. Badges: number of changed files on
+  `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Files/Changes/
+  Review/Workflow (+ Debug while capture is on); quick chats have **no tab bar** normally and
+  show **Chat + Debug** while capture is enabled. `effTab` (derived): quick chats force
+  `chat` unless the debug tab is selected and capture is on; regular tasks fall back to `chat`
+  when the debug tab is open while capture is off. Badges: number of changed files on
   Changes, completed workflow stages on Workflow, pending approvals indicator.
 - Global keydown handler: Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
   Files; Ctrl/Cmd+Shift+P → QuickOpen; Ctrl/Cmd+F (when not inside `.cm-editor`) →
@@ -235,17 +262,37 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
 
 ### FilesTab / CodeView
 
+- **Active file vs tree root.** `detail.filePath` + `detail.fileRoot` identify the active
+  tab; local `root` state is the folder the tree currently shows. `pointTreeAt(r)` resets and
+  reloads the tree for a root; activating a tab from another root points the tree there.
+  `switchRoot` only changes the tree (tabs stay open). An effect watches `detail.fileRoot` so
+  opening a file from another root (quick open, Changes tab) switches the tree with it.
+- **Tabs.** `detail.openFiles: [{root, path, mode}]` is the tab strip (`files__tabs`,
+  `file-tab[data-path][data-root][data-active]`, `file-tab-close`, middle-click closes,
+  `file-tab-dirty` dot). `openTab(r, p, mode, extra?)` appends (existing tabs keep their mode)
+  or re-activates; `activateTab`; `closeTab` removes the tab + its draft and activates the
+  right/left neighbour (or clears `filePath`); `setActiveMode` updates `detail.fileMode` and
+  the tab's `mode`. A reconcile effect adds any externally-set active file (quick open,
+  Changes tab, `pickQuickOpenFile`) to `openFiles`. Search results (`openFileAt`) keep the
+  search panel open; tree clicks switch the panel back to the tree.
+- **Drafts per tab.** `drafts: Record<"root\0path", string>` (local state) holds unsaved
+  buffers; `CodeView` `onChange` stores/clears them, the active tab's draft is what Save
+  sends (`PUT /file`, then the draft/dirty flags clear), `reloadFromDisk` drops the active
+  draft, `refreshAll` drops all. `diskChanged` is a per-key map set when a reload finds a
+  draft that differs from the new disk content (`disk-changed` banner). Drafts are lost on
+  unmount (page reload) — tabs in `detail.openFiles` survive Chat ↔ Files switches.
+- **Reveal in tree.** On active-file changes an effect expands every ancestor folder (and
+  loads missing directories), then scrolls the matching `tree-file[data-path]` row into view
+  (`scrollIntoView({block:'center'})`, once per active key). `TreeRow` receives `activePath`
+  (recursively) and marks the row `is-active` / `data-active`; no row is active while the
+  tree is pointed at another root.
 - Root selector (`root-select`) when `task.extra_dirs.length > 0`: value = root name or
-  `'primary'`; reset on task change; `openFileAt(path)` understands `other-root/rel` paths
-  (from search results) and splits them.
+  `'primary'`; `openFileAt(path)` understands `other-root/rel` paths and splits them.
 - Lazy tree: `GET /files?path=&root=` per expanded directory; changed files carry a dot
-  (`changed_paths`); clicking a file calls `GET /file?path=&root=` → state `{content, orig,
-  mode:'code'|'diff'|'preview', dirty, binary, editable}`.
-- Editor: `CodeView` (CodeMirror 6) controlled `value` + `onChange`; `dirty` → orange
-  `unsaved-badge`; Save (`Ctrl+S` via CodeMirror keymap or button) → `PUT /file` → clears
-  dirty, refreshes tree/changes; Discard restores `orig`; Reload refetches. If the file
-  changed on disk while dirty a banner warns (compare `mtime`/`size` from a re-fetch).
-  Markdown files start in `preview` mode (`Markdown` rich render), toggle to `code` to edit.
+  (`changed_paths`); the tree stays mounted beside the editor at every width.
+- Editor: `CodeView` (CodeMirror 6) controlled `value` + `onChange`; Save (`Ctrl+S` via
+  CodeMirror keymap or button or the Save button) → `PUT /file`. Markdown files start in
+  `preview` mode when not changed, toggle to `code` to edit.
 - Search panel (`Ctrl+Shift+F`): input + toggles (Aa, ab, .*), debounced
   `GET /tasks/{tid}/search`, results grouped by file (`search-file[data-path]`) with clickable
   matches (`search-match[data-line]`) → `openFileAt(path, line)` sets `gotoLine` on
@@ -291,10 +338,12 @@ patches the draft through `updateNode` (empty label deletes the key) and can han
   (`General`, `Models & auxiliary`, `Agent & compaction` — with the **Web access** (`WebSection`)
   and **Debug** (`DebugSection`: `debug-enabled`, `debug-max-entries`, `debug-max-chars`,
   `save-debug-settings`) cards — `Approvals`, `Context & learning`,
-  `Appearance`, `Backend`, `Update`, `About`); providers live in `settings/ProvidersSettings.tsx`
-  (cards, modal editor, preset grid → prefill, **Test**, **Discover models** with a
-  filterable picker and merge into the draft's `models`, Copilot connect panel with device-code
-  display, copy button, polling, status and disconnect).
+  `Appearance` (now opening with the **Chat transcript** card: `chat-detail-*` segmented +
+  `chat-detail-current`), `Backend`, `Update`, `About`); providers live in
+  `settings/ProvidersSettings.tsx` (cards, modal editor, preset grid → prefill including
+  preset `extra_headers` / `extra_body`, **Test**, **Discover models** with a filterable
+  picker and merge into the draft's `models`, Copilot connect panel with device-code display,
+  copy button, polling, status and disconnect).
 - **MemoryPage**: segmented `MEMORY.md`/`USER.md`, textarea editor with live `used / limit`
   meter (draft state; Save → `PUT /memory/{target}`), entries count, history list with
   Restore, and the Learnings inbox (filter all/pending/applied/dismissed/failed/undone,

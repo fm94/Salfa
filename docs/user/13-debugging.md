@@ -11,14 +11,21 @@ really injected?”*, *“why did the provider return that?”* or *“why is th
 
 | Field | Key | Default | Meaning |
 | --- | --- | --- | --- |
-| Capture model requests | `debug.enabled` | off | While on, every task gets a **Debug** tab and every model call is recorded. |
+| Capture model requests | `debug.enabled` | off | While on, every task and quick chat gets a **Debug** tab and every model call is recorded. |
 | Captures kept per task | `debug.max_entries` | 30 | Older captures beyond this are pruned (1–500). |
 | Max payload size (KB) | `debug.max_chars` (bytes) | 400 | Cap per stored request and per response; larger payloads are truncated with a visible `…[truncated at N chars]` marker (2 000–5 000 000 bytes). |
 
 Press **Save debug settings**. The tab appears immediately for all open tasks (in the tab bar:
 Chat · Files · Changes · Review · Workflow · **Debug**). Turning capture off hides the tab from
-the GUI but keeps existing captures until you clear them or delete the task. Quick chats never
-show the Debug tab (their calls are still captured while the setting is on).
+the GUI but keeps existing captures until you clear them or delete the task. Quick chats show
+two tabs while capture is on — **Chat** and **Debug** — so their requests (quick-chat prompt,
+the `web_search`/`web_extract` schemas, messages) and responses are inspectable too.
+
+Auxiliary captures: the `title` entry shows the auto-title call. Reasoning gateways can spend
+the whole budget thinking even with effort `off`, so Salfa gives the title call a 512-token
+budget and retries once with 1 536 tokens when a reply ended truncated without text — a
+single `title` capture shows the attempt that produced the title (or the error if it fell
+back to the message-derived title).
 
 ## The Debug tab
 

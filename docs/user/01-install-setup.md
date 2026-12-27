@@ -77,8 +77,9 @@ browser remembers it. On localhost the token is injected automatically.
 ## First run: add a provider
 
 1. Open **Settings → Providers → Add provider**.
-2. Pick a preset (CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini,
-   **GitHub Copilot**, Ollama, LM Studio) or *Custom*.
+2. Pick a preset (CommandCode, OpenRouter, OpenAI, Anthropic, Gemini,
+   **GitHub Copilot**, Ollama, LM Studio) or *Custom*. CommandCode's preset already carries
+   the `x-cmd-zdr: 1` zero-data-retention header in *Extra headers*.
 3. Paste the API key (for Copilot you sign in with GitHub instead — see below).
 4. Click **Save**, then **Test** if you want a quick connection check, then
    **Discover models** to list what the provider offers and add the ones you need.

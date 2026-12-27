@@ -22,7 +22,7 @@ plain), and a small unread dot when a task finished while you were looking elsew
 | Agent | Which agent to use (default agent until you create others). The agent defines the soul/instructions and tool/MCP/skill permissions. |
 | Working directory | The project folder. *Browse* opens a folder picker. A task always works inside this folder (or its git root for git projects). |
 | Workspace folders | Optional extra project folders to give the agent together with the main directory (see [Workspace folders](05-workspace-references.md)). |
-| Title | Free text, or leave empty and Salfa names the task after your first message. |
+| Title | Free text, or leave empty and Salfa names the task after your first message — the title call gets a 512-token budget (retried with 1 536 when a reasoning model spent it all thinking) and falls back to the first words of your message if no model is available. |
 | Provider / Model | Optional override of the agent's model; usually left on “inherit”. |
 | Reasoning effort | Optional override (off / low / medium / high / max), depends on the model. |
 | Approval mode | **Manual** (every write/edit/shell/CLI call needs your ok), **Auto** (default: read-only tools run silently, writes/shell still ask), **YOLO** (never ask — use carefully). |
@@ -73,6 +73,14 @@ Messages, tool calls, approvals and questions all appear in one timeline:
   being produced.
 - **Tool cards** — one per tool call: tool name, the arguments (e.g. the shell command), a
   status (running / ok / error / denied / cancelled) and the (collapsible) result.
+
+**Transcript detail** — if the activity log feels noisy, **Settings → Appearance → Chat
+transcript → Detail level** switches between *Everything* (default: thinking, tool cards and
+all intermediate steps), *Answers + thinking* (collapsed thinking stays; tool-driving steps
+without text/thoughts collapse into one muted “N steps hidden · read_file, shell” line) and
+*Answers only* (thinking hidden too — just the conversation and final answers). Your
+messages, answers, approvals, questions and error cards always stay visible. The choice
+applies immediately to every open chat.
 
 ### Approvals
 

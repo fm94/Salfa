@@ -33,8 +33,12 @@ writes outside the home (and the working directories of tasks, through tools).
 - **`config.yaml`** mirrors the `Settings` Pydantic model: `server`, `model` (default
   provider/model), `auxiliary` (title/compaction/reflection overrides), `providers` (dict),
   `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `web`, `debug`,
-  `mcp_servers`, `ui`, `update`. `SettingsManager.load()` reads it (creating defaults on first run),
-  `sm.patch(partial)` deep-merges and writes atomically, emitting `settings.updated`.
+  `mcp_servers`, `ui`, `update`, `migrations` (`list[str]`: one-shot migrations already
+  applied, e.g. `commandcode-zdr`). `SettingsManager.load()` reads it (creating defaults on
+  first run) and runs pending migrations (`_migrate()`), writing the file back when
+  something changed; `sm.patch(partial)` deep-merges and writes atomically, emitting
+  `settings.updated`. `ui.chat_detail`: `everything` (default) | `thinking` | `answer` — the
+  Chat tab's transcript detail, read live from the settings store.
 - **Secrets**: a provider's `api_key` given to the GUI/API is never written to `config.yaml`.
   `SettingsManager` stores it in `.env` as `SALFA_<UPPER_ID>_API_KEY` and writes
   `api_key: ${SALFA_<UPPER_ID>_API_KEY}` into `config.yaml`. A value that is already

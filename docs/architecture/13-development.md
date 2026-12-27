@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 159 tests, ~20 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 165 tests, ~20 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -75,7 +75,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 28 specs, ~2 min (serial, 1 worker)
+npx playwright test                  # 33 specs, ~1–2 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -206,6 +206,20 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   when the caret is at the end, otherwise typing `#` cannot chain `@path#symbol`.
 - **Search/goto timing in FilesTab**: `CodeView` refs are null while `fileLoading` — gate
   `gotoLine` / search-focus effects on the file having finished loading.
+- **FilesTab tabs vs the search panel**: clicking a search result (`openFileAt`) opens a tab
+  but must keep the search panel open — never call `setPanel('tree')` inside `openTab`; only
+  tree clicks and tab activation switch back to the tree. The active file's root lives in
+  `detail.fileRoot` (use `activeRoot` for `api.file` / `writeFile`), while the local `root`
+  state is what the tree shows.
+- **Quick chat tab bar**: quick chats have no tab bar while debug capture is off — e2e
+  assertions rely on that (`tv__tabs` count 0); while capture is on they show Chat + Debug.
+- **Auto-title with reasoning gateways**: a 40-token budget is spent on hidden reasoning
+  (CommandCode + DeepSeek ignores `thinking: disabled`), leaving `text` empty → always give
+  the title call room (512 tokens) and retry with 1 536 when `finish_reason == "length"` and
+  no text arrived; strip typographic quotes (`“”‘’`) as well as ASCII ones.
+- **`mock:` directives in the transcript-detail tests**: `mock:memory` (a SAFE tool) gives a
+  tool step without an approval card; `mock:burst mock:reason …` adds a collapsed reasoning
+  block. `ui.chat_detail` is read live from the settings store, so the effect is instant.
 - **Approval rule derivation**: “Always allow” on a shell tool records the exact command as a
   prefix — tests expecting a second call to be auto-approved must send the same command text.
 - **SQLite + `asyncio.to_thread`**: never hold the DB lock across awaits; all DB calls are

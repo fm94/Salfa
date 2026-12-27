@@ -25,9 +25,14 @@ collapsed *Quick chats* section). A new conversation opens immediately:
 
 - The header shows **Quick chat · no context**, the model picker and the reasoning-effort
   picker (switch provider/model/effort per chat if you like).
-- There are no Files / Changes / Review / Workflow / Debug tabs, no approval pill, no
-  *Reload context*, *Compact* or *Learn now* buttons. (Web tools never need approval, so there
-  is no approval pill in quick chats.)
+- There are no Files / Changes / Review / Workflow tabs, no approval pill, no *Reload
+  context*, *Compact* or *Learn now* buttons. (Web tools never need approval, so there is no
+  approval pill in quick chats.) While **Debug** capture is enabled (Settings → Agent &
+  compaction → Debug) the header shows **Chat** and **Debug** tabs for the quick chat as well,
+  so you can inspect the exact requests (prompt, web tool schemas, messages) and raw responses
+  of a quick chat.
+- Deleting a quick chat asks *Delete this quick chat?* (and says so on the button) — quick
+  chats are never called “tasks” in that dialog.
 - The empty state explains the mode. Just type and press Enter (or the send button).
 - While a quick chat is working, the composer shows **Queue | Steer** exactly like a task; on a
   phone the same drawer + chat layout applies.

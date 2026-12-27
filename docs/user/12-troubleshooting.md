@@ -62,6 +62,14 @@ database, config, frontend build, token and reports readable answers.
   id manually in the provider editor.
 - **Wrong thinking behaviour** — set the model's *reasoning mode* correctly (`deepseek`,
   `openai`, `auto`, `none`) and the *reasoning effort* in the task picker/agent/settings.
+- **422 `cmd_zdr_no_providers` from CommandCode** — the provider sends `x-cmd-zdr: 1` (zero
+  data retention) and the chosen model has no ZDR-capable upstream yet. Pick another model,
+  or remove `x-cmd-zdr` from the provider's *Extra headers* to allow non-ZDR upstreams
+  (the automatic migration only adds the header once and won't re-add it).
+- **CommandCode requests should not be stored** — nothing to do: the CommandCode preset (and
+  existing CommandCode providers, migrated once) sends `x-cmd-zdr: 1`, so prompts and
+  completions are never stored or used for training; the header is visible in the provider's
+  *Extra headers* and in the Debug tab's captured request headers.
 
 ## Tasks
 
@@ -74,6 +82,12 @@ database, config, frontend build, token and reports readable answers.
 - **Step limit reached (max steps)** — the run exceeded `agent.max_steps` (default 100). Split
   the work into smaller requests, raise the limit, or bind a [workflow](06-workflows.md) to
   keep the agent focused; then **Resume**.
+- **A new task keeps its message as title (e.g. “Refactor the billing module to u…”)** — that
+  is the fallback used when the title model returned no text (no aux model, provider error,
+  or a reasoning reply that ran out of tokens twice). Check the `title` capture in the Debug
+  tab; the default title budget is 512 tokens (retried with 1 536) with reasoning effort
+  `off` — if the model still only thinks, route *title generation* to a non-reasoning model
+  in Settings → Models & auxiliary.
 - **The agent ignores new memory / skills / AGENTS.md changes in a running task** — snapshots
   enter at prompt-epoch boundaries: press **Reload context** (or start a new task), or set
   Memory refresh to `new_epoch`.

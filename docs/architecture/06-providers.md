@@ -281,12 +281,30 @@ Callers: title generation (`max_tokens=40`), compaction (`summary_max_tokens`), 
 
 ## 8. Presets (`presets.py`)
 
-`PRESETS`: CommandCode, DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini, GitHub Copilot
+`PRESETS`: CommandCode, OpenRouter, OpenAI, Anthropic, Gemini, GitHub Copilot
 (`type: copilot`, base `https://api.githubcopilot.com`), Ollama (`http://localhost:11434/v1`),
-LM Studio (`http://localhost:1234/v1`), each with `{id, name, type, base_url, default_models
-[{id, context_window, max_tokens, reasoning_mode, pricing?}], notes?…}`. The GUI's New
-provider flow (ProvidersSettings) shows preset cards and prefills the form; the preset
-`default_models` give a working setup before *Discover models* is used.
+LM Studio (`http://localhost:1234/v1`) and Custom (`base_url: ""`), each with
+`{id, name, type, base_url, api_key_env, description, docs, extra_headers?, extra_body?,
+max_tokens_param?, models: [{id, context_window, max_tokens, reasoning, pricing?}]}`. The
+standalone **DeepSeek endpoint preset was removed**; DeepSeek models remain available through
+CommandCode or a Custom OpenAI-compatible provider. `/api/meta` ships `PRESETS` verbatim; the
+ProvidersSettings preset flow prefills the draft form — **including `extra_headers` /
+`extra_body`** as JSON textareas (mirrored in `lib/types.ts: Preset`).
+
+**CommandCode zero data retention (ZDR).** The `commandcode` preset carries
+`extra_headers: {"x-cmd-zdr": "1"}`. That header is CommandCode's Provider API switch for ZDR:
+requests route only to upstreams that retain nothing (no prompt/completion storage, no
+training); if the model has no ZDR-capable upstream the request fails with
+`422 cmd_zdr_no_providers` rather than falling back. Existing configs receive the header
+once through a **one-shot config migration**: `Settings.migrations: list[str]` records applied
+ids; `SettingsManager.load()` calls `_migrate()`, which for
+`is_commandcode_provider(provider_id, base_url)` (id `commandcode` or host
+`*.commandcode.ai`) and no existing `x-cmd-zdr` key (case-insensitive) sets the header, appends
+`"commandcode-zdr"` to `migrations` and persists `config.yaml`. A header the user already
+configured is left untouched, and removing the header later is respected because the
+migration never runs again. Clients already merge `ProviderConfig.extra_headers` into every
+request (`OpenAICompatClient._headers`, Anthropic, Copilot), so nothing else changes;
+`capture_request` records the header in the Debug tab.
 
 ## 9. Adding a provider type (checklist)
 

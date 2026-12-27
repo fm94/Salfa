@@ -108,7 +108,9 @@ Generated in `build_system_prompt`; the list always contains (when `context.rule
 - work in the working directory; paths are relative to it; other workspace folders are listed
   under Location;
 - read before you edit; use `edit_file` for targeted changes and `write_file` for new files or
-  rewrites; prefer small verified steps;
+  rewrites; **batch independent work into a single step** (issue several read_file/shell calls
+  together), don't re-read files that haven't changed, and prefer one focused edit over many
+  tiny ones;
 - a shell-syntax hint for the OS (`Use POSIX shell syntax…` / `Use PowerShell syntax…`);
 - large outputs are truncated; never assume a command succeeded;
 - call `ask_user` when genuinely blocked, else proceed with sensible defaults;
@@ -122,6 +124,8 @@ Generated in `build_system_prompt`; the list always contains (when `context.rule
   tools exist and are free — search when the answer depends on current or external information
   and you are not certain, read the most relevant pages with `web_extract` before relying on
   them, mention the URLs used, and synthesise instead of dumping raw results;
+- **be efficient**: reach a useful answer in as few steps as possible; don't narrate what you
+  are about to do — act, then report; answer directly when no tool is needed;
 - the **approval policy copy** for the task's `approval_mode` (three variants in
   `APPROVAL_COPY`);
 - never print secrets from `.env`/env vars, do not exfiltrate private data;

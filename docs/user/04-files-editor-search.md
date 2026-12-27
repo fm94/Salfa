@@ -13,11 +13,29 @@ The left panel is a lazy file tree of the task's working directory. With
 tree so you can switch between the main directory and each extra folder.
 
 - Click a folder to expand/collapse (loaded on demand).
-- Click a file to open it. Files the task has changed carry a small marker; the tree does not
-  update while you type in the editor until you save.
+- Click a file to open it as a **tab**. Files the task has changed carry a small marker; the
+  tree does not update while you type in the editor until you save.
+- **The tree always follows the active file**: opening a file (from the tree, a tab, quick
+  open, search or the Changes tab) expands its folders, scrolls its row into view and
+  highlights it, so neighbouring files are right there in the tree while you read.
 - Hidden/noisy folders (`.git`, `node_modules`, `dist`, `build`, `.venv`, caches, …) are
   skipped by the tree, search and quick open.
 - Use the refresh button to re-read the tree (it also auto-refreshes when tools change files).
+
+### File tabs
+
+Every file you open stays open as a **tab** in a strip above the editor (per task, kept while
+you switch between Chat and Files in the same session):
+
+- Click a tab to switch to that file; the tree highlights it and scrolls to it. Files from
+  other workspace folders show a small root badge and switch the tree root when activated.
+- Each tab remembers its own **Code/Diff** mode and its own **unsaved draft**: edit a file,
+  jump to another tab, come back — your edits are still there (a dot on the tab shows which
+  tabs have unsaved edits; **Unsaved** badge + Save apply to the active tab).
+- Close a tab with its **✕** (or a middle-click). Closing the active tab activates the one to
+  its right (or left); closing the last tab returns to the “Pick a file to open” view.
+- Tabs live for the session only — a page reload starts with no open files, and drafts are
+  not persisted (save before reloading the page).
 
 ### Viewing and editing
 

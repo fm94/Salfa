@@ -82,7 +82,7 @@ body incl. the system prompt and injected context, raw response events, usage) f
 
 | Setting | Key | Default |
 | --- | --- | --- |
-| Capture model requests | `debug.enabled` | off (adds a **Debug** tab to every task while on) |
+| Capture model requests | `debug.enabled` | off (adds a **Debug** tab to every task and quick chat while on) |
 | Captures kept per task | `debug.max_entries` | 30 (1–500; older captures are pruned) |
 | Max payload size | `debug.max_chars` | 400 000 bytes per stored request/response (shown as **KB** in the GUI, 2–5 000 KB) |
 
@@ -145,10 +145,24 @@ Switches controlling what enters a task's system prompt (all default **on**):
 | Accent | `ui.accent` | `indigo` (violet, sky, emerald, amber, rose) |
 | Density | `ui.density` | `comfortable` (or `compact`) |
 | Status bar segments | `ui.status_bar` | status, model, context, tokens, cache, cost, latency, backend |
+| Chat transcript detail | `ui.chat_detail` | `everything` — or `thinking` (Answers + thinking) / `answer` (Answers only) |
 
 Theme/accent/density are applied immediately when changed on the Appearance page. The status
 bar segments are toggled on the same page (the bottom bar itself is visible on desktop and
 wraps on small screens).
+
+**Chat transcript** (Appearance → *Chat transcript* → Detail level) controls how much of the
+agent's working process the Chat tab shows, and applies immediately to all open chats:
+
+- **Everything** (default) — every assistant step with its collapsed thinking block and tool
+  cards, like a full activity log.
+- **Answers + thinking** — collapsed thinking stays, but tool-driving steps without text or
+  thoughts collapse into one muted *“N steps hidden · read_file, shell”* marker per run.
+- **Answers only** — thinking is hidden too; you see just the conversation, final answers,
+  approvals, questions and error cards.
+
+Your own messages, final answers, approvals (which always need a click), questions, the
+compaction summary and error/retry cards are visible in every mode.
 
 ## Backend
 
