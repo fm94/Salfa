@@ -224,8 +224,8 @@ backend/salfa/
 ├── workflows.py                         stage + workflow store (premade + user graphs), plan text for the prompt, progress status
 ├── agent/prompt.py                      system prompt builder with context-injection toggles, quick-chat prompt, workflow + custom sections
 ├── agent/refs.py                        @file / @file#symbol parsing, regex symbol index, block extraction
-├── providers/copilot.py                 GitHub device flow, Copilot token exchange/cache, Copilot client, model list
 ├── agent/think.py                       splits inline <think>…</think> blocks out of streamed content deltas
+├── providers/copilot.py                 GitHub device flow, Copilot token exchange/cache, Copilot client, model list
 ├── skills/assist.py                     skill-creator assistant (prompt, SKILL.md draft extraction, task-transcript seeding)
 ├── agents.py                            markdown agent profiles
 ├── providers/                           base, openai_compat, anthropic, mock, registry
@@ -240,7 +240,7 @@ frontend/src/
 ├── App.tsx, main.tsx                    shell: boot/connect, sidebar, main view, status bar
 ├── lib/                                 types, api client, ws, zustand store (events), format, CodeMirror langs
 ├── components/                          ui primitives, DiffView, CodeView (editable + search), QuickOpen, DirBrowser, NewTaskDialog, ModelPicker, Sidebar, StatusBar…
-├── tabs/                                TaskView + ChatTab, FilesTab, ChangesTab, ReviewTab (+ chat sub-components)
+├── tabs/                                TaskView + ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab (+ chat sub-components: Composer with @mentions, Markdown streaming blocks, useSmoothText, ToolCard…)
 ├── pages/                               Agents, Tools, MCP, Skills, Memory, Settings (+ settings/ProvidersSettings)
 └── styles/                              design tokens + CSS (no framework magic; themeable via CSS variables)
 
