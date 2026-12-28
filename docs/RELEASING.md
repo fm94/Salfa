@@ -32,7 +32,7 @@ flowchart LR
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
   | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` | Apple Silicon; unsigned |
   | `salfa-macos-x86_64` | PyInstaller one-file binary on `macos-15-intel` | Intel Macs; unsigned |
-  | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-latest` | unsigned (SmartScreen warning) |
+  | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
   | `install.sh`, `install.ps1` | copies of `scripts/install-release.{sh,ps1}` | one-line installers that download the right binary from this release |

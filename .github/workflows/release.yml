@@ -101,7 +101,7 @@ jobs:
         include:
           - os: ubuntu-22.04
             asset: salfa-linux-x86_64
-          - os: windows-latest
+          - os: windows-2022
             asset: salfa-windows-x86_64.exe
           - os: macos-15
             asset: salfa-macos-arm64
