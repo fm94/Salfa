@@ -31,3 +31,10 @@ e2e/e2e-other/
 *.log
 .DS_Store
 Thumbs.db
+
+# Desktop app build artifacts
+desktop/node_modules/
+desktop/dist/
+desktop/bin/
+!desktop/build/
+!desktop/build/**

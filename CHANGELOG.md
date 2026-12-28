@@ -9,6 +9,35 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop app (Electron)** — `desktop/` wraps the bundled standalone binary in a native
+  window: Windows NSIS installer (`Salfa-Setup-<version>.exe`, Start menu + desktop shortcut),
+  macOS arm64 `.dmg`/`.zip`, Linux `.deb` and `.AppImage`. `main.js` starts the backend on a
+  free local port, waits for `/api/health`, opens the web UI with the local token injected and
+  stops the backend process tree on exit. The CLI (`salfa serve`) and browser UI are unchanged
+  and share `~/.salfa`. App icon (`.png`/`.ico`/`.icns`), `scripts/build-desktop.sh`,
+  `scripts/smoke-desktop.mjs` (Xvfb + Playwright `_electron` smoke run in CI), Electron
+  packaging + smoke jobs in `release.yml`/`ci.yml`; `bump_version.py` now also syncs the
+  desktop package metadata.
+- **Release-based self-update for every install** — Settings → Update is always connected to
+  the GitHub repository (`update.repository`, default `fm94/Salfa`). Standalone binaries check
+  `/releases/latest`, download the platform asset, verify `SHA256SUMS.txt`, replace the running
+  executable (staging file beside the exe, Windows rename-swap fallback) and restart via
+  `SALFA_RESTART_DELAY`; wheel installs pip-upgrade the release wheel; the desktop app installs
+  the update and asks for an app restart. The Update page shows the repository, version and
+  latest-release badges, release notes and platform asset, and auto-checks on open.
+- **`install.cmd`** — ExecutionPolicy-Bypass wrapper for the Windows installer added to the
+  release assets; `install.ps1` documents the bypass command and forces TLS 1.2 on Windows
+  PowerShell 5.1.
+
+### Fixed
+
+- Settings → Update on Windows binaries no longer shows “not a git checkout” — it reports the
+  connected repository and installs new releases.
+- PowerShell refusing a downloaded `install.ps1` (“not digitally signed” / scripts disabled):
+  use `install.cmd`, `irm … | iex`, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`.
+
 ## [0.1.0] - 2026-12-28
 
 First public release.

@@ -20,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 INIT = ROOT / "backend" / "salfa" / "__init__.py"
 PKG_JSON = ROOT / "frontend" / "package.json"
+DESKTOP_JSON = ROOT / "desktop" / "package.json"
+DESKTOP_LOCK = ROOT / "desktop" / "package-lock.json"
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 VERSION_RE = re.compile(r'__version__\s*=\s*"([^"]+)"')
 
@@ -71,17 +73,40 @@ def main() -> int:
         print(f"error: could not update the top-level version in {PKG_JSON}", file=sys.stderr)
         return 1
 
-    print(f"{old} -> {new}  (backend/salfa/__init__.py, frontend/package.json)")
+    updates: list[tuple[Path, str]] = [(INIT, init_new), (PKG_JSON, pkg_new)]
+    if DESKTOP_JSON.exists():
+        desk_text = DESKTOP_JSON.read_text(encoding="utf-8")
+        desk_new, n = re.subn(r'("version"\s*:\s*")[^"]+(")', lambda m: f"{m.group(1)}{new}{m.group(2)}", desk_text, count=1)
+        if n != 1:
+            print(f"error: could not update the top-level version in {DESKTOP_JSON}", file=sys.stderr)
+            return 1
+        updates.append((DESKTOP_JSON, desk_new))
+        if DESKTOP_LOCK.exists():
+            lock_text = DESKTOP_LOCK.read_text(encoding="utf-8")
+            lock_new, n1 = re.subn(
+                r'("version"\s*:\s*")[^"]+(")', lambda m: f"{m.group(1)}{new}{m.group(2)}", lock_text, count=1,
+            )
+            lock_new, n2 = re.subn(
+                r'("packages"\s*:\s*\{\s*""\s*:\s*\{[^}]*?"version"\s*:\s*")[^"]+(")',
+                lambda m: f"{m.group(1)}{new}{m.group(2)}", lock_new, count=1,
+            )
+            if n1 == 1 and n2 == 1:
+                updates.append((DESKTOP_LOCK, lock_new))
+            else:
+                print(f"warning: could not sync {DESKTOP_LOCK} — run `npm install` in desktop/ to refresh it", file=sys.stderr)
+
+    files = ", ".join(str(p.relative_to(ROOT)) for p, _ in updates)
+    print(f"{old} -> {new}  ({files})")
     if args.dry_run:
         return 0
-    INIT.write_text(init_new, encoding="utf-8")
-    PKG_JSON.write_text(pkg_new, encoding="utf-8")
+    for path, text in updates:
+        path.write_text(text, encoding="utf-8")
     print(
         "\nNext steps:\n"
         f"  1. add a CHANGELOG.md entry for [{new}]\n"
         "  2. git add -A && git commit -m \"release: v" + new + "\"\n"
-        f"  3. git tag -a v{new} -m \"Salfa v{new}\" && git push origin main v{new}\n"
-        "  The Release workflow builds the wheel/sdist + binaries and creates the GitHub Release."
+        f"  3. ONLY when the maintainer asked for a release: git tag -a v{new} -m \"Salfa v{new}\" && git push origin main v{new}\n"
+        "  The Release workflow builds the wheel/sdist + binaries + desktop installers and creates the GitHub Release."
     )
     return 0
 

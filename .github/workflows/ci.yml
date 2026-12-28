@@ -46,3 +46,50 @@ jobs:
           npm ci --no-fund --no-audit
           npx playwright install --with-deps chromium
           npx playwright test
+
+  desktop-linux:
+    name: Desktop installer (Linux build check)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install xz (needed by the deb target)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xz-utils
+
+      - name: Build backend binary + web UI
+        run: |
+          python -m pip install --upgrade pip
+          (cd frontend && npm ci --no-fund --no-audit && npm run build)
+          rm -rf backend/salfa/web_dist && cp -r frontend/dist backend/salfa/web_dist
+          python -m pip install -e backend pyinstaller
+          python -m PyInstaller packaging/salfa.spec --noconfirm --distpath dist-bin --workpath build/pyinstaller
+          mkdir -p desktop/bin
+          cp dist-bin/salfa desktop/bin/salfa
+          chmod +x desktop/bin/salfa
+
+      - name: Build desktop AppImage + deb
+        working-directory: desktop
+        run: |
+          npm ci --no-fund --no-audit
+          npm run dist -- --linux AppImage deb
+          ls -la dist
+
+      - name: Smoke test the AppImage under Xvfb
+        run: |
+          sudo apt-get install -y -qq xvfb
+          (cd e2e && npm ci --no-fund --no-audit)
+          APPIMAGE="$(ls "$PWD"/desktop/dist/*.AppImage | head -1)"
+          (cd e2e && xvfb-run -a node ../scripts/smoke-desktop.mjs "$APPIMAGE")

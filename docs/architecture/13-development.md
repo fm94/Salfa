@@ -3,19 +3,22 @@
 ## 1. Repository layout
 
 ```
-/                     README.md, CHANGELOG.md, .gitignore, docs/ (incl. RELEASING.md)
+/                     README.md, CHANGELOG.md, AGENTS.md, .gitignore, docs/ (incl. RELEASING.md)
 ├── scripts/          install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows),
-│                     install-release.sh/.ps1 (prebuilt binary from GitHub Releases),
-│                     build-release.sh (local wheel/sdist/binary build), bump_version.py
+│                     install-release.sh/.ps1/.cmd (prebuilt binary from GitHub Releases),
+│                     build-release.sh (wheel/sdist/binary), build-desktop.sh, smoke-desktop.mjs,
+│                     bump_version.py
 ├── packaging/        PyInstaller entry.py + salfa.spec (standalone binaries)
-├── .github/workflows/  ci.yml (tests on push/PR), release.yml (tag v* → assets → GitHub Release)
+├── desktop/          Electron shell (main.js) + electron-builder config + build/ icons;
+│                     bundles the standalone binary as an extraResource (resources/bin)
+├── .github/workflows/  ci.yml (tests + Linux desktop build check), release.yml (tag v* → assets → GitHub Release)
 ├── backend/          pyproject.toml (dynamic version from salfa.__version__), .venv/, salfa/, tests/
 ├── frontend/         package.json, vite.config.ts, tsconfig*.json, index.html, src/, dist/ (build output)
 ├── e2e/              package.json, playwright.config.ts, start-server.sh, tests/app.spec.ts
 └── docs/             README.md, RELEASING.md, user/, architecture/
 ```
 
-Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,aux,agents,workflows,changes,review,update,presets,web,web_worker,util}.py`,
+Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,auxiliary,agents,workflows,changes,review,update,presets,web,web_worker,util}.py`,
 `salfa/agent/{prompt,context,compact,learning,refs,think}.py`,
 `salfa/providers/{base,openai_compat,anthropic,copilot,mock,registry}.py`,
 `salfa/tools/{schemas,executor,custom}.py`, `salfa/server/{app,api}.py`,
@@ -33,7 +36,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 222 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 232 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -302,12 +305,37 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   - `cli.main` intercepts the hidden `web-worker` argv **before argparse** (keeps it out of
     `--help`); `web.py::_run_ddgs_subprocess` runs `[sys.executable, "web-worker"]` when frozen
     and `[sys.executable, "-m", "salfa.web_worker"]` otherwise.
-  - `update.py::is_frozen()` — `check_status` returns `reason: "binary_install"` with
-    `BINARY_UPDATE_ERROR` (download the newest release; `SALFA_HOME` is kept) and
-    `apply_update` refuses; `spawn_restart` launches the binary directly instead of
-    `python -c`. `cli doctor` prints a `binary:` line instead of `python:`.
-  - Covered by `backend/tests/test_distribution.py` (shim content in both modes, hidden
-    command, stdin/stdout worker protocol, frozen update message).
+  - `update.py::is_frozen()` switches self-update to the **GitHub Releases** path
+    (`check_release_status` / `apply_release_update`: download the platform asset, verify
+    SHA256SUMS.txt, replace the executable in place, restart with `SALFA_RESTART_DELAY`);
+    `cli doctor` prints a `binary:` line instead of `python:`. A non-git pip install uses
+    `apply_package_update` (pip upgrade of the release wheel). The Electron shell sets
+    `SALFA_DESKTOP=1`: the API installs the update but does not kill the backend; the user
+    restarts the app. Details in
+    [12-changes-review-update.md](12-changes-review-update.md#3-self-update-updatepy).
+  - Covered by `backend/tests/test_distribution.py` and `backend/tests/test_update.py` (shim
+    content in both modes, hidden command, stdin/stdout worker protocol, release status/apply,
+    checksum mismatch, pip upgrade, desktop restart note).
+- **Desktop shell (`desktop/`)** — Electron wrapper around the bundled binary:
+  - `main.js` picks a free `127.0.0.1` port, spawns `resources/bin/salfa[.exe] serve --host
+    127.0.0.1 --port <p> --no-open` with `SALFA_NO_OPEN=1` + `SALFA_DESKTOP=1` (dev:
+    `SALFA_BIN` or `../dist-bin/salfa`), waits for `/api/health` (45 s), opens a
+    `BrowserWindow` on `http://127.0.0.1:<p>/` (the server injects the local token), external
+    links open in the system browser, single-instance lock, logs to
+    `<userData>/logs/server.log`. Quitting kills the whole backend process tree (`taskkill
+    /T /F` on Windows, process-group SIGTERM on POSIX).
+  - `package.json` + `build/` icons drive electron-builder: Windows NSIS (`Salfa-Setup-<v>.exe`,
+    Start menu + desktop shortcut, per-user), macOS arm64 dmg/zip (`Salfa-<v>-arm64.dmg`),
+    Linux AppImage + deb (`Salfa-<v>-x86_64.AppImage`, `Salfa-<v>-amd64.deb` with a desktop
+    entry). `extraResources` copies `desktop/bin/` → `resources/bin/`; the release workflow's
+    `desktop` job downloads each platform's backend binary artifact into `desktop/bin/` and
+    builds unsigned installers (`CSC_IDENTITY_AUTO_DISCOVERY=false`).
+  - Local: `./scripts/build-desktop.sh [--linux AppImage deb]` (uses `dist-bin/` or
+    `SALFA_BIN`); `scripts/smoke-desktop.mjs` launches a packaged AppImage under Xvfb through
+    Playwright's `_electron`, asserts `/api/health` + UI root + injected token, closes it and
+    checks the backend stopped (also run in CI's `desktop-linux` job). `bump_version.py` bumps
+    `desktop/package.json` + lockfile together with the other version sources. The CLI and
+    the browser UI are unchanged and share `~/.salfa` with the desktop app.
 - **Installers** — `scripts/install-release.sh` (POSIX `sh`, detects linux/macos × x86_64/arm64,
   downloads `releases/latest/download/salfa-<os>-<arch>`, verifies `SHA256SUMS.txt`, installs
   to `~/.local/bin/salfa`, clears the macOS quarantine flag), `scripts/install-release.ps1`

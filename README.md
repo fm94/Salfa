@@ -41,10 +41,22 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Agent loop built for SWE tasks** — the from-scratch loop (`runtime.py`) follows the state of the art of OpenCode, mini-swe-agent and Hermes Agent: dedicated `grep`/`glob` tools and paged `read_file` (OpenCode's file trio), fuzzy-tier `edit_file` (CRLF, typographic quotes, trailing whitespace, pasted line-number prefixes, closest-line hints, already-applied no-op), head+tail output caps that spill the full text to a file, non-interactive shell env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, …), and a stateless shell with a `workdir` argument. **Parallel read-only tool calls** run concurrently in one step (writes/shell/approvals stay sequential barriers, results persisted in call order), common **tool-call aliases/argument coercions** are repaired with a visible note, a **repeated-call guardrail** warns then blocks identical loops, truncated/empty replies get automatic **continue nudges**, a **step budget** warns at 80 % and ends with a tool-free wrap-up summary instead of an error, and a **verify nudge** reminds the agent to run tests/lint/build after an edit before finishing. A structured **checkpoint compaction** template (Objective / Work State / Next Move / Errors / Files / Context, validated with one retry) keeps long tasks alive.
 - **Memory & skills that grow** — Hermes-compatible `MEMORY.md` / `USER.md` (`§`-separated entries, char budgets, history + restore) and `SKILL.md` skill folders (built-in pack + install from git/zip/folder). A background reflection pass proposes memory edits and new skills after each turn: **auto**, **suggest** or **off**, with one-click undo. Learned writes never disturb a running task's prompt.
 - **Providers and per-purpose models** — add any OpenAI-compatible endpoint or Anthropic; presets for CommandCode, OpenRouter, OpenAI, Anthropic, Gemini, **GitHub Copilot** (device-flow sign-in), Ollama and LM Studio. **CommandCode ships with zero data retention on by default** (`x-cmd-zdr: 1` in *Extra headers*, also applied once to existing CommandCode providers) — no prompt/completion storage, no training. **Discover models** asks the provider for its full model list (works for unsaved drafts too), suggests each model's reasoning dialect and context/output limits, and lets you tick the ones to add instead of typing ids by hand. Route *title generation* (512-token budget + retry, so reasoning gateways still produce real titles), *compaction* and *reflection* to separate providers/models (or follow the task's model); test connections from the GUI.
-- **Self-update** — for git checkouts, Settings → Update checks the checkout's git remote, lists incoming commits, fast-forward pulls, reinstalls the Python package, rebuilds the web UI and restarts the backend; the page waits for the server to come back and reloads. It refuses a dirty tree or a diverged branch, shows a per-step log, and supports custom install/build commands. Standalone binary installs don’t self-update (the page explains it) — re-run the installer to get the newest release; your data in `~/.salfa` stays.
+- **Self-update — connected to the GitHub repository for every install type** — a git
+  checkout fetches its remote, lists incoming commits, fast-forward pulls, reinstalls the
+  package, rebuilds the UI and restarts; a standalone binary or pip wheel install reads the
+  latest GitHub Release, downloads the platform asset / wheel, verifies `SHA256SUMS.txt`,
+  replaces itself in place (or `pip install --upgrade`s the wheel) and restarts. Settings →
+  Update shows the connected repository, version/release badges, release notes and a
+  per-step log; it refuses a dirty tree or diverged branch, takes a custom `repository`
+  (forks) and never touches `~/.salfa`. The Electron desktop app installs the update and asks
+  you to restart the app (it owns the backend process).
 - **Everything is a setting** — loop, compaction thresholds, shell limits, approval rules, AGENTS.md-style standards, memory budgets, learning mode, UI theme/accent/status-bar segments/chat transcript detail, backend bind address.
 - **Persistent** — close the browser and come back: tasks, chats, approvals, changes and settings are stored in `~/.salfa` (SQLite + YAML + Markdown files). The GUI can connect to a local or remote backend with a token.
-- **Cross-platform** — Linux, macOS and Windows, with prebuilt standalone binaries (no Python or Node needed) on the [Releases page](https://github.com/fm94/Salfa/releases).
+- **Cross-platform** — Linux, macOS (Apple Silicon) and Windows. Install as an **Electron
+  desktop app** (`Salfa-Setup-<v>.exe`, `Salfa-<v>-arm64.dmg`, `Salfa-<v>-amd64.deb` /
+  `Salfa-<v>-x86_64.AppImage` — own window, Start menu / dock shortcut) or as the standalone
+  CLI binary, the Python wheel, or from source; all on the
+  [Releases page](https://github.com/fm94/Salfa/releases).
 
 | Changes — per-hunk review | Files — syntax-highlighted preview |
 | --- | --- |
@@ -67,7 +79,21 @@ wheel; the source install below also needs Node.js).
 
 ## Install
 
-### Option A — prebuilt binary (fastest, no Python or Node needed)
+### Desktop app (own window — Windows, macOS, Linux)
+
+Download the installer for your platform from the [Releases page](https://github.com/fm94/Salfa/releases):
+
+| Platform | Installer | Notes |
+| --- | --- | --- |
+| Windows x86_64 | `Salfa-Setup-<version>.exe` | NSIS installer: Start menu + desktop shortcut, uninstaller. Per-user, unsigned → SmartScreen *More info → Run anyway* |
+| macOS arm64 | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` to Applications. Unsigned: right-click → Open the first time, or `xattr -dr com.apple.quarantine /Applications/Salfa.app` |
+| Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds Salfa to the applications menu; the AppImage is portable |
+
+The desktop app starts the bundled backend on a free local port, opens the Salfa UI in its own
+window (taskbar / dock entry) and stops the backend when you close it. It shares `~/.salfa`
+with the CLI and the browser UI — `salfa serve` keeps working exactly as before.
+
+### Option A — prebuilt CLI binary (fastest, no Python or Node needed)
 
 Download the executable for your OS from the [Releases page](https://github.com/fm94/Salfa/releases),
 or use the one-line installer (it fetches the latest release, verifies `SHA256SUMS.txt` and
@@ -312,9 +338,10 @@ frontend/src/
 └── styles/                              design tokens + CSS (no framework magic; themeable via CSS variables)
 
 e2e/                                     Playwright config, start-server.sh (isolated home + git fixture), tests/
-scripts/                                 install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows), install-release.{sh,ps1} (prebuilt binary), build-release.sh, bump_version.py
+scripts/                                 install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows), install-release.{sh,ps1,cmd} (prebuilt binary), build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
+desktop/                                 Electron shell (main.js) + electron-builder config (Windows NSIS, macOS dmg/zip, Linux AppImage/deb) bundling the standalone binary in resources/bin
 packaging/                               PyInstaller entry.py + salfa.spec for the standalone binaries
-.github/workflows/                       ci.yml (tests) and release.yml (tag v* → wheel/sdist + 3 binaries → GitHub Release)
+.github/workflows/                       ci.yml (tests + Linux desktop build check) and release.yml (tag v* → wheel/sdist + 3 binaries + 3 desktop installers → GitHub Release)
 ```
 
 ### Extending Salfa

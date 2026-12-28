@@ -416,4 +416,7 @@ patches the draft through `updateNode` (empty label deletes the key) and can han
   stylesheet, variables to `tokens.css` — no ad-hoc hex colours.
 - Component file names PascalCase, hooks `useX.ts`, helpers in `lib/`.
 
+- **Documentation pages** — simple `PageHeader` + cards, no routing library (App state selects pages). Settings is split into sectioned sub-navigation; the Update section lives in `pages/settings/UpdateSection.tsx` and switches between git checkout and GitHub Releases views based on `status.mode`.
+- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears; external links open in the system browser and quitting kills the backend process tree. No frontend code changes are needed for the desktop app.
+
 Next: [Persistence →](11-persistence.md)

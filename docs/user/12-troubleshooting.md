@@ -24,6 +24,13 @@ database, config, frontend build, token and reports readable answers.
   one-liner does this). On Windows, SmartScreen’s *“Windows protected your PC”* →
   **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not found`, your distro is older
   than Ubuntu 22.04 / Debian 12 — use the wheel or build from source.
+- **Desktop app won’t open / shows the wrong app name** — the installers are unsigned:
+  Windows SmartScreen → *More info → Run anyway*; macOS right-click `Salfa.app` → **Open** (or
+  `xattr -dr com.apple.quarantine /Applications/Salfa.app`). Logs live in
+  `<userData>/logs/server.log` (`%APPDATA%\Salfa\logs`, `~/Library/Application Support/Salfa/logs`,
+  `~/.config/Salfa/logs`); File → *Open logs folder* in the app menu opens it. If the window
+  stays blank, start `salfa serve` in a terminal to see the backend error. Closing the window
+  quits the app (macOS: ⌘Q) and stops its backend; a second launch focuses the existing window.
 - **Settings → Update can’t reach GitHub Releases** — check that the machine can reach
   `api.github.com` and `github.com` (proxy/VPN); the panel shows the exact HTTP error. The
   repository can be changed in Settings → Update (`update.repository`) for forks. A binary in

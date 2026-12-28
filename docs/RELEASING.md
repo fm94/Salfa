@@ -3,16 +3,21 @@
 This is the maintainer guide for cutting a release. It explains how the pieces fit together
 and then walks through one release step by step.
 
+**Release only when asked.** Ordinary work is committed and pushed to `main`; do not bump the
+version or push a `v*` tag until the maintainer explicitly asks for a release.
+
 ```mermaid
 flowchart LR
     A["bump_version.py 0.2.0<br/>commit + tag v0.2.0"] --> B["git push origin main v0.2.0"]
     B --> C["GitHub Actions: Release workflow"]
     C --> D["check job<br/>tag = __version__ · backend tests · ruff · wheel + sdist"]
     C --> E["binaries jobs (matrix)<br/>Linux · Windows · macOS arm64"]
+    E --> K["desktop jobs (matrix)<br/>NSIS · dmg + zip · AppImage + deb"]
     D --> F["release job<br/>SHA256SUMS.txt + install.sh / install.ps1 / install.cmd"]
     E --> F
-    F --> G["GitHub Release v0.2.0<br/>release notes + 8 assets"]
-    G --> H["users: install.sh / install.ps1<br/>or manual download / pip install wheel"]
+    K --> F
+    F --> G["GitHub Release v0.2.0<br/>release notes + 14 assets"]
+    G --> H["users: desktop installer · install.sh / install.ps1<br/>or manual download / pip install wheel"]
 ```
 
 ## How it works
@@ -32,6 +37,9 @@ flowchart LR
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
   | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-26` | Apple Silicon; unsigned. Intel Macs use the wheel or source install |
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
+  | `Salfa-Setup-<version>.exe` | Electron desktop app, NSIS installer on `windows-2022` | Start menu + desktop shortcut, per-user; bundles `salfa-windows-x86_64.exe`; unsigned (SmartScreen) |
+  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | Electron desktop app on `macos-26` | Apple Silicon; bundles `salfa-macos-arm64`; unsigned (right-click → Open / quarantine flag) |
+  | `Salfa-<version>-x86_64.AppImage`, `Salfa-<version>-amd64.deb` | Electron desktop app on `ubuntu-22.04` | AppImage is portable; the `.deb` adds an applications-menu entry and bundles `salfa-linux-x86_64` |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
   | `install.sh`, `install.ps1`, `install.cmd` | copies of `scripts/install-release.{sh,ps1,cmd}` | one-line installers that download the right binary from this release (`install.cmd` runs `install.ps1` with `-ExecutionPolicy Bypass`, so downloaded scripts are not blocked) |
@@ -50,9 +58,18 @@ flowchart LR
      executable to its asset name and **smoke tests it**: `--version`, `doctor`, boots
      `serve --no-open`, polls `/api/health`, checks the bundled UI answers `GET /`. Uploads one
      artifact per platform.
-  3. `release` — downloads all artifacts, adds `install.sh` / `install.ps1`, writes
-     `SHA256SUMS.txt`, and runs `gh release create v<version> … --generate-notes` (or
-     `gh release upload --clobber` if the release already exists, so re-runs are safe).
+  3. `desktop` (3-platform matrix, needs `check` + `binaries`) — downloads each platform's
+     backend binary artifact into `desktop/bin/`, runs `npm ci` + `node_modules/electron-builder`
+     in `desktop/` (unsigned, `CSC_IDENTITY_AUTO_DISCOVERY=false`) and uploads the installers:
+     NSIS `.exe` (Windows), `.dmg` + `.zip` (macOS arm64), `.AppImage` + `.deb` (Linux). The
+     Linux job installs `xz-utils` for the deb target. The desktop shell (`desktop/main.js`)
+     starts the bundled binary on a free local port and opens the web UI in its own window;
+     `scripts/smoke-desktop.mjs` validates a packaged AppImage under Xvfb through Playwright's
+     `_electron` (that smoke also runs in CI's `desktop-linux` job on `main`).
+  4. `release` — needs `check`, `binaries` and `desktop`; downloads all artifacts, adds
+     `install.sh` / `install.ps1` / `install.cmd`, writes `SHA256SUMS.txt`, and runs
+     `gh release create v<version> … --generate-notes` (or `gh release upload --clobber` if
+     the release already exists, so re-runs are safe).
 - **Frozen binary adaptations** (already in the code, keep them in mind when adding features):
   - `cli.ensure_cli_shim` writes `<home>/bin/salfa` pointing at the executable itself when
     `sys.frozen` (no `python -m salfa` inside a binary).
@@ -60,10 +77,14 @@ flowchart LR
     salfa.web_worker`, so it re-enters itself through the hidden `salfa web-worker` command
     (`cli.main` intercepts it before argparse; it stays out of `--help`). `web.py` picks the
     argv based on `sys.frozen`.
-  - `update.py`: Settings → Update only works for git checkouts. In a standalone binary
-    `check_status` reports `reason: "binary_install"` with a message telling the user to
-    download the newest release; `apply_update` refuses for the same reason. Updating a binary
-    install = re-running the installer (or replacing the binary; `~/.salfa` is untouched).
+  - `update.py`: Settings → Update stays connected to the repository for every install kind —
+    git checkouts pull + rebuild; a standalone binary (`sys.frozen`) checks
+    `api.github.com/repos/<repository>/releases/latest`, verifies the asset against
+    `SHA256SUMS.txt`, replaces itself (staging file beside the exe, rename-swap fallback on
+    Windows) and restarts via `SALFA_RESTART_DELAY`; a non-git wheel install pip-upgrades the
+    release wheel. `SALFA_DESKTOP=1` (set by the Electron shell) skips the backend restart and
+    asks for an app restart. Asset names above must match `release_asset_for_platform()` in
+    `update.py` if you ever rename them — the updater looks assets up by name.
   - The web UI is discovered inside the bundle through
     `salfa/server/app.py: find_frontend_dist()` → `salfa/web_dist` (both PyInstaller and the
     wheel place it there).
@@ -120,8 +141,10 @@ everything.
 5. **Verify the release page** — <https://github.com/fm94/Salfa/releases>: title
    `Salfa v0.2.0`, generated notes, and the assets:
    `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-windows-x86_64.exe`,
+   `Salfa-Setup-0.2.0.exe`, `Salfa-0.2.0-arm64.dmg`, `Salfa-0.2.0-arm64.zip`,
+   `Salfa-0.2.0-x86_64.AppImage`, `Salfa-0.2.0-amd64.deb`,
    `salfa-0.2.0-py3-none-any.whl`, `salfa-0.2.0.tar.gz`, `install.sh`, `install.ps1`,
-   `install.cmd`, `SHA256SUMS.txt`.
+   `install.cmd`, `SHA256SUMS.txt` (14 assets).
 
 6. **Smoke test the install paths**
 
@@ -137,6 +160,12 @@ everything.
    /tmp/salfa-venv/bin/salfa serve --no-open --port 8799 --home /tmp/salfa-home &
    curl -fsS http://127.0.0.1:8799/api/health
    ```
+
+   On Linux/macOS the one-liners install the CLI binary; the **desktop app** is the installer
+   from the same release (`Salfa-Setup-<version>.exe`, `Salfa-<version>-arm64.dmg`,
+   `Salfa-<version>-amd64.deb` / `.AppImage`). Locally verify a packaged AppImage with
+   `(cd e2e && xvfb-run -a node ../scripts/smoke-desktop.mjs "$PWD/../desktop/dist/Salfa-<v>-x86_64.AppImage")`
+   after `./scripts/build-desktop.sh --linux AppImage deb`.
 
    On Windows: `irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex`
    (or download `install.cmd` and double-click it — it bypasses the execution policy for

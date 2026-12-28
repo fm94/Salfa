@@ -182,9 +182,84 @@ jobs:
           path: dist-bin/${{ matrix.asset }}
           if-no-files-found: error
 
+  desktop:
+    name: Desktop installer (${{ matrix.label }})
+    needs: [check, binaries]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            label: linux-x86_64
+            binary: salfa-linux-x86_64
+            bin_name: salfa
+            dist_args: --linux AppImage deb
+            upload: |
+              desktop/dist/*.AppImage
+              desktop/dist/*.deb
+          - os: windows-2022
+            label: windows-x86_64
+            binary: salfa-windows-x86_64.exe
+            bin_name: salfa.exe
+            dist_args: --win nsis
+            upload: desktop/dist/*.exe
+          - os: macos-26
+            label: macos-arm64
+            binary: salfa-macos-arm64
+            bin_name: salfa
+            dist_args: --mac dmg zip
+            upload: |
+              desktop/dist/*.dmg
+              desktop/dist/*.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install xz (needed by the deb target)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xz-utils
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.binary }}
+          path: desktop/bin
+
+      - name: Prepare backend binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd desktop/bin
+          mv "${{ matrix.binary }}" "${{ matrix.bin_name }}"
+          chmod +x "${{ matrix.bin_name }}" || true
+          ls -la
+
+      - name: Install Electron tooling
+        working-directory: desktop
+        run: npm ci --no-fund --no-audit
+
+      - name: Build desktop installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"  # unsigned builds; don't look for signing certs
+        run: npm run dist -- ${{ matrix.dist_args }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: ${{ matrix.upload }}
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [check, binaries]
+    needs: [check, binaries, desktop]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
