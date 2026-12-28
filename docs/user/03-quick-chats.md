@@ -32,6 +32,11 @@ collapsed *Quick chats* section). A new conversation opens immediately:
   [Tasks & chat → Session cost](02-tasks-and-chat.md#session-cost)).
 - A new quick chat starts with the placeholder title **Quick chat** and is auto-titled from
   your first message (the same auxiliary title model as tasks; renaming it yourself sticks).
+  Greetings get a short descriptive title too (for example *Greeting* or the words of the
+  message) — the title prompt covers conversations and small talk, not only coding tasks, so
+  you never get a refusal like *“No coding task provided”* as a title. The header title takes
+  the remaining width of the header, so longer titles fit instead of being squeezed by the
+  model/effort pickers.
 - There are no Files / Changes / Review / Workflow tabs, no approval pill, no *Reload
   context*, *Compact* or *Learn now* buttons. (Web tools never need approval, so there is no
   approval pill in quick chats.) While **Debug** capture is enabled (Settings → Agent &

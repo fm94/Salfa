@@ -27,7 +27,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 210 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 216 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -229,10 +229,20 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
 - **Auto-title with reasoning gateways**: a 40-token budget is spent on hidden reasoning
   (CommandCode + DeepSeek ignores `thinking: disabled`), leaving `text` empty → always give
   the title call room (512 tokens) and retry with 1 536 when `finish_reason == "length"` and
-  no text arrived; strip typographic quotes (`“”‘’`) as well as ASCII ones.
+  no text arrived; strip typographic quotes (`“”‘’`) as well as ASCII ones. The title system
+  prompt must stay channel-agnostic (a coding-task-only prompt made the model answer *“No
+  coding task provided”* for a quick-chat greeting); refusal-like titles are rejected via
+  `Runtime._BAD_TITLE_RE` so the first-message fallback is used instead.
 - **`mock:` directives in the transcript-detail tests**: `mock:memory` (a SAFE tool) gives a
-  tool step without an approval card; `mock:burst mock:reason …` adds a collapsed reasoning
-  block. `ui.chat_detail` is read live from the settings store, so the effect is instant.
+  tool step without an approval card; `mock:burst mock:reason …` gives the turn's thinking
+  section its reasoning. Tool cards only exist in the DOM while the turn's thinking section
+  is expanded in `everything` mode (`turn-thinking` toggle → `tool-card`), and
+  `ui.chat_detail` is read live from the settings store, so the effect is instant.
+- **Multi-root file tools**: `_resolve` accepts workdir-relative paths, `<folder>/…` paths
+  for extra workspace folders and absolute paths inside any workspace root; always display
+  paths with `_display_path` (never `path.relative_to(ctx.workdir)`, which raises for extra
+  folders). `grep`/`glob` without `path` search every workspace folder. `Runtime.tool_context`
+  fills `ToolContext.extra_roots` from `Runtime.workspace(task)`.
 - **Approval rule derivation**: “Always allow” on a shell tool records the exact command as a
   prefix — tests expecting a second call to be auto-approved must send the same command text.
 - **SQLite + `asyncio.to_thread`**: never hold the DB lock across awaits; all DB calls are

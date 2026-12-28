@@ -90,11 +90,29 @@ Each schema is a standard OpenAI function definition:
 `{"type": "function", "function": {name, description, parameters}}`; the Anthropic client
 converts them to `input_schema` tool blocks.
 
+**Workspace paths (`_resolve` / `_display_path`).** `ToolContext.extra_roots` holds the
+additional workspace folders (name → Path) of a multi-root task, filled by
+`Runtime.tool_context` from `Runtime.workspace(task)`. Every file tool (`read_file`,
+`write_file`, `edit_file`, `grep`, `glob`) and the shell `workdir` argument accept:
+
+- relative paths inside the primary working directory (`src/app.py`);
+- `<folder-name>/…` paths into an additional workspace folder (`salfa/backend/app.py`) — the
+  name is the one shown in the Location prompt section; if the primary directory really has a
+  file at that relative path it wins (use an absolute path to disambiguate);
+- absolute paths inside any workspace folder.
+
+Anything else fails with `path escapes the workspace: … (allowed roots: …)`. Tool output
+names primary files workdir-relative and extra-folder files as `<folder-name>/<rel>`
+(`_display_path`), so every path returned by `glob`/`grep` can be passed straight back to
+`read_file`. Walking an extra folder with `grep`/`glob` matches `include`/path patterns
+against both `<folder>/<rel>` and `<rel>`.
+
 ## 2. Builtin implementation (`tools/executor.py`)
 
 `execute_builtin(ctx: ToolContext, name, args) -> {ok, content, meta}`. `ToolContext` carries
 `workdir` (Path), `task_id`, `agent`, `settings`, `paths`/`salfa_home`, `server_url`, `token`,
-`bin_dir`, `memory`, `skills`, `extra_env`, `tracker`, `spill_dir` (built by
+`bin_dir`, `memory`, `skills`, `extra_env`, `tracker`, `extra_roots` (name → Path for extra
+workspace folders), `spill_dir` (built by
 `Runtime.tool_context`; `spill_dir = <home>/cache/tool-output/<task_id>`), etc.
 
 Two companion modules keep the executor lean:
@@ -114,7 +132,8 @@ Two companion modules keep the executor lean:
 ### `shell` — `run_shell`
 
 - Arguments: `command` (required non-empty string), optional `workdir` (relative to the
-  working directory or absolute, must stay inside the workspace), optional `timeout_ms`
+  working directory, `<folder-name>/…` for an extra workspace folder, or absolute — must stay
+  inside the workspace), optional `timeout_ms`
   (clamped 1 000–600 000).
 - Timeout: `agent.shell.timeout_s` (default 120 s) unless `timeout_ms` is given. A timed-out
   process is killed by process group and its **partial output is returned** with
@@ -196,7 +215,8 @@ Two companion modules keep the executor lean:
 ### `grep` — `grep_sync`
 
 - Args: `pattern` (regex by default, `literal: true` for plain text), `path` (dir or file,
-  default the working directory), `include` (glob filter: `*.py`, `*.{ts,tsx}`, comma lists),
+  default the whole workspace — primary working directory plus extra workspace folders),
+  `include` (glob filter: `*.py`, `*.{ts,tsx}`, comma lists),
   `case_sensitive` (default true), `limit` (default 100, max 500).
 - Walks the tree with `os.walk`, skipping `SEARCH_SKIP_DIRS` (`.git`, `.hg`, `.svn`,
   `node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `dist`, `build`, `.next`,
@@ -209,11 +229,11 @@ Two companion modules keep the executor lean:
 ### `glob` — `glob_sync`
 
 - Args: `pattern` (e.g. `**/*.py`; a pattern without `/` matches the basename anywhere),
-  `path` (default the working directory), `limit` (default 100, max 500).
+  `path` (default the whole workspace), `limit` (default 100, max 500).
 - Same skip list and bounds as `grep`; hidden files/dirs are skipped unless the pattern
-  mentions a dot-file/dot-dir. Paths are **workdir-relative** (so a returned path can be passed
-  straight to `read_file`), sorted, one per line; `No files found` when empty; `meta {files,
-  truncated}`.
+  mentions a dot-file/dot-dir. Paths are **workdir-relative** for the primary folder and
+  `<folder-name>/…` for extra workspace folders (so a returned path can be passed straight to
+  `read_file`), sorted, one per line; `No files found` when empty; `meta {files, truncated}`.
 
 ### `memory` — `memory_sync`
 

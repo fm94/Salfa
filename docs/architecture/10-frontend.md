@@ -47,7 +47,7 @@ frontend/src/
 │   └── SalfaMark.tsx     logo
 ├── tabs/
 │   ├── TaskView.tsx      header (title edit, meta chips, model + effort + approval pills, reload/compact/learn, stop/resume), tab bar (Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on), shortcuts, children
-│   ├── ChatTab.tsx       message list with transcript detail (`ui.chat_detail`: everything / thinking / answer — tool steps collapse into `steps-hidden` markers), live message (smooth reveal), ReasoningBlock, approvals/questions attachment, error banner, empty state
+│   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). Also LiveMessage (smooth reveal), internal nudges hidden, error banner, empty state
 │   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining)
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
 │   ├── chat/QuestionCard.tsx  question + option buttons / free text / dismiss
@@ -173,25 +173,41 @@ message supersedes).
   at the end (an approval is tied to its `tool_call_id` so it appears in place).
 - `live` (if text/reasoning non-empty) becomes a `<LiveMessage key={streamId}>`.
 
-### Transcript detail (`ui.chat_detail`)
+### Transcript detail (`ui.chat_detail`) and turn grouping
 
-After the items list is built, `level = settings.ui.chat_detail` (`everything` default) is
-applied inside the same memo:
+The items memo groups consecutive `assistant` rows of one user turn into one `turn` item
+(`{kind:'turn', key, rounds: TurnStep[], answer}`): a `TurnStep` carries the message, the
+content/reasoning split by `splitInlineThink`, the tool calls with their results, pending
+approvals/questions for those calls and the `interrupted` flag. The last round is the
+`answer` when it has no tool calls and is not interrupted; everything before it is work.
+Internal loop nudges (`meta.kind === 'nudge'`: length/empty continuations, budget reminder,
+verify nudge) are skipped entirely, so they never appear as user bubbles or split a turn.
 
-- `everything` output is returned unchanged (assistant steps with `ReasoningBlock` and
-  `ToolCard`s, as described above).
-- `thinking`: a tool-driving assistant message (has `tool_calls`) with **no** text content and
-  **no** reasoning is collapsed; consecutive collapsed steps merge into one
-  `{kind:'collapsed', count, names}` item rendered as `.steps-hidden`
-  (`data-testid="steps-hidden"`, `data-count`, title explains the setting). Messages that
-  carry reasoning still render (reasoning block visible, tool cards suppressed).
-- `answer`: every assistant message with `tool_calls` collapses (unless it has pending
-  approvals/questions — those items stay so Approvals/Question cards can never be hidden);
-  `ReasoningBlock` is not rendered for stored or live messages; tool cards are not rendered.
-  Narrower modes still render pending `ApprovalCard`/`QuestionCard` attachments stripped of
-  their `ToolCard`, plus user messages, summaries, the changes card, error cards and
-  `LiveMessage` (with `showReasoning={level !== 'answer'}`).
-- In every mode `leftoverApprovals` / `leftoverQuestions` remain visible.
+Rendering per `level`:
+
+- `level !== 'answer'` renders **one** `TurnThinking` per turn (`data-testid="turn-thinking"`,
+  `data-open`, `data-rounds` = visible rounds, `data-steps` = all rounds, collapsed by
+  default). Its header is the old reasoning header style (`Brain`, `Thinking`/`Thought`,
+  `· N rounds` when N > 1, first-line preview, reasoning-token estimate, tool count, chevron);
+  the body lists rounds with `Round N` + time + ↑/↓ tokens, the reasoning
+  (`data-testid="turnstep-reasoning"`, 11.5 px muted pre-wrap) and the round's narration.
+  In `everything` mode each work round also renders its `ToolCard`s with results and
+  waiting-approval state; in `thinking` mode tool cards are replaced by a
+  `tools: read_file, shell` line
+  (`data-testid="turnstep-used"`). `active` (running, last turn, no answer yet) switches the
+  tag to `Thinking` with a pulse and `is-live` border.
+- Pending `ApprovalCard`/`QuestionCard` for a turn's rounds render **outside** the collapsed
+  section, right after it — approvals and questions can never be hidden by collapsing.
+- `AnswerMessage` renders the final answer like the old assistant message (orb, Markdown,
+  `AssistantMeta`, `(empty response)`/`interrupted`) but without a per-step reasoning block —
+  `data-testid="msg-assistant"` now always identifies a final answer.
+- `answer`: no `TurnThinking` at all; only user messages, answers, pending
+  approvals/questions, summaries, the changes card, error cards and `LiveMessage`
+  (`showReasoning={false}`). `ReasoningBlock` remains only inside `LiveMessage` while a step
+  is streaming (`data-testid="reasoning-block"`).
+- `LiveMessage` hand-off via `revealRef`/`FinishMessage` is unchanged; the scroll effect
+  tracks `detail.messages.length` (not `items.length`, which no longer changes when a new
+  round is appended to an existing turn).
 
 `Settings → Appearance → Chat transcript` exposes the three choices as a `Segmented`
 (`chat-detail-everything|thinking|answer`, `data-value`; `Segmented` options accept a `testId`)
@@ -228,8 +244,14 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
   `Thinking`/`Thought` + first line preview + whole token estimate (`Math.round(len/4)` via
   `fmtTokens`), click toggles the body (11.5 px muted pre-wrap text, max-height 240 px,
   streaming caret while live).
-- `useEffect` on `items`/`live` keeps the scroll pinned to the bottom when `atBottom`; the
+- `useEffect` on `detail.messages.length`/`live` keeps the scroll pinned to the bottom when `atBottom`; the
   LiveMessage `onGrow` callback scrolls during the reveal (only when `atBottomRef.current`).
+- Task header: `.tv__titleblock` is `flex: 1 1 auto; min-width: 0` so the title takes the
+  leftover header width (the model/effort pickers no longer squeeze it into an early
+  ellipsis, notably in quick chats); `.tv__title` keeps `align-self: flex-start` so the click
+  target hugs the text. The status-bar cost segment has **no** hover tooltip — the cost
+  derivation is help text under the status-bar toggles in `SettingsPage.tsx`
+  (`data-testid="status-cost-help"`).
 
 ### Composer (`chat/Composer.tsx`)
 

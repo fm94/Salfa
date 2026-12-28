@@ -208,14 +208,14 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ## Development
 
 ```bash
-# Backend tests (210)
+# Backend tests (216)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 cd backend && uvx ruff check .            # lint (pyflakes + pycodestyle errors + bugbear)
 
 # Frontend typecheck + production build
 cd frontend && npm run typecheck && npm run build
 
-# End-to-end tests (35 Playwright specs; starts its own isolated backend + git fixture on :8792)
+# End-to-end tests (36 Playwright specs; starts its own isolated backend + git fixture on :8792)
 cd e2e && npm install && npx playwright test
 ```
 

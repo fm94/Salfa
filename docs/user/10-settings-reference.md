@@ -164,17 +164,19 @@ chats; it comes from provider-reported cost (Copilot, gateways with `usage.cost`
 `pricing` on the model, or the provider catalog on models.dev (CommandCode / Copilot
 fallback, cached in `<home>/cache/models_dev.json`, 24 h TTL) — see
 [Tasks & chat → Session cost](../user/02-tasks-and-chat.md#session-cost). No setting is needed
-for the catalog; adding a `pricing` block to a model overrides it.
+for the catalog; adding a `pricing` block to a model overrides it. The same derivation is
+printed as help text under the status-bar segment toggles on this page (the status bar
+segment itself carries no tooltip).
 
-**Chat transcript** (Appearance → *Chat transcript* → Detail level) controls how much of the
-agent's working process the Chat tab shows, and applies immediately to all open chats:
+**Chat transcript** (Appearance → *Chat transcript* → Detail level) controls what each turn's
+single collapsible thinking section holds, and applies immediately to all open chats:
 
-- **Everything** (default) — every assistant step with its collapsed thinking block and tool
-  cards, like a full activity log.
-- **Answers + thinking** — collapsed thinking stays, but tool-driving steps without text or
-  thoughts collapse into one muted *“N steps hidden · read_file, shell”* marker per run.
-- **Answers only** — thinking is hidden too; you see just the conversation, final answers,
-  approvals, questions and error cards.
+- **Everything** (default) — the thinking section holds every round with its reasoning,
+  intermediate text and tool cards (expand it to inspect calls and output).
+- **Answers + thinking** — the thinking section holds only the reasoning of all rounds; tool
+  cards are summarised as a `tools: read_file, shell` line.
+- **Answers only** — the thinking section is hidden entirely; you see just the conversation
+  and final answers.
 
 Your own messages, final answers, approvals (which always need a click), questions, the
 compaction summary and error/retry cards are visible in every mode.

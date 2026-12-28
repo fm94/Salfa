@@ -87,8 +87,9 @@ editable per model):
 Reasoning effort is resolved per task: task override → agent default → Settings default →
 provider default (nothing sent). Thinking that a model returns is displayed separately:
 `reasoning_content` (DeepSeek and many gateways), `reasoning` deltas, Anthropic thinking
-blocks, and `<think>…</think>` inline blocks are all shown in the collapsed **Thought** bar,
-never mixed into the answer text.
+blocks, and `<think>…</think>` inline blocks all land in the turn's collapsed **Thought** bar
+(one thinking section per question, holding the reasoning of every round), never mixed into
+the answer text.
 
 ### GitHub Copilot
 

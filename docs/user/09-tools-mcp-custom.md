@@ -14,16 +14,21 @@ front of every request and costs tokens/cache:
 The **Tools** page lists the built-ins, lets you create/edit/delete custom tools, and shows
 MCP servers (managed on the **MCP servers** page).
 
+File tools (`read_file`, `write_file`, `edit_file`, `grep`, `glob`) and the shell `workdir`
+accept paths relative to the primary working directory, `<folder-name>/…` paths into an
+additional workspace folder, and absolute paths inside any workspace folder. `grep`/`glob`
+without `path` search all workspace folders at once.
+
 ## Built-in tools
 
 | Tool | What it does | Approval |
 | --- | --- | --- |
-| `shell` | Run a shell command in the working directory (or `workdir`, which must stay inside the workspace). Linux/macOS: `/bin/bash -lc` (falls back to `/bin/sh -lc`); Windows: `powershell -NoProfile -NonInteractive -Command`. Timeout `agent.shell.timeout_s` (default 120 s; the model may pass `timeout_ms` up to 600 000); a timeout returns the partial output. Output is capped head+tail to `agent.shell.max_output_chars` (default 30 000) and the full text is spilled to `<home>/cache/tool-output/<task>/` and named in the note. Non-interactive env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `NO_COLOR=1`, …) prevent pager/prompt hangs. | asks unless YOLO / allowed by rule |
+| `shell` | Run a shell command in the working directory (or `workdir`: relative, `<folder>/…` for an extra workspace folder, or absolute — must stay inside the workspace). Linux/macOS: `/bin/bash -lc` (falls back to `/bin/sh -lc`); Windows: `powershell -NoProfile -NonInteractive -Command`. Timeout `agent.shell.timeout_s` (default 120 s; the model may pass `timeout_ms` up to 600 000); a timeout returns the partial output. Output is capped head+tail to `agent.shell.max_output_chars` (default 30 000) and the full text is spilled to `<home>/cache/tool-output/<task>/` and named in the note. Non-interactive env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `NO_COLOR=1`, …) prevent pager/prompt hangs. | asks unless YOLO / allowed by rule |
 | `read_file` | Read a text file page: `path`, `start_line`/`end_line` (aliases `offset`/`limit`; negative `offset` = tail). Numbered `N<TAB>content` output with a `lines a-b of total` header, ≤ 50 KiB / 2 000 lines per page and a `Continue reading with start_line: N` footer. Missing paths suggest close matches. | never asks |
 | `write_file` | Create or overwrite a file (`path`, `content`). Marks the file changed for the Changes tab. | asks (not in Auto/…: asks in Manual and Auto, not YOLO) unless allowed by rule |
 | `edit_file` | Apply a precise edit (`path`, `old_string`, `new_string`, `replace_all`). Tolerates CRLF files, typographic quotes, trailing-whitespace and pasted line-number prefixes; reports closest lines on a miss, names the line numbers when ambiguous, and treats an already-applied edit as a no-op. | asks unless allowed by rule |
-| `grep` | Search file contents (`pattern` regex or `literal: true`, optional `path`, `include` glob like `*.py` / `*.{ts,tsx}`, `case_sensitive`, `limit` ≤ 500). Skips `.git`, `node_modules`, `.venv`, build dirs; returns `file:` / `Line N: text` groups. | never asks |
-| `glob` | Find files by glob pattern (`**/*.py`, `*.md`; optional `path`, `limit` ≤ 500). Same skip list; returns sorted workdir-relative paths. | never asks |
+| `grep` | Search file contents (`pattern` regex or `literal: true`, optional `path`, `include` glob like `*.py` / `*.{ts,tsx}`, `case_sensitive`, `limit` ≤ 500). Without `path` it searches the whole workspace (primary folder + extra workspace folders); paths inside an extra folder come back as `<folder>/path`. Skips `.git`, `node_modules`, `.venv`, build dirs; returns `file:` / `Line N: text` groups. | never asks |
+| `glob` | Find files by glob pattern (`**/*.py`, `*.md`; optional `path`, `limit` ≤ 500). Same skip list and workspace-wide default; returns sorted paths (workdir-relative for the primary folder, `<folder>/…` for extra folders). | never asks |
 | `ask_user` | Ask you a question (`question`, optional `options`); the task pauses with a question card until you answer. | never asks |
 | `memory` | Add / replace / remove entries in `MEMORY.md` or `USER.md`, with budget enforcement. | never asks |
 | `skill_view` | Load a skill's `SKILL.md` (or a linked file) by name. | never asks |

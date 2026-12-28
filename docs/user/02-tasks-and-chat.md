@@ -75,7 +75,8 @@ cold again.
 
 ## Session cost
 
-Each task and quick chat tracks **Cost** (`tasks.cost_usd`, the `cost` segment in the status
+The full derivation below is also shown as help text on **Settings → Appearance → Status
+bar** (`status-cost-help`) — the status-bar segment itself has no hover tooltip. Each task and quick chat tracks **Cost** (`tasks.cost_usd`, the `cost` segment in the status
 bar). How the number is obtained depends on the provider:
 
 | `cost_source` | Provider / situation | How the cost is calculated |
@@ -97,21 +98,28 @@ Messages, tool calls, approvals and questions all appear in one timeline:
 - **Your messages** — right-aligned. Pending messages during a run are shown with a badge:
   *steer* or *queued* (see below). Messages that referenced files/symbols show small **ref
   chips** instead of the injected raw content.
-- **Assistant messages** — the reply, rendered as Markdown with syntax-highlighted code.
-  If the model produced *thinking*, a small collapsed **Thought** bar sits above the answer:
-  click it to expand the reasoning (dimmer, smaller text). Streaming answers are shown live
-  in a growing bubble with a caret; a “Thinking…” indicator appears while only reasoning is
-  being produced.
-- **Tool cards** — one per tool call: tool name, the arguments (e.g. the shell command), a
-  status (running / ok / error / denied / cancelled) and the (collapsible) result.
+- **One thinking section per question** — everything that happens between your question and
+  the final answer collapses into a single **Thought · N rounds** bar: every round's
+  reasoning, intermediate narration, tool calls and their results. Click it to expand the
+  rounds (reasoning in dimmer, smaller text; each tool call as a card with its output). While
+  the agent is working the bar shows *Thinking…* with a pulse and the live answer streams in
+  a growing bubble with a caret. Internal loop nudges (length/empty continuations, budget
+  reminders, verification prompts) are not shown as chat messages.
+- **The final answer** — the last reply of the turn, rendered as Markdown with
+  syntax-highlighted code, with its small meta line (time, model, tokens, cost, latency).
+- **Tool calls** live inside the thinking section (in *Everything* mode) — one card per call
+  with name, arguments, status (running / ok / error / denied / cancelled) and collapsible
+  result.
+- **Approvals and questions** are never inside the collapsed section: they appear as
+  interactive cards in the chat and pause the run.
 
-**Transcript detail** — if the activity log feels noisy, **Settings → Appearance → Chat
-transcript → Detail level** switches between *Everything* (default: thinking, tool cards and
-all intermediate steps), *Answers + thinking* (collapsed thinking stays; tool-driving steps
-without text/thoughts collapse into one muted “N steps hidden · read_file, shell” line) and
-*Answers only* (thinking hidden too — just the conversation and final answers). Your
-messages, answers, approvals, questions and error cards always stay visible. The choice
-applies immediately to every open chat.
+**Transcript detail** — **Settings → Appearance → Chat transcript → Detail level** decides what
+the thinking section holds: *Everything* (default: every round with its reasoning, intermediate
+text and tool cards), *Answers + thinking* (thinking keeps the reasoning of all rounds; tool
+cards are summarised as a `tools: read_file, shell` line) and *Answers only* (no thinking
+section at all — just the conversation and final answers). Your messages, final answers,
+approvals, questions and error cards always stay visible. The choice applies immediately to
+every open chat.
 
 ### Approvals
 
