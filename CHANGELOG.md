@@ -36,8 +36,9 @@ First public release.
   git/zip/folder), background reflection with auto/suggest/off modes and undo.
 - **Persistence & self-update**: SQLite + YAML/Markdown under `~/.salfa`, token auth, remote
   GUI access, git-checkout self-update.
-- **Distribution**: standalone binaries for Linux x86_64, macOS arm64, macOS x86_64 and
-  Windows x86_64; Python wheel + sdist bundling the web UI; one-line installers
+- **Distribution**: standalone binaries for Linux x86_64, macOS arm64 (Apple Silicon) and
+  Windows x86_64; Python wheel + sdist bundling the web UI (works on Intel macOS, Linux arm64
+  and any Python ≥ 3.11 platform); one-line installers
   (`install.sh` / `install.ps1`); GitHub Actions CI and release workflows.
 
 [Unreleased]: https://github.com/fm94/Salfa/compare/v0.1.0...HEAD

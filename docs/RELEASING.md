@@ -8,7 +8,7 @@ flowchart LR
     A["bump_version.py 0.2.0<br/>commit + tag v0.2.0"] --> B["git push origin main v0.2.0"]
     B --> C["GitHub Actions: Release workflow"]
     C --> D["check job<br/>tag = __version__ · backend tests · ruff · wheel + sdist"]
-    C --> E["binaries jobs (matrix)<br/>Linux · Windows · macOS arm64 · macOS x86_64"]
+    C --> E["binaries jobs (matrix)<br/>Linux · Windows · macOS arm64"]
     D --> F["release job<br/>SHA256SUMS.txt + install.sh/install.ps1"]
     E --> F
     F --> G["GitHub Release v0.2.0<br/>release notes + 9 assets"]
@@ -30,8 +30,7 @@ flowchart LR
   | Asset | How | Notes |
   | --- | --- | --- |
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
-  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` | Apple Silicon; unsigned |
-  | `salfa-macos-x86_64` | PyInstaller one-file binary on `macos-15-intel` | Intel Macs; unsigned |
+  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` | Apple Silicon; unsigned. Intel Macs use the wheel or source install |
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
@@ -46,7 +45,7 @@ flowchart LR
      otherwise), builds the web UI, copies `frontend/dist` → `backend/salfa/web_dist`, runs the
      backend test suite + `ruff check backend`, builds the wheel/sdist and asserts the wheel
      contains `salfa/web_dist/index.html` + `salfa/builtin_skills/`. Uploads `python-dist`.
-  2. `binaries` (4-platform matrix) — builds the web UI, copies it into the package, installs
+  2. `binaries` (3-platform matrix) — builds the web UI, copies it into the package, installs
      `backend` + `pyinstaller`, runs `python -m PyInstaller packaging/salfa.spec`, renames the
      executable to its asset name and **smoke tests it**: `--version`, `doctor`, boots
      `serve --no-open`, polls `/api/health`, checks the bundled UI answers `GET /`. Uploads one
@@ -120,7 +119,7 @@ everything.
 
 5. **Verify the release page** — <https://github.com/fm94/Salfa/releases>: title
    `Salfa v0.2.0`, generated notes, and the assets:
-   `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-macos-x86_64`, `salfa-windows-x86_64.exe`,
+   `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-windows-x86_64.exe`,
    `salfa-0.2.0-py3-none-any.whl`, `salfa-0.2.0.tar.gz`, `install.sh`, `install.ps1`,
    `SHA256SUMS.txt`.
 
@@ -179,4 +178,4 @@ everything.
 | PyInstaller `objdump is required` | Linux runner missing binutils — the workflow uses `ubuntu-22.04` which has it; if you switch images, add `apt-get install -y binutils`. |
 | Binary job smoke test fails at `/api/health` | Look at the printed `serve.log`; usually a missing hidden import (add it to `packaging/salfa.spec`) or a frozen-mode bug — reproduce locally with `./scripts/build-release.sh --binary` and run `dist-bin/salfa-* serve --no-open`. |
 | `gh release create` fails with 403/404 | `permissions: contents: write` must stay in `release.yml`; for private forks check Actions → General → Workflow permissions. |
-| macOS runner label unavailable | The matrix uses `macos-15` (arm64) and `macos-15-intel` (x86_64, supported until Aug 2027); update the matrix entry if GitHub rotates images. |
+| macOS arm64 runner unavailable | The matrix uses `macos-15` (arm64); swap in `macos-14`/`macos-latest` if GitHub rotates images. Intel macOS (x86_64) is not in the matrix — add it back as `macos-15-intel` if needed (supported until Aug 2027). |

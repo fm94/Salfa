@@ -104,10 +104,10 @@ jobs:
             asset: salfa-linux-x86_64
           - os: windows-2022
             asset: salfa-windows-x86_64.exe
+          # Intel macOS: use the Python wheel or the source install (no prebuilt asset yet) —
+          # macOS arm64 covers Apple Silicon, the overwhelmingly common case.
           - os: macos-15
             asset: salfa-macos-arm64
-          - os: macos-15-intel
-            asset: salfa-macos-x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -116,15 +116,34 @@ jobs:
         uses: actions/checkout@v4
 
       # actions/checkout failed on the Windows runner before running any step; clone with git
-      # directly there (Git Bash ships with the Windows image and the token keeps forks private)
+      # directly there (Git Bash ships with the Windows image and the token keeps forks private).
+      # If git itself is the problem, fall back to GitHub's codeload tarball over curl.
       - name: Checkout (Windows, git clone)
         if: runner.os == 'Windows'
         shell: bash
         run: |
+          set -eo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git --version
           git init -q .
           git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          git fetch -q --depth 1 origin "${{ github.ref_name }}"
-          git checkout -q FETCH_HEAD
+          if git fetch --depth 1 origin "${{ github.ref_name }}" > "$RUNNER_TEMP/clone.log" 2>&1; then
+            git checkout -q FETCH_HEAD
+            exit 0
+          fi
+          echo "--- git fetch failed ---"; cat "$RUNNER_TEMP/clone.log" || true
+          msg=$(tail -n 10 "$RUNNER_TEMP/clone.log" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
+          echo "::warning title=windows git fetch failed::$msg"
+          echo "--- falling back to the codeload source tarball ---"
+          if curl -fsSL -H "Authorization: Bearer ${{ github.token }}" "https://codeload.github.com/${{ github.repository }}/tar.gz/refs/tags/${{ github.ref_name }}" -o "$RUNNER_TEMP/src.tar.gz" > "$RUNNER_TEMP/curl.log" 2>&1; then
+            tar -xzf "$RUNNER_TEMP/src.tar.gz" --strip-components=1
+            echo "tarball checkout ok"
+          else
+            cat "$RUNNER_TEMP/curl.log" || true
+            msg2=$(tail -n 10 "$RUNNER_TEMP/curl.log" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
+            echo "::error title=windows checkout failed::$msg2"
+            exit 1
+          fi
 
       - uses: actions/setup-python@v5
         with:

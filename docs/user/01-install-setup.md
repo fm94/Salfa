@@ -27,7 +27,6 @@ Download the executable for your platform from the
 | --- | --- |
 | Linux x86_64 | `salfa-linux-x86_64` |
 | macOS Apple Silicon | `salfa-macos-arm64` |
-| macOS Intel | `salfa-macos-x86_64` |
 | Windows x86_64 | `salfa-windows-x86_64.exe` |
 
 Or use the one-line installer, which downloads the right binary from the latest release,

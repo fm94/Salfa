@@ -26,7 +26,10 @@ case "$ARCH" in
   *) fail "unsupported architecture: $ARCH" ;;
 esac
 if [ "$PLATFORM" = linux ] && [ "$ARCH" != x86_64 ]; then
-  fail "no prebuilt Linux $ARCH binary is published — build from source (see README) or use an x86_64 machine"
+  fail "no prebuilt Linux $ARCH binary is published — install the Python wheel or build from source (see README)"
+fi
+if [ "$PLATFORM" = macos ] && [ "$ARCH" = x86_64 ]; then
+  fail "no prebuilt Intel macOS binary is published — install the Python wheel or build from source (see README); Apple Silicon Macs use salfa-macos-arm64"
 fi
 ASSET="salfa-${PLATFORM}-${ARCH}"
 

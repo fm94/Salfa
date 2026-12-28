@@ -81,7 +81,7 @@ frontend/src/
 e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (36 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1, install-release.sh/.ps1 (prebuilt binary), build-release.sh, bump_version.py
 packaging/                     PyInstaller entry.py + salfa.spec for standalone binaries
-.github/workflows/             ci.yml (tests), release.yml (tag v* → wheel/sdist + 4 binaries → GitHub Release)
+.github/workflows/             ci.yml (tests), release.yml (tag v* → wheel/sdist + 3 binaries → GitHub Release)
 ```
 
 ## Component responsibilities

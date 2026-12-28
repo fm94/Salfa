@@ -74,7 +74,7 @@ or use the one-line installer (it fetches the latest release, verifies `SHA256SU
 installs `salfa` on your PATH):
 
 ```bash
-# Linux x86_64 / macOS (Apple Silicon or Intel)
+# Linux x86_64 / macOS (Apple Silicon)
 curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
 ~/.local/bin/salfa serve
 ```
@@ -85,10 +85,11 @@ irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
 salfa serve
 ```
 
-Manual alternative: download `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-macos-x86_64`
+Manual alternative: download `salfa-linux-x86_64`, `salfa-macos-arm64`
 or `salfa-windows-x86_64.exe` from the latest release, make it executable (`chmod +x salfa-*`
 on Linux/macOS; on macOS also `xattr -d com.apple.quarantine salfa-*` if Gatekeeper blocks
-the unsigned binary) and run `./salfa-… serve`. The binary bundles the backend, the web UI and
+the unsigned binary) and run `./salfa-… serve`. (Intel Macs: use the wheel or the source
+install — the prebuilt macOS binary is for Apple Silicon.) The binary bundles the backend, the web UI and
 Python — your data lives in `~/.salfa` and survives updates. **Updating:** re-run the installer
 (or download the new binary); Settings → Update self-update is for git checkouts only.
 
@@ -300,7 +301,7 @@ frontend/src/
 e2e/                                     Playwright config, start-server.sh (isolated home + git fixture), tests/
 scripts/                                 install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows), install-release.{sh,ps1} (prebuilt binary), build-release.sh, bump_version.py
 packaging/                               PyInstaller entry.py + salfa.spec for the standalone binaries
-.github/workflows/                       ci.yml (tests) and release.yml (tag v* → wheel/sdist + 4 binaries → GitHub Release)
+.github/workflows/                       ci.yml (tests) and release.yml (tag v* → wheel/sdist + 3 binaries → GitHub Release)
 ```
 
 ### Extending Salfa
