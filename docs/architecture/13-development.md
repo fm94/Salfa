@@ -293,7 +293,7 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   `salfa/web_dist`; hidden imports collect `salfa`, `uvicorn`, `ddgs` (tolerating import
   failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
   `mcp.client.streamable_http`. Built in a matrix (`ubuntu-22.04` → `salfa-linux-x86_64`,
-  `windows-2022` → `salfa-windows-x86_64.exe`,  `macos-15` → `salfa-macos-arm64`; add `macos-15-intel` → `salfa-macos-x86_64` if Intel
+  `windows-2022` → `salfa-windows-x86_64.exe`, `macos-14` → `salfa-macos-arm64`; add `macos-15-intel` → `salfa-macos-x86_64` if Intel
   Macs should get a prebuilt binary), each job smoke tests `--version`, `doctor`, boots
   `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`).
 - **Frozen-mode code paths** (`sys.frozen`):

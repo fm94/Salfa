@@ -30,7 +30,7 @@ flowchart LR
   | Asset | How | Notes |
   | --- | --- | --- |
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
-  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` | Apple Silicon; unsigned. Intel Macs use the wheel or source install |
+  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-14` | Apple Silicon; unsigned. Intel Macs use the wheel or source install |
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
@@ -178,7 +178,7 @@ everything.
 | PyInstaller `objdump is required` | Linux runner missing binutils — the workflow uses `ubuntu-22.04` which has it; if you switch images, add `apt-get install -y binutils`. |
 | Binary job smoke test fails at `/api/health` | Look at the printed `serve.log`; usually a missing hidden import (add it to `packaging/salfa.spec`) or a frozen-mode bug — reproduce locally with `./scripts/build-release.sh --binary` and run `dist-bin/salfa-* serve --no-open`. |
 | `gh release create` fails with 403/404 | `permissions: contents: write` must stay in `release.yml`; for private forks check Actions → General → Workflow permissions. |
-| macOS arm64 runner unavailable | The matrix uses `macos-15` (arm64); swap in `macos-14`/`macos-latest` if GitHub rotates images. Intel macOS (x86_64) is not in the matrix — add it back as `macos-15-intel` if needed (supported until Aug 2027). |
+| macOS arm64 runner unavailable | The matrix uses `macos-14` (arm64; the `macos-15` arm64 pool was congested during the first release: jobs sat queued 16 min and failed with `not acquired by Runner`). Swap to `macos-latest`/`macos-15`/`macos-26` if GitHub rotates images. Intel macOS (x86_64) is not in the matrix — add it back as `macos-15-intel` if needed (supported until Aug 2027). |
 | Windows checkout fails / binary missing `salfa.aux`-style module | A tracked file used a Windows-reserved device name (`aux.py`); Windows can't check it out. Renamed to `auxiliary.py`; `test_no_windows_reserved_file_names_in_repo` guards against regressions. |
 | macOS arm64 job: `The job was not acquired by Runner of type hosted even after multiple attempts` | GitHub hosted-runner capacity hiccup (not a repo problem) — re-run failed jobs in the UI or re-push the tag (`git tag -f vX.Y.Z && git push -f origin vX.Y.Z`); the concurrency group's `cancel-in-progress` replaces the stale run. macOS arm64 queues can also be slow (“Due to capacity constraints…” notice). |
 | Windows binary crashes printing the banner (`UnicodeEncodeError: 'charmap'`) | Redirected Windows stdout defaults to cp1252; `cli.reconfigure_stdio()` forces UTF-8 with `errors="replace"` at startup. |
