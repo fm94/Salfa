@@ -81,6 +81,26 @@ def test_update_reports_binary_install_when_frozen(monkeypatch):
     assert res["steps"] == []
 
 
+def test_no_windows_reserved_file_names_in_repo():
+    # Windows refuses checkout of names like aux.py / nul.txt, which broke the Windows binary
+    # job at actions/checkout until backend/salfa/aux.py was renamed to auxiliary.py.
+    root = Path(__file__).resolve().parents[2]
+    if not (root / ".git").exists():
+        return
+    proc = subprocess.run(
+        ["git", "ls-files"], cwd=root, capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    reserved = {"con", "prn", "aux", "nul"}
+    reserved |= {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+    bad = [
+        path
+        for path in proc.stdout.splitlines()
+        if any(part.split(".")[0].lower() in reserved for part in path.split("/"))
+    ]
+    assert not bad, f"tracked paths use Windows reserved device names: {bad}"
+
+
 def test_update_from_source_still_reports_no_repo(monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
     st = update_mod.check_status(None, fetch=False)

@@ -111,47 +111,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - name: Checkout (Linux/macOS)
-        if: runner.os != 'Windows'
-        uses: actions/checkout@v4
-
-      # actions/checkout failed on the Windows runner before running any step, and a plain git
-      # clone/fetch failed there too — fetch the source zip with PowerShell instead (no git,
-      # no bash required for this step).
-      - name: Checkout (Windows, source archive)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          try {
-            $base = $PWD.Path
-            $tmp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { Join-Path (Split-Path -Parent $base) '_tmp' }
-            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-            Write-Host "PWD=$base RUNNER_TEMP=$($env:RUNNER_TEMP) tmp=$tmp"
-            $zip = Join-Path $tmp 'src.zip'
-            $src = Join-Path $tmp 'src'
-            New-Item -ItemType Directory -Force -Path $src | Out-Null
-            $url = "https://codeload.github.com/${{ github.repository }}/zip/refs/tags/${{ github.ref_name }}"
-            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ Authorization = "Bearer ${{ github.token }}" } -OutFile $zip
-            Write-Host "downloaded $((Get-Item -LiteralPath $zip).Length) bytes"
-            # Expand-Archive crashes on this runner (Test-Path null inside ExpandArchiveHelper);
-            # Windows' bundled bsdtar reads zip archives fine.
-            tar.exe -xf $zip -C $src
-            if ($LASTEXITCODE -ne 0) { throw "tar.exe extract failed with exit code $LASTEXITCODE" }
-            $srcNames = @(Get-ChildItem -LiteralPath $src | ForEach-Object Name)
-            Write-Host "extracted children: $($srcNames -join ', ')"
-            $dir = @(Get-ChildItem -LiteralPath $src -Directory)[0].FullName
-            if (-not $dir) { throw "no top-level directory in archive" }
-            robocopy $dir $base /E /NFL /NDL /NJH /NJS /NP | Out-Null
-            if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
-            $global:LASTEXITCODE = 0
-            $baseNames = @(Get-ChildItem -LiteralPath $base | ForEach-Object Name | Select-Object -First 12)
-            Write-Host "checkout files: $($baseNames -join ', ')"
-          } catch {
-            $msg = ($_.Exception.Message + " | stack: " + $_.ScriptStackTrace).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
-            Write-Host "::error title=windows archive checkout failed::$msg"
-            throw
-          }
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:

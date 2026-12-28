@@ -42,7 +42,7 @@ backend/salfa/
 ├── pricing.py                 models.dev pricing catalog (CommandCode / Copilot cost estimates, 24 h cache)
 ├── events.py                  EventBus (subscriber queues + persistence hook)
 ├── approval.py                needs_approval policy, remember rules, previews helpers (with runtime)
-├── aux.py                     auxiliary routing (title / compaction / reflection)
+├── auxiliary.py               auxiliary routing (title / compaction / reflection)
 ├── agents.py                  Agent profiles (markdown files in agents/)
 ├── memory/store.py            MEMORY.md / USER.md store with budgets + history
 ├── skills/store.py, assist.py skills store (+ builtin_skills/), skill-creator assistant
@@ -94,11 +94,11 @@ packaging/                     PyInstaller entry.py + salfa.spec for standalone 
 | **EventBus** | `events.py` | Publish events to subscriber queues; persist persistent events | Database |
 | **Runtime** | `runtime.py` | Wires everything; owns stores (`agents`, `memory`, `skills`, `workflows`, `tracker`, `review`, `mcp`, `tools_custom`); sessions; workspace/search ops; prompt epoch; refs; task CRUD; approvals/questions; title & reflection scheduling; update | all stores, providers |
 | **TaskSession** | `runtime.py` | The agent loop for one task (see 02) | Runtime, providers, tools |
-| **aux / providers.registry** | `aux.py`, `providers/` | Pick the model for a purpose; instantiate and call a provider client | SettingsManager |
+| **auxiliary / providers.registry** | `auxiliary.py`, `providers/` | Pick the model for a purpose; instantiate and call a provider client | SettingsManager |
 | **Prompt builder** | `agent/prompt.py` | Compose the frozen system prompt from agent + settings + snapshots | stores (read) |
 | **Context builder** | `agent/context.py` | Turn stored rows into a `ChatRequest`; tool list; token estimates | db, agents |
-| **Compaction** | `agent/compact.py` | Plan and perform a compaction (aux call) | db, aux |
-| **Learning** | `agent/learning.py` | Reflection prompt, apply/undo learnings | db, memory, skills, aux |
+| **Compaction** | `agent/compact.py` | Plan and perform a compaction (aux call) | db, auxiliary |
+| **Learning** | `agent/learning.py` | Reflection prompt, apply/undo learnings | db, memory, skills, auxiliary |
 | **Change tracker** | `changes.py` | Baselines, diffs, hunks, accept/reject | git, db, snapshots |
 | **Review** | `review.py` | Git status/branches/stashes/commits diffs | git |
 | **Update** | `update.py` | Check & apply self-update, restart | git, subprocess |

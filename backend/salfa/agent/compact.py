@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..aux import aux_complete
+from ..auxiliary import aux_complete
 from ..providers.base import ProviderError
 from ..util import estimate_messages_tokens, estimate_tokens, truncate_text
 

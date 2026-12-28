@@ -179,3 +179,4 @@ everything.
 | Binary job smoke test fails at `/api/health` | Look at the printed `serve.log`; usually a missing hidden import (add it to `packaging/salfa.spec`) or a frozen-mode bug — reproduce locally with `./scripts/build-release.sh --binary` and run `dist-bin/salfa-* serve --no-open`. |
 | `gh release create` fails with 403/404 | `permissions: contents: write` must stay in `release.yml`; for private forks check Actions → General → Workflow permissions. |
 | macOS arm64 runner unavailable | The matrix uses `macos-15` (arm64); swap in `macos-14`/`macos-latest` if GitHub rotates images. Intel macOS (x86_64) is not in the matrix — add it back as `macos-15-intel` if needed (supported until Aug 2027). |
+| Windows checkout fails / binary missing `salfa.aux`-style module | A tracked file used a Windows-reserved device name (`aux.py`); Windows can't check it out. Renamed to `auxiliary.py`; `test_no_windows_reserved_file_names_in_repo` guards against regressions. |

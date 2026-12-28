@@ -5,7 +5,7 @@ clients into SQLite and the GUI, and how to use them to diagnose prompt caching,
 injection and provider errors.
 
 Files: `config.py` (`DebugSettings`), `providers/base.py` (capture helpers), every provider
-client (`capture=` kwarg), `aux.py`, `runtime.py` (`debug_capture` / `finish_debug`, `_step_once`,
+client (`capture=` kwarg), `auxiliary.py`, `runtime.py` (`debug_capture` / `finish_debug`, `_step_once`,
 `_generate_title`), `agent/compact.py`, `agent/learning.py`, `db.py` (`debug_log`),
 `server/api.py` (debug routes), `frontend/src/tabs/DebugTab.tsx`.
 

@@ -6,7 +6,7 @@ it back).
 
 Files: `providers/base.py` (types, usage, errors, cost), `providers/openai_compat.py`,
 `providers/anthropic.py`, `providers/copilot.py`, `providers/mock.py`,
-`providers/registry.py` (choosing a client, model specs, discovery, test), `aux.py`
+`providers/registry.py` (choosing a client, model specs, discovery, test), `auxiliary.py`
 (auxiliary routing), `presets.py` (provider presets + heuristics), `config.py`
 (`ProviderSettings`, `ModelSpec`).
 
@@ -283,7 +283,7 @@ There are no commands for read_file or errors — tests that need those use a fa
 - `test_provider(cfg, model_id=None)` → performs a tiny `complete()` (“Reply with OK”,
   max_tokens 5) and returns `{ok, error?}` — backing **Test** in the provider editor.
 - Resolution of the task's model happens in `Runtime.create_task` and `Runtime.set_task_model`
-  (see [02](02-agent-core.md)); the auxiliary routing is in `aux.py`:
+  (see [02](02-agent-core.md)); the auxiliary routing is in `auxiliary.py`:
 
 ```python
 resolve_aux(settings, purpose, task):

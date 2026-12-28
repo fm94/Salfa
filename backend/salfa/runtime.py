@@ -25,7 +25,7 @@ from .agent.prompt import build_epoch_payload
 from .agent.refs import extract_symbols, find_symbol_block, parse_refs
 from .agent.think import ThinkSplitter
 from .approval import add_rule, needs_approval, remember_rule_for
-from .aux import aux_complete
+from .auxiliary import aux_complete
 from .changes import ChangeTracker
 from .config import SettingsManager
 from .db import Database

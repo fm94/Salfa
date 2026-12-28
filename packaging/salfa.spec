@@ -22,8 +22,8 @@ if not (PKG / "web_dist" / "index.html").is_file():
     )
 
 # salfa itself is collected completely by scanning the package tree: providers/skills/tools are
-# imported lazily in places, and collect_submodules("salfa") proved unreliable on Windows
-# (salfa.aux was missing from the frozen PYZ, crashing the binary at startup). Scanning the
+# imported lazily in places and a module can be missing from a checkout (e.g. a Windows-invalid
+# file name), so do not rely on static analysis or collect_submodules alone. Scanning the
 # filesystem is deterministic and has no import side effects.
 # uvicorn/ddgs resolve submodules dynamically at runtime, and mcp.cli calls sys.exit() when
 # imported without its optional extras, so those use the tolerant collector.
