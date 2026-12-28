@@ -41,6 +41,9 @@ browser (React GUI) ──HTTP/WS──▶ FastAPI (server/app.py, server/api.py
 
 - User guides → [`docs/user/`](user/README.md)
 - Architecture & developer guides → [`docs/architecture/`](architecture/README.md)
+- Maintainer: cutting a release → [`RELEASING.md`](RELEASING.md) (versioning, GitHub Actions
+  pipeline, release binaries, installers, optional PyPI / code signing) and
+  [`../CHANGELOG.md`](../CHANGELOG.md)
 - Install / run / README → [`../README.md`](../README.md)
 - Code → `backend/salfa/` (Python) and `frontend/src/` (TypeScript/React), tests in
   `backend/tests/` and `e2e/`.

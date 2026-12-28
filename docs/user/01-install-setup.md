@@ -2,6 +2,8 @@
 
 ## Requirements
 
+- **Prebuilt binary:** none — download and run (Python 3.11+ is only needed for the wheel;
+  the source install needs everything below).
 - **Python 3.11 or newer** (the backend).
 - **Node.js 20 or newer** with npm — only needed to build the web UI. The backend can run
   without it, but you would have no GUI.
@@ -11,10 +13,61 @@
 
 ## Install
 
-The repository contains everything: FastAPI backend in `backend/`, React GUI in `frontend/`,
+Salfa ships as **standalone binaries** (backend + web UI + Python in one executable, nothing
+else to install), a **Python wheel** (pure Python, UI bundled) and as a **source checkout**.
+The repository contains the FastAPI backend in `backend/`, the React GUI in `frontend/` and
 installers in `scripts/`.
 
-### Linux / macOS
+### Option A — prebuilt binary (recommended)
+
+Download the executable for your platform from the
+[Releases page](https://github.com/fm94/Salfa/releases):
+
+| Platform | Asset |
+| --- | --- |
+| Linux x86_64 | `salfa-linux-x86_64` |
+| macOS Apple Silicon | `salfa-macos-arm64` |
+| macOS Intel | `salfa-macos-x86_64` |
+| Windows x86_64 | `salfa-windows-x86_64.exe` |
+
+Or use the one-line installer, which downloads the right binary from the latest release,
+verifies `SHA256SUMS.txt` and puts `salfa` on your PATH:
+
+```sh
+# Linux / macOS — installs to ~/.local/bin/salfa
+curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
+~/.local/bin/salfa serve
+```
+
+```powershell
+# Windows — installs to %LOCALAPPDATA%\Programs\Salfa\salfa.exe and adds it to your PATH
+irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
+salfa serve
+```
+
+Manual download: `chmod +x salfa-<platform>` and run `./salfa-<platform> serve`. On macOS,
+if Gatekeeper says the unsigned binary “cannot be opened”, clear the quarantine flag once:
+`xattr -d com.apple.quarantine salfa-macos-arm64` (the installer does this for you). Windows
+SmartScreen may ask you to confirm *More info → Run anyway* (the binary is unsigned).
+
+The binary needs no Python, Node or npm; it stores its data in `~/.salfa` like every other
+install, so updating — re-running the installer or replacing the binary — keeps tasks,
+settings, memory and skills. **Settings → Update** self-update only applies to git checkouts;
+a binary install tells you to download the newest release instead.
+
+### Option B — Python wheel (needs Python 3.11+)
+
+The wheel is pure Python and bundles the built web UI:
+
+```sh
+python3 -m venv salfa-venv
+salfa-venv/bin/pip install https://github.com/fm94/Salfa/releases/download/v0.1.0/salfa-0.1.0-py3-none-any.whl
+salfa-venv/bin/salfa serve
+```
+
+### Option C — from source (git clone)
+
+#### Linux / macOS
 
 ```sh
 git clone https://github.com/fm94/Salfa.git salfa   # or unzip/copy the project folder
@@ -27,7 +80,7 @@ in editable mode (including the `ddgs` dependency used by the free web search), 
 `npm install && npm run build` in `frontend/` and symlinks `~/.local/bin/salfa →
 backend/.venv/bin/salfa`. If `uv` is installed it is used for the venv and the install.
 
-### Windows (PowerShell 5+ or 7+)
+### Windows (PowerShell 5+ or 7+) — from source
 
 ```powershell
 cd salfa
@@ -44,7 +97,8 @@ later (`cd frontend; npm install; npm run build`).
 ## Start Salfa
 
 ```sh
-./scripts/run.sh                 # Linux/macOS   (extra args go to `salfa serve`)
+salfa serve                      # prebuilt binary or wheel on PATH (opens the browser)
+./scripts/run.sh                 # source install, Linux/macOS (extra args go to `salfa serve`)
 .\scripts\run.ps1                # Windows
 # or directly:
 backend/.venv/bin/salfa serve    # Windows: backend\.venv\Scripts\salfa.exe serve
@@ -136,7 +190,12 @@ is via `SALFA_HOME`, and the injected `salfa` shim in `~/.salfa/bin` is added to
 
 ## Updating Salfa
 
-**Settings → Update** pulls new commits from the configured git remote and rebuilds:
+**Prebuilt binary:** re-run the installer (`curl … install.sh | sh` or `irm … install.ps1 | iex`)
+or replace the executable with the newest asset from the
+[Releases page](https://github.com/fm94/Salfa/releases); your data in `~/.salfa` is untouched.
+**Wheel install:** `pip install --force-reinstall <new wheel URL>`.
+
+**Git checkout — Settings → Update** pulls new commits from the configured git remote and rebuilds:
 
 1. *Check status* — shows the current commit, how many commits behind the remote you are and
    any local uncommitted changes (uncommitted changes block the update).
@@ -147,6 +206,10 @@ is via `SALFA_HOME`, and the injected `salfa` shim in `~/.salfa/bin` is added to
 Configure repository directory, remote, branch, install/build commands and whether restart is
 allowed under **Settings → Update**. You can also update manually with `git pull` and the
 install commands.
+
+> **Binary installs:** the Update page reports *“Salfa is running as a standalone binary —
+> download the newest release …”*. Self-update only works from a git checkout; binaries are
+> updated by downloading the new release (the user data in `~/.salfa` is preserved).
 
 ## Where Salfa keeps its data
 

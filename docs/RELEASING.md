@@ -1,0 +1,182 @@
+# Releasing Salfa
+
+This is the maintainer guide for cutting a release. It explains how the pieces fit together
+and then walks through one release step by step.
+
+```mermaid
+flowchart LR
+    A["bump_version.py 0.2.0<br/>commit + tag v0.2.0"] --> B["git push origin main v0.2.0"]
+    B --> C["GitHub Actions: Release workflow"]
+    C --> D["check job<br/>tag = __version__ · backend tests · ruff · wheel + sdist"]
+    C --> E["binaries jobs (matrix)<br/>Linux · Windows · macOS arm64 · macOS x86_64"]
+    D --> F["release job<br/>SHA256SUMS.txt + install.sh/install.ps1"]
+    E --> F
+    F --> G["GitHub Release v0.2.0<br/>release notes + 9 assets"]
+    G --> H["users: install.sh / install.ps1<br/>or manual download / pip install wheel"]
+```
+
+## How it works
+
+- **Versioning** — [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`
+  (`0.2.0`), optional prerelease suffix (`0.2.0-rc1`). The version lives in exactly one place,
+  `__version__` in `backend/salfa/__init__.py`; `backend/pyproject.toml` reads it dynamically
+  and the GUI shows it from `/api/health`, `/api/meta` and the WebSocket `hello` message.
+  `frontend/package.json` is kept in sync for tooling. `scripts/bump_version.py` updates both.
+- **Trigger** — pushing a tag **`v<version>`** (e.g. `v0.1.0`) runs
+  [`.github/workflows/release.yml`](../.github/workflows/release.yml). Nothing is published
+  from ordinary `main` pushes. The workflow uses the built-in `GITHUB_TOKEN`
+  (`permissions: contents: write`) — **no repository secrets are needed** for a public repo.
+- **What gets built**
+  | Asset | How | Notes |
+  | --- | --- | --- |
+  | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
+  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` | Apple Silicon; unsigned |
+  | `salfa-macos-x86_64` | PyInstaller one-file binary on `macos-15-intel` | Intel Macs; unsigned |
+  | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-latest` | unsigned (SmartScreen warning) |
+  | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
+  | `salfa-<version>.tar.gz` | sdist | source distribution |
+  | `install.sh`, `install.ps1` | copies of `scripts/install-release.{sh,ps1}` | one-line installers that download the right binary from this release |
+  | `SHA256SUMS.txt` | `sha256sum` of every asset | verified by the installers |
+- **Asset names are versionless on purpose** — `releases/latest/download/salfa-linux-x86_64`
+  always points at the newest stable release, which is what `install.sh`, `install.ps1` and
+  the README one-liners use. Prereleases (`-rc`, `-beta`) are marked *pre-release* and are not
+  picked up by `releases/latest`.
+- **Workflow jobs**
+  1. `check` — verifies the tag matches `__version__` (fails fast with a clear message
+     otherwise), builds the web UI, copies `frontend/dist` → `backend/salfa/web_dist`, runs the
+     backend test suite + `ruff check backend`, builds the wheel/sdist and asserts the wheel
+     contains `salfa/web_dist/index.html` + `salfa/builtin_skills/`. Uploads `python-dist`.
+  2. `binaries` (4-platform matrix) — builds the web UI, copies it into the package, installs
+     `backend` + `pyinstaller`, runs `python -m PyInstaller packaging/salfa.spec`, renames the
+     executable to its asset name and **smoke tests it**: `--version`, `doctor`, boots
+     `serve --no-open`, polls `/api/health`, checks the bundled UI answers `GET /`. Uploads one
+     artifact per platform.
+  3. `release` — downloads all artifacts, adds `install.sh` / `install.ps1`, writes
+     `SHA256SUMS.txt`, and runs `gh release create v<version> … --generate-notes` (or
+     `gh release upload --clobber` if the release already exists, so re-runs are safe).
+- **Frozen binary adaptations** (already in the code, keep them in mind when adding features):
+  - `cli.ensure_cli_shim` writes `<home>/bin/salfa` pointing at the executable itself when
+    `sys.frozen` (no `python -m salfa` inside a binary).
+  - The web-search worker is a subprocess. A frozen binary cannot run `python -m
+    salfa.web_worker`, so it re-enters itself through the hidden `salfa web-worker` command
+    (`cli.main` intercepts it before argparse; it stays out of `--help`). `web.py` picks the
+    argv based on `sys.frozen`.
+  - `update.py`: Settings → Update only works for git checkouts. In a standalone binary
+    `check_status` reports `reason: "binary_install"` with a message telling the user to
+    download the newest release; `apply_update` refuses for the same reason. Updating a binary
+    install = re-running the installer (or replacing the binary; `~/.salfa` is untouched).
+  - The web UI is discovered inside the bundle through
+    `salfa/server/app.py: find_frontend_dist()` → `salfa/web_dist` (both PyInstaller and the
+    wheel place it there).
+- **Local build** — `./scripts/build-release.sh` builds the web UI, copies it to
+  `backend/salfa/web_dist`, and writes `dist/salfa-<version>-py3-none-any.whl` + `.tar.gz`.
+  Add `--binary` to also build the PyInstaller executable for the current OS into `dist-bin/`
+  (needs `python -m pip install build pyinstaller`; on Linux PyInstaller also needs `objdump`
+  from `binutils`). `--skip-frontend` reuses an existing `frontend/dist`.
+- **CI** — [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pushes to `main`,
+  pull requests and manual dispatch: backend tests + ruff, frontend typecheck + build, and the
+  Playwright e2e suite.
+
+## Cut a release — step by step
+
+Prerequisites: a clean checkout on `main`, push access to `fm94/Salfa` (SSH remote `origin`),
+and Python 3 locally for the bump script. No local Node or PyInstaller needed — GitHub builds
+everything.
+
+1. **Sync and pick the version**
+
+   ```bash
+   git switch main
+   git pull --ff-only
+   git status                      # must be clean
+   python3 scripts/bump_version.py 0.2.0     # or: patch | minor | major
+   ```
+
+   The script updates `backend/salfa/__init__.py` and `frontend/package.json` and prints the
+   remaining steps. Use `--dry-run` to preview, and a suffix like `0.2.0-rc1` for a prerelease.
+
+2. **Write the changelog entry** — in `CHANGELOG.md`, rename/move the top `## [Unreleased]`
+   notes into `## [0.2.0] - YYYY-MM-DD`, keep the compare links at the bottom up to date.
+
+3. **Commit and tag**
+
+   ```bash
+   git add -A
+   git commit -m "release: v0.2.0"
+   git tag -a v0.2.0 -m "Salfa v0.2.0"
+   git push origin main
+   git push origin v0.2.0
+   ```
+
+   The second push triggers the `Release` workflow. (Use `git push origin v0.2.0` explicitly —
+   tags are not pushed by a plain `git push`.)
+
+4. **Watch the workflow** — GitHub → the repo → **Actions** → *Release* (or
+   `gh run watch` if the GitHub CLI is authenticated). It takes roughly 4–8 minutes:
+   `check` (~2 min) → `binaries` matrix (~3–5 min) → `release` (~10 s). If a job fails, open
+   its log: the tag/version mismatch message, test failure, or PyInstaller line names the
+   problem. Fix on `main`, then either **re-run failed jobs** (the release step is idempotent)
+   or re-tag (step 7 below).
+
+5. **Verify the release page** — <https://github.com/fm94/Salfa/releases>: title
+   `Salfa v0.2.0`, generated notes, and the assets:
+   `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-macos-x86_64`, `salfa-windows-x86_64.exe`,
+   `salfa-0.2.0-py3-none-any.whl`, `salfa-0.2.0.tar.gz`, `install.sh`, `install.ps1`,
+   `SHA256SUMS.txt`.
+
+6. **Smoke test the install paths**
+
+   ```bash
+   # Linux / macOS (one-liner from the release page; check it says the new version)
+   curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
+   ~/.local/bin/salfa --version
+   ~/.local/bin/salfa doctor
+
+   # the wheel (bundles the web UI) in a throwaway venv
+   python3 -m venv /tmp/salfa-venv && /tmp/salfa-venv/bin/pip install \
+     https://github.com/fm94/Salfa/releases/download/v0.2.0/salfa-0.2.0-py3-none-any.whl
+   /tmp/salfa-venv/bin/salfa serve --no-open --port 8799 --home /tmp/salfa-home &
+   curl -fsS http://127.0.0.1:8799/api/health
+   ```
+
+   On Windows: `irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex`.
+
+7. **If you need to redo a tag** (only before anyone uses the release — asset URLs stay the
+   same for the same tag, and prereleases are ignored by `latest`):
+
+   ```bash
+   git tag -d v0.2.0
+   git push origin :refs/tags/v0.2.0
+   # fix main, bump if the version changes, then tag + push again
+   ```
+
+## Optional next steps
+
+- **PyPI** — the wheel is pure Python and bundles the UI, so publishing it is one step. Create
+  a PyPI project, add a workflow step using PyPI **trusted publishing** (OIDC, no token
+  secret): after `python -m build`, `pip install pypa/gh-action-pypi-publish@release/v1` with
+  `id-token: write` permission. Then users can `pip install salfa` and `salfa serve`. Not
+  enabled yet on purpose — GitHub Releases already cover binaries + wheel.
+- **Code signing** (removes operating-system warnings; binaries are unsigned today):
+  - macOS: signing needs an Apple Developer ID Application certificate + `codesign` +
+    `xcrun notarytool submit` (with an App Store Connect API key in repo secrets); PyInstaller
+    supports `codesign_identity` + `entitlements_file` in `packaging/salfa.spec`. Until then,
+    Gatekeeper warns on first launch — the installer clears the quarantine flag
+    (`xattr -d com.apple.quarantine`), and manual downloads can do the same.
+  - Windows: SmartScreen shows “Windows protected your PC” → *More info → Run anyway*. Signing
+    with an Authenticode certificate (or Azure Trusted Signing) removes it; add
+    `signtool sign` after PyInstaller in `release.yml`.
+- **Linux arm64** — add a matrix entry (e.g. `ubuntu-24.04-arm`) with asset
+  `salfa-linux-arm64` once runners are available; update `scripts/install-release.sh`'s platform
+  guard (it currently rejects Linux arm64 with a clear message).
+
+## Troubleshooting the workflow
+
+| Symptom | Cause / fix |
+| --- | --- |
+| `Tag vX does not match __version__ Y` | Bumped the version without re-tagging, or tagged the wrong commit. Fix with `scripts/bump_version.py`, commit, delete/re-push the tag. |
+| Wheel check `missing salfa/web_dist/index.html` | The frontend copy step failed — check the `npm run build` log in the `check` job; make sure `frontend/package-lock.json` is committed (`npm ci` requires it). |
+| PyInstaller `objdump is required` | Linux runner missing binutils — the workflow uses `ubuntu-22.04` which has it; if you switch images, add `apt-get install -y binutils`. |
+| Binary job smoke test fails at `/api/health` | Look at the printed `serve.log`; usually a missing hidden import (add it to `packaging/salfa.spec`) or a frozen-mode bug — reproduce locally with `./scripts/build-release.sh --binary` and run `dist-bin/salfa-* serve --no-open`. |
+| `gh release create` fails with 403/404 | `permissions: contents: write` must stay in `release.yml`; for private forks check Actions → General → Workflow permissions. |
+| macOS runner label unavailable | The matrix uses `macos-15` (arm64) and `macos-15-intel` (x86_64, supported until Aug 2027); update the matrix entry if GitHub rotates images. |

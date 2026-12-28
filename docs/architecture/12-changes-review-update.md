@@ -112,6 +112,13 @@ Runs `git -C <repo> fetch <remote> [branch]` (when fetch), resolves the upstream
  sha: <HEAD short>, remote_sha: <upstream short>, branch, upstream, remote, repo, error?, checked_at}
 ```
 
+Standalone binary releases (`sys.frozen`, PyInstaller) are not git checkouts:
+`check_status` reports `reason: "binary_install"` with a message pointing at the GitHub
+Releases page and `apply_update` refuses for the same reason (the Update page simply shows
+that error). Updating a binary install means replacing the executable / re-running the
+installer — `SALFA_HOME` data is untouched. `is_frozen()` also switches `spawn_restart` to
+launch the executable itself instead of `sys.executable -c`.
+
 Guards for `can_update`: clean tree, `behind > 0`, `ahead == 0` (fast-forward only),
 upstream known.
 

@@ -3,11 +3,16 @@
 ## 1. Repository layout
 
 ```
-/                     README.md, .gitignore, scripts/ (install.sh, run.sh, install.ps1, run.ps1)
-├── backend/          pyproject.toml, .venv/ (created by the installer), salfa/ (package), tests/
+/                     README.md, CHANGELOG.md, .gitignore, docs/ (incl. RELEASING.md)
+├── scripts/          install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows),
+│                     install-release.sh/.ps1 (prebuilt binary from GitHub Releases),
+│                     build-release.sh (local wheel/sdist/binary build), bump_version.py
+├── packaging/        PyInstaller entry.py + salfa.spec (standalone binaries)
+├── .github/workflows/  ci.yml (tests on push/PR), release.yml (tag v* → assets → GitHub Release)
+├── backend/          pyproject.toml (dynamic version from salfa.__version__), .venv/, salfa/, tests/
 ├── frontend/         package.json, vite.config.ts, tsconfig*.json, index.html, src/, dist/ (build output)
 ├── e2e/              package.json, playwright.config.ts, start-server.sh, tests/app.spec.ts
-└── docs/             README.md, user/, architecture/
+└── docs/             README.md, RELEASING.md, user/, architecture/
 ```
 
 Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,aux,agents,workflows,changes,review,update,presets,web,web_worker,util}.py`,
@@ -18,8 +23,9 @@ Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,appr
 `salfa/builtin_skills/`.
 
 Code style: type hints everywhere, `from __future__ import annotations`, small functions,
-docstrings on modules that explain *why*, no comments that restate the code. The package has no
-linter config; keep lines reasonable and imports grouped (stdlib / third-party / local).
+docstrings on modules that explain *why*, no comments that restate the code. Lint config lives
+in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-length 200) —
+`ruff check backend` must stay clean.
 
 ## 2. Testing
 
@@ -27,7 +33,7 @@ linter config; keep lines reasonable and imports grouped (stdlib / third-party /
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 216 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 222 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -263,16 +269,67 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
 - **Don't run blanket cleanup scripts on a live home**: scratch QA homes live under the
   session scratch dir; the e2e harness only wipes `e2e/.home` and `e2e/.repo`.
 
-## 7. Releasing / packaging notes
+## 7. Releasing, packaging & binaries
 
-- Version lives in `backend/pyproject.toml` (`0.1.0`) and `salfa/__init__.py`
-  (`__version__`); `/api/meta` reports it.
-- The installer (`scripts/install.sh|ps1`) assumes `backend/` + `frontend/` + optional
-  `node_modules`; `pip install -e backend` works without the repo's root README reference
-  (packaging must not point outside `backend/`).
-- The frontend is served from `frontend/dist`; the backend falls back to a “build the UI”
-  message when the directory is missing.
-- Status bar / About page and `salfa doctor` surface version, paths and build state.
+The maintainer walkthrough (step-by-step release checklist, verification, troubleshooting) is
+in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
+
+- **Version** — single source: `__version__` in `backend/salfa/__init__.py`;
+  `backend/pyproject.toml` uses `dynamic = ["version"]` +
+  `[tool.setuptools.dynamic] version = {attr = "salfa.__version__"}`; `frontend/package.json`
+  is synced by `scripts/bump_version.py` (`patch|minor|major|X.Y.Z`, `--dry-run`).
+  `/api/health`, `/api/meta`, WS `hello`, `salfa --version`, the status bar and About show it.
+- **Git tag = version** — `v<version>`. `.github/workflows/release.yml` triggers only on
+  `push: tags: v*`; its `check` job fails immediately if `GITHUB_REF_NAME != "v" + __version__`
+  and derives `prerelease=true` when the version contains `-` (`v0.2.0-rc1` → GitHub
+  pre-release, ignored by `releases/latest`).
+- **Wheel / sdist** — the built frontend is copied to `backend/salfa/web_dist` before
+  `python -m build backend`; `package-data` lists `web_dist/*`, `web_dist/assets/*` and
+  `builtin_skills/**/*.md`/`builtin_skills/*/*`, so the wheel (`py3-none-any`, ~0.8 MB)
+  serves the GUI out of the box (`find_frontend_dist()` checks `<pkg>/web_dist`). The `check`
+  job asserts both directories are in the wheel.
+- **Standalone binaries** — `packaging/entry.py` (imports `salfa.cli:main`) + `packaging/salfa.spec`
+  (PyInstaller 6, one-file, console): `datas` bundle `salfa/builtin_skills` and
+  `salfa/web_dist`; hidden imports collect `salfa`, `uvicorn`, `ddgs` (tolerating import
+  failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
+  `mcp.client.streamable_http`. Built in a matrix (`ubuntu-22.04` → `salfa-linux-x86_64`,
+  `windows-latest` → `salfa-windows-x86_64.exe`, `macos-15` → `salfa-macos-arm64`,
+  `macos-15-intel` → `salfa-macos-x86_64`), each job smoke tests `--version`, `doctor`, boots
+  `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`).
+- **Frozen-mode code paths** (`sys.frozen`):
+  - `cli.ensure_cli_shim` writes `<home>/bin/salfa` + `salfa.cmd` pointing at the executable
+    itself (`.cmd` written with explicit `\r\n` via `write_text(..., newline="")`).
+  - `cli.main` intercepts the hidden `web-worker` argv **before argparse** (keeps it out of
+    `--help`); `web.py::_run_ddgs_subprocess` runs `[sys.executable, "web-worker"]` when frozen
+    and `[sys.executable, "-m", "salfa.web_worker"]` otherwise.
+  - `update.py::is_frozen()` — `check_status` returns `reason: "binary_install"` with
+    `BINARY_UPDATE_ERROR` (download the newest release; `SALFA_HOME` is kept) and
+    `apply_update` refuses; `spawn_restart` launches the binary directly instead of
+    `python -c`. `cli doctor` prints a `binary:` line instead of `python:`.
+  - Covered by `backend/tests/test_distribution.py` (shim content in both modes, hidden
+    command, stdin/stdout worker protocol, frozen update message).
+- **Installers** — `scripts/install-release.sh` (POSIX `sh`, detects linux/macos × x86_64/arm64,
+  downloads `releases/latest/download/salfa-<os>-<arch>`, verifies `SHA256SUMS.txt`, installs
+  to `~/.local/bin/salfa`, clears the macOS quarantine flag) and `scripts/install-release.ps1`
+  (Windows: `%LOCALAPPDATA%\Programs\Salfa\salfa.exe`, adds to the user PATH, verifies the
+  checksum). The release job attaches them as `install.sh` / `install.ps1`. Both accept
+  `SALFA_DOWNLOAD_BASE` (mirror / self-test) and the Unix one `SALFA_BIN_DIR`.
+- **GitHub Release** — `release` job downloads all artifacts, stages the installers, writes
+  `SHA256SUMS.txt` (`sha256sum *`), then `gh release create <tag> artifacts/* --generate-notes`
+  (or `gh release upload --clobber` when the release already exists — re-runs are idempotent).
+  Uses the workflow `GITHUB_TOKEN`, no stored secrets. Asset names are versionless for binaries
+  (stable `latest/download/...` URLs), versioned for wheel/sdist.
+- **Local builds** — `./scripts/build-release.sh [--binary] [--skip-frontend]` mirrors the
+  workflow (web UI → `web_dist` → `dist/*.whl|tar.gz` → optional `dist-bin/salfa-<os>-<arch>`).
+  PyInstaller on Linux needs `objdump` (`binutils`). Build outputs (`web_dist/`, `dist/`,
+  `dist-bin/`, `build/`) are git-ignored.
+- **Legacy/source installers unchanged** — `scripts/install.sh|ps1` still create
+  `backend/.venv`, `pip install -e backend`, build the UI and link `~/.local/bin/salfa`;
+  packaging must not reference paths outside `backend/` (no root README in pyproject).
+- **Optional not enabled** — PyPI trusted publishing and code signing (macOS notarization /
+  Windows Authenticode) are documented in [RELEASING.md](../RELEASING.md#optional-next-steps);
+  current binaries are unsigned (macOS quarantine flag / Windows SmartScreen; Linux glibc
+  baseline = Ubuntu 22.04).
 
 That's the full tour. For the user-facing behaviour of anything described here, see the
 [user guide](../user/README.md).

@@ -17,7 +17,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 ## Highlights
 
 - **Cache-first agent loop** — a frozen "prompt epoch" (system prompt + tool schemas) reused byte-for-byte, strictly append-only history, late compaction, and frozen memory/skill snapshots. DeepSeek reasoning (`reasoning_content`, thinking effort, cache hit/miss usage) is first-class. The header **effort chip** changes the task's **reasoning effort mid-chat** without breaking the cached prefix (it's only a request parameter).
-- **Tiny fixed tool schema** — 9 function tools (`shell`, `read_file`, `write_file`, `edit_file`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`; the web pair follows Settings → Web access). `shell` is bash on Linux/macOS and PowerShell on Windows. Everything else (MCP servers, custom tools) is reached through the `salfa` CLI bridge, so the prompt stays small and stable.
+- **Tiny fixed tool schema** — 11 function tools (`shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`; the web pair follows Settings → Web access). `shell` is bash on Linux/macOS and PowerShell on Windows. Everything else (MCP servers, custom tools) is reached through the `salfa` CLI bridge, so the prompt stays small and stable.
 - **Free web search & page reading** — `web_search` runs keyless metasearch (DuckDuckGo, Brave, Startpage, … through the `ddgs` package, isolated in a hard-capped subprocess) with an optional self-hosted **SearXNG** fallback; `web_extract` fetches up to 5 pages and turns them into clean readable markdown (stdlib parser, no third-party reader), truncated head+tail with a clear footer. Both are read-only and never ask for approval; a strict SSRF guard blocks private/internal addresses and cloud-metadata endpoints on every redirect hop. No API keys anywhere — backed by a prompt rule telling the agent when to search and cite URLs, and switchable in Settings → Agent & compaction → Web access.
 - **Parallel tasks** — every task has its own worker. Switch tasks while one is working; the sidebar shows a spinner while it runs, a "done" marker and an unread dot when it finishes in the background.
 - **Steering and queueing** — while the agent is working, send a follow-up either *queued* (runs after the current turn) or as a *steer* (injected at the next step of the current run). Pending messages are visible chips you can promote or remove.
@@ -25,11 +25,11 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Changes tab** — every file the agent touches is diffed against the task's start state (git baseline or snapshot for plain folders). Accept or reject **individual hunks** or whole files; rejected hunks are reverted on disk.
 - **Review tab (SourceTree-style)** — pick any repo folder; see the working copy, compare two branches, browse stashes and commit history, click any file for its diff.
 - **Files tab — tabs, editor and search** — open several files as **tabs** (per-tab Code/Diff mode and unsaved draft, dirty dot, middle-click close); the tree stays beside the editor and **follows the active file** (expands its folders, scrolls to it, highlights it). CodeMirror 6 editor with VS Code–style syntax colours, editable text files (`Ctrl+S` saves straight to disk, unsaved badge, discard/reload, warning if the file changes on disk underneath you), changed files in diff mode. **In-file find** (`Ctrl+F`, with replace and match-case/regex/word options), **project-wide text search** (`Ctrl+Shift+F`, case/word/regex toggles, results grouped by file, click to jump to the line) and **quick open** (`Ctrl+Shift+P`, fuzzy file-name search, arrows + Enter) work like VS Code.
-- **Transcript detail (verbosity)** — *Settings → Appearance → Chat transcript* switches the Chat tab between **Everything** (thinking blocks + tool cards for each step), **Answers + thinking** (collapsed thinking stays, tool-driving steps collapse into one “N steps hidden · read_file, shell” line) and **Answers only**. Approvals, questions, errors and your messages are always shown.
-- **Smooth streaming chat** — provider deltas are coalesced (~20 ms) and the live bubble reveals text at a steady pace: slow streams appear as they arrive, while a single big burst still types itself out (the reveal adapts to catch up in ~0.5 s and finishes seamlessly on the completed message). Markdown is rendered block-by-block while streaming (finished blocks are memoised, a code fence stays plain until it closes) so long answers stay fluid. **Thinking is shown in a small, collapsed “Thought” bar** above the answer — click to expand (smaller, dimmer text); `<think>…</think>` blocks inlined by gateways are split into the same reasoning channel, and reasoning-only phases show a “Thinking…” indicator.
+- **Transcript detail (verbosity)** — each turn collapses its intermediate work into **one collapsible thinking section** between your question and the final answer (all rounds: reasoning, narration and tool cards with their results). *Settings → Appearance → Chat transcript* switches what it holds: **Everything** (default: reasoning + tool cards), **Answers + thinking** (reasoning of all rounds; tool cards summarised as a `tools: …` line) or **Answers only** (no thinking section). Approvals, questions, errors and your messages are always shown.
+- **Smooth streaming chat** — provider deltas are coalesced (~20 ms) and the live bubble reveals text at a steady pace: slow streams appear as they arrive, while a single big burst still types itself out (the reveal adapts to catch up in ~0.5 s and finishes seamlessly on the completed message). Markdown is rendered block-by-block while streaming (finished blocks are memoised, a code fence stays plain until it closes) so long answers stay fluid. **Thinking is shown in the turn's collapsed “Thought · N rounds” bar** — click it to expand every round (smaller, dimmer text, tool cards); `<think>…</think>` blocks inlined by gateways are split into the same reasoning channel, and reasoning-only phases show a “Thinking…” indicator.
 - **Quick chats** — a lightning-fast conversation with *only* a system prompt (editable in Settings → Context): no workspace, memory, skills or AGENTS.md — but it keeps **web search and page reading** (`web_search` / `web_extract`, when Web access is on), so you can ask about current information. Listed separately in the sidebar; doesn’t touch a project.
 - **Debug tab** — flip *Settings → Agent & compaction → Debug* on and every model call of a task is captured: the **exact request** (system prompt with all injected context, full history, tool schemas, effort; API keys redacted), the assembled response/usage/errors and the **raw stream events**, in a per-task Debug tab with copy & clear. The go-to tool for “what did the agent actually see?” and for checking prompt-cache numbers (see [Debugging](docs/user/13-debugging.md)).
-- **Workspace folders (no parent folder)** — the New-task dialog adds the folders you pick as the workspace (one per repo, first one is *main*); the Files tab lists exactly those folders, not their parent. They are listed in the agent’s Location block, browsable via the root switcher, searched by Ctrl+Shift+F and quick open, and referenceable with @mentions.
+- **Workspace folders (no parent folder)** — the New-task dialog adds the folders you pick as the workspace (one per repo, first one is *main*); the Files tab lists exactly those folders, not their parent. They are listed in the agent’s Location block and every file tool (`read_file`, `write_file`, `edit_file`, `grep`, `glob`) and shell `workdir` can reach every workspace folder (`<folder>/…` or absolute paths), `grep`/`glob` search all of them by default, they’re browsable via the root switcher, searched by Ctrl+Shift+F and quick open, and referenceable with @mentions.
 - **@ references in chat** — type `@` in the composer to pick a file, then `#` to pick a function/class (`@src/math.js#sub`). Picks are fuzzy-filtered from the workspace index; on send the referenced file content (or the exact symbol block for `#symbol`) is appended to the message so the agent sees it — the UI shows compact ref chips instead of raw text.
 - **Context injection controls** — every block Salfa injects into the system prompt (identity, agent profile, operating rules, environment, location/workspace, AGENTS.md standards, memory snapshot, skill index) can be toggled in Settings → Context & learning, plus free-text *custom instructions* appended to every task.
 - **Workflow tab** — design stage graphs on a canvas: drag nodes from a palette of premade stages (Plan, Research, Implement, Build, Test, Fix, Review, Document, Refactor, Deploy, plus a skill stage), connect them, label nodes (e.g. *Implement project 1 → Build → Implement project 2 → Build → Test*), and save/reuse workflows. The premade **Default** workflow is a single *Implement* node — one step that just does what you asked — and sits first in the list. Click a node’s pencil (or double-click it) for the **node editor**: label, stage switcher and a jump into the stage definition. Creating stages is easy (name + instructions or a skill reference). Bind a workflow to a task and the plan is injected into its system prompt; the agent calls `workflow_complete` as it finishes each stage, nodes turn green/next-highlighted in the tab, and the tab badge shows progress. No workflow bound → the agent ignores it entirely.
@@ -41,10 +41,10 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Agent loop built for SWE tasks** — the from-scratch loop (`runtime.py`) follows the state of the art of OpenCode, mini-swe-agent and Hermes Agent: dedicated `grep`/`glob` tools and paged `read_file` (OpenCode's file trio), fuzzy-tier `edit_file` (CRLF, typographic quotes, trailing whitespace, pasted line-number prefixes, closest-line hints, already-applied no-op), head+tail output caps that spill the full text to a file, non-interactive shell env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, …), and a stateless shell with a `workdir` argument. **Parallel read-only tool calls** run concurrently in one step (writes/shell/approvals stay sequential barriers, results persisted in call order), common **tool-call aliases/argument coercions** are repaired with a visible note, a **repeated-call guardrail** warns then blocks identical loops, truncated/empty replies get automatic **continue nudges**, a **step budget** warns at 80 % and ends with a tool-free wrap-up summary instead of an error, and a **verify nudge** reminds the agent to run tests/lint/build after an edit before finishing. A structured **checkpoint compaction** template (Objective / Work State / Next Move / Errors / Files / Context, validated with one retry) keeps long tasks alive.
 - **Memory & skills that grow** — Hermes-compatible `MEMORY.md` / `USER.md` (`§`-separated entries, char budgets, history + restore) and `SKILL.md` skill folders (built-in pack + install from git/zip/folder). A background reflection pass proposes memory edits and new skills after each turn: **auto**, **suggest** or **off**, with one-click undo. Learned writes never disturb a running task's prompt.
 - **Providers and per-purpose models** — add any OpenAI-compatible endpoint or Anthropic; presets for CommandCode, OpenRouter, OpenAI, Anthropic, Gemini, **GitHub Copilot** (device-flow sign-in), Ollama and LM Studio. **CommandCode ships with zero data retention on by default** (`x-cmd-zdr: 1` in *Extra headers*, also applied once to existing CommandCode providers) — no prompt/completion storage, no training. **Discover models** asks the provider for its full model list (works for unsaved drafts too), suggests each model's reasoning dialect and context/output limits, and lets you tick the ones to add instead of typing ids by hand. Route *title generation* (512-token budget + retry, so reasoning gateways still produce real titles), *compaction* and *reflection* to separate providers/models (or follow the task's model); test connections from the GUI.
-- **Self-update** — Settings → Update checks the checkout's git remote, lists incoming commits, fast-forward pulls, reinstalls the Python package, rebuilds the web UI and restarts the backend; the page waits for the server to come back and reloads. It refuses a dirty tree or a diverged branch, shows a per-step log, and supports custom install/build commands.
+- **Self-update** — for git checkouts, Settings → Update checks the checkout's git remote, lists incoming commits, fast-forward pulls, reinstalls the Python package, rebuilds the web UI and restarts the backend; the page waits for the server to come back and reloads. It refuses a dirty tree or a diverged branch, shows a per-step log, and supports custom install/build commands. Standalone binary installs don’t self-update (the page explains it) — re-run the installer to get the newest release; your data in `~/.salfa` stays.
 - **Everything is a setting** — loop, compaction thresholds, shell limits, approval rules, AGENTS.md-style standards, memory budgets, learning mode, UI theme/accent/status-bar segments/chat transcript detail, backend bind address.
 - **Persistent** — close the browser and come back: tasks, chats, approvals, changes and settings are stored in `~/.salfa` (SQLite + YAML + Markdown files). The GUI can connect to a local or remote backend with a token.
-- **Cross-platform** — Linux, macOS and Windows.
+- **Cross-platform** — Linux, macOS and Windows, with prebuilt standalone binaries (no Python or Node needed) on the [Releases page](https://github.com/fm94/Salfa/releases).
 
 | Changes — per-hunk review | Files — syntax-highlighted preview |
 | --- | --- |
@@ -56,13 +56,52 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 
 ## Requirements
 
+**Prebuilt binary / wheel:** none — download and run (Python 3.11+ only if you install the
+wheel; the source install below also needs Node.js).
+
+**Source install:**
+
 - **Python 3.11+** (3.12/3.13 recommended)
 - **Node.js 20+** with npm — only needed to build the web UI
 - **git** — enables per-hunk change review and the Review tab (plain folders still work via snapshots)
 
 ## Install
 
-### Linux / macOS
+### Option A — prebuilt binary (fastest, no Python or Node needed)
+
+Download the executable for your OS from the [Releases page](https://github.com/fm94/Salfa/releases),
+or use the one-line installer (it fetches the latest release, verifies `SHA256SUMS.txt` and
+installs `salfa` on your PATH):
+
+```bash
+# Linux x86_64 / macOS (Apple Silicon or Intel)
+curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
+~/.local/bin/salfa serve
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
+salfa serve
+```
+
+Manual alternative: download `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-macos-x86_64`
+or `salfa-windows-x86_64.exe` from the latest release, make it executable (`chmod +x salfa-*`
+on Linux/macOS; on macOS also `xattr -d com.apple.quarantine salfa-*` if Gatekeeper blocks
+the unsigned binary) and run `./salfa-… serve`. The binary bundles the backend, the web UI and
+Python — your data lives in `~/.salfa` and survives updates. **Updating:** re-run the installer
+(or download the new binary); Settings → Update self-update is for git checkouts only.
+
+The **Python wheel** (`salfa-<version>-py3-none-any.whl`, also on the Releases page) is a
+pure-Python alternative that bundles the UI: `pip install salfa-0.1.0-py3-none-any.whl && salfa serve`
+(needs Python 3.11+).
+
+Maintainers: see [docs/RELEASING.md](docs/RELEASING.md) for how releases and binaries are built
+and how to cut the next version.
+
+### Option B — from source (git clone)
+
+#### Linux / macOS
 
 ```bash
 git clone https://github.com/fm94/Salfa.git salfa && cd salfa
@@ -72,7 +111,7 @@ git clone https://github.com/fm94/Salfa.git salfa && cd salfa
 
 Then open **http://127.0.0.1:8788** — the browser opens automatically unless you pass `--no-open` or set `SALFA_NO_OPEN=1`.
 
-### Windows (PowerShell)
+#### Windows (PowerShell)
 
 ```powershell
 git clone https://github.com/fm94/Salfa.git salfa; cd salfa
@@ -84,7 +123,7 @@ If PowerShell refuses to run scripts: `Set-ExecutionPolicy -Scope CurrentUser Re
 
 > On Windows the agent's `shell` tool uses **PowerShell** (non-interactive); on Linux/macOS it uses **bash**.
 
-### Manual install (any OS)
+### Manual install (any OS — source)
 
 ```bash
 # 1. Backend
@@ -208,7 +247,7 @@ Tune the remote/branch, enable or disable it, or replace the install/build comma
 ## Development
 
 ```bash
-# Backend tests (216)
+# Backend tests (222)
 cd backend && env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q
 cd backend && uvx ruff check .            # lint (pyflakes + pycodestyle errors + bugbear)
 
@@ -259,7 +298,9 @@ frontend/src/
 └── styles/                              design tokens + CSS (no framework magic; themeable via CSS variables)
 
 e2e/                                     Playwright config, start-server.sh (isolated home + git fixture), tests/
-scripts/                                 install.sh / run.sh (Linux, macOS) and install.ps1 / run.ps1 (Windows)
+scripts/                                 install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows), install-release.{sh,ps1} (prebuilt binary), build-release.sh, bump_version.py
+packaging/                               PyInstaller entry.py + salfa.spec for the standalone binaries
+.github/workflows/                       ci.yml (tests) and release.yml (tag v* → wheel/sdist + 4 binaries → GitHub Release)
 ```
 
 ### Extending Salfa

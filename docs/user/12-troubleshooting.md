@@ -19,6 +19,19 @@ database, config, frontend build, token and reports readable answers.
 - **Editable install errors on pip** — upgrade pip inside the venv
   (`backend/.venv/bin/python -m pip install -U pip`) and re-run
   `pip install -e backend`.
+- **Binary won’t start / “cannot be opened” on macOS** — the binaries are unsigned. Clear the
+  quarantine flag: `xattr -d com.apple.quarantine ~/.local/bin/salfa` (the `install.sh`
+  one-liner does this). On Windows, SmartScreen’s *“Windows protected your PC”* →
+  **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not found`, your distro is older
+  than Ubuntu 22.04 / Debian 12 — use the wheel or build from source.
+- **“Salfa is running as a standalone binary” on Settings → Update** — expected: self-update
+  needs a git checkout. Download the newest release (or re-run the installer); `~/.salfa`
+  stays intact.
+- **`install.sh` fails with “checksum verification failed”** — the download was truncated or a
+  proxy altered it. Re-run; if it persists, download the asset and `SHA256SUMS.txt` manually
+  from the Releases page and verify with `sha256sum -c`.
+- **Binary download blocked (corporate proxy)** — mirror the release assets and point the
+  installer at the mirror: `SALFA_DOWNLOAD_BASE=https://mirror.example/salfa/… sh install.sh`.
 
 ## Starting and connecting
 
