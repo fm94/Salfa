@@ -362,7 +362,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def reconfigure_stdio(streams=None) -> None:
+    """Force UTF-8 on stdout/stderr (Windows consoles and redirected logs default to cp1252).
+
+    The startup banner and other CLI output contain box-drawing/em dash characters; without
+    this, `salfa serve` crashes with UnicodeEncodeError when output is redirected to a file.
+    """
+    for stream in (streams or (sys.stdout, sys.stderr)):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001 - StringIO / closed streams have no reconfigure
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    reconfigure_stdio()
     args_list = list(sys.argv[1:] if argv is None else argv)
     # internal entry point for web.py's disposable ddgs worker (frozen binary re-enters itself
     # with this command instead of `-m salfa.web_worker`); kept out of the visible --help

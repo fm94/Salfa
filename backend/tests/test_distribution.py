@@ -81,6 +81,22 @@ def test_update_reports_binary_install_when_frozen(monkeypatch):
     assert res["steps"] == []
 
 
+def test_cli_reconfigures_stdio_for_utf8():
+    calls = []
+
+    class Stream:
+        def __init__(self, supports: bool) -> None:
+            self.supports = supports
+
+        def reconfigure(self, **kwargs):
+            if not self.supports:
+                raise ValueError("no reconfigure")
+            calls.append(kwargs)
+
+    cli.reconfigure_stdio((Stream(True), Stream(False), Stream(True)))
+    assert calls == [{"encoding": "utf-8", "errors": "replace"}] * 2
+
+
 def test_no_windows_reserved_file_names_in_repo():
     # Windows refuses checkout of names like aux.py / nul.txt, which broke the Windows binary
     # job at actions/checkout until backend/salfa/aux.py was renamed to auxiliary.py.
