@@ -252,7 +252,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
             webbrowser.open(local_url)
         except Exception:  # noqa: BLE001
             pass
-    uvicorn.run(app, host=host, port=int(port), log_level=args.log_level, access_log=False)
+    # Standalone binaries use the stdlib asyncio loop: uvloop's compiled extension is the most
+    # fragile piece of a frozen bundle across macOS/Windows (and plain asyncio is plenty fast
+    # for a local single-user server).
+    loop = "asyncio" if getattr(sys, "frozen", False) else "auto"
+    uvicorn.run(app, host=host, port=int(port), log_level=args.log_level, access_log=False, loop=loop)
     return 0
 
 

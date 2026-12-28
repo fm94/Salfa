@@ -149,10 +149,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          emit_error() {
+            echo "--- $1 ---"
+            [ -f "$2" ] && cat "$2"
+            local msg
+            msg=$(tail -n 40 "$2" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
+            echo "::error title=$1::$msg"
+          }
           if [ -f dist-bin/salfa.exe ]; then mv dist-bin/salfa.exe "dist-bin/${{ matrix.asset }}"; else mv dist-bin/salfa "dist-bin/${{ matrix.asset }}"; fi
           BIN="$PWD/dist-bin/${{ matrix.asset }}"
-          "$BIN" --version
-          "$BIN" doctor
+          "$BIN" --version > "$RUNNER_TEMP/version.log" 2>&1 || { emit_error "binary --version failed" "$RUNNER_TEMP/version.log"; exit 1; }
+          cat "$RUNNER_TEMP/version.log"
+          "$BIN" doctor > "$RUNNER_TEMP/doctor.log" 2>&1 || { emit_error "binary doctor failed" "$RUNNER_TEMP/doctor.log"; exit 1; }
+          cat "$RUNNER_TEMP/doctor.log"
           # boot the server from the frozen binary; it must answer /api/health and serve the bundled UI
           HOMEDIR="$RUNNER_TEMP/salfa-smoke"
           SALFA_HOME="$HOMEDIR" "$BIN" serve --port 8798 --no-open --home "$HOMEDIR" > "$RUNNER_TEMP/serve.log" 2>&1 &
@@ -161,13 +170,14 @@ jobs:
           OK=0
           for i in $(seq 1 60); do
             if curl -fsS -o /dev/null http://127.0.0.1:8798/api/health 2>/dev/null; then OK=1; break; fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
             sleep 0.5
           done
-          if [ "$OK" != 1 ]; then echo "--- server did not become healthy ---"; cat "$RUNNER_TEMP/serve.log"; exit 1; fi
+          if [ "$OK" != 1 ]; then emit_error "binary serve failed on ${{ matrix.asset }}" "$RUNNER_TEMP/serve.log"; exit 1; fi
           curl -fsS http://127.0.0.1:8798/api/health; echo
           # save the page first: `curl | grep -q` can fail with SIGPIPE under `set -o pipefail`
-          curl -fsS http://127.0.0.1:8798/ -o "$RUNNER_TEMP/index.html"
-          grep -q 'id="root"' "$RUNNER_TEMP/index.html"
+          curl -fsS http://127.0.0.1:8798/ -o "$RUNNER_TEMP/index.html" || { emit_error "GET / failed" "$RUNNER_TEMP/serve.log"; exit 1; }
+          grep -q 'id="root"' "$RUNNER_TEMP/index.html" || { emit_error "bundled UI not served" "$RUNNER_TEMP/index.html"; exit 1; }
           echo "bundled web UI served"
           kill "$SERVER_PID" 2>/dev/null || true
           sleep 1
