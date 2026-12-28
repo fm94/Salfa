@@ -124,21 +124,29 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $zip = Join-Path $env:RUNNER_TEMP 'src.zip'
-            $src = Join-Path $env:RUNNER_TEMP 'src'
-            Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
+            $base = $PWD.Path
+            $tmp = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { Join-Path (Split-Path -Parent $base) '_tmp' }
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+            Write-Host "PWD=$base RUNNER_TEMP=$($env:RUNNER_TEMP) tmp=$tmp"
+            $zip = Join-Path $tmp 'src.zip'
+            $src = Join-Path $tmp 'src'
+            if (Test-Path -LiteralPath $src) { Remove-Item -Recurse -Force $src }
             $url = "https://codeload.github.com/${{ github.repository }}/zip/refs/tags/${{ github.ref_name }}"
             Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ Authorization = "Bearer ${{ github.token }}" } -OutFile $zip
+            Write-Host "downloaded $((Get-Item -LiteralPath $zip).Length) bytes"
             Expand-Archive -LiteralPath $zip -DestinationPath $src -Force
-            $dir = (Get-ChildItem -LiteralPath $src -Directory | Select-Object -First 1).FullName
-            if (-not $dir) { throw "archive did not contain a top-level directory" }
-            Write-Host "Extracted to $dir -> $($PWD.Path)"
-            robocopy $dir $PWD.Path /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            $srcNames = @(Get-ChildItem -LiteralPath $src | ForEach-Object Name)
+            Write-Host "extracted children: $($srcNames -join ', ')"
+            $dir = @(Get-ChildItem -LiteralPath $src -Directory)[0].FullName
+            if (-not $dir) { throw "no top-level directory in archive" }
+            robocopy $dir $base /E /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
             $global:LASTEXITCODE = 0
-            Get-ChildItem | Select-Object -First 12 | ForEach-Object { Write-Host $_.Name }
+            $baseNames = @(Get-ChildItem -LiteralPath $base | ForEach-Object Name | Select-Object -First 12)
+            Write-Host "checkout files: $($baseNames -join ', ')"
           } catch {
-            Write-Host "::error title=windows tarball checkout failed::$($_.Exception.Message)"
+            $msg = ($_.Exception.Message + " | stack: " + $_.ScriptStackTrace).Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error title=windows archive checkout failed::$msg"
             throw
           }
 
