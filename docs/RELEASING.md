@@ -11,7 +11,7 @@ flowchart LR
     C --> E["binaries jobs (matrix)<br/>Linux · Windows · macOS arm64"]
     D --> F["release job<br/>SHA256SUMS.txt + install.sh/install.ps1"]
     E --> F
-    F --> G["GitHub Release v0.2.0<br/>release notes + 9 assets"]
+    F --> G["GitHub Release v0.2.0<br/>release notes + 8 assets"]
     G --> H["users: install.sh / install.ps1<br/>or manual download / pip install wheel"]
 ```
 
