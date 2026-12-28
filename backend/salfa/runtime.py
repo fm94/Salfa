@@ -1651,9 +1651,12 @@ class Runtime:
         self._spawn(self._generate_title(task_id, first_text))
 
     TITLE_SYSTEM = (
-        "You write short, specific titles for coding tasks. Reply with only the title: "
-        "at most 6 words, no quotes, no trailing period, no preamble, no explanation."
+        "You write short, specific titles for a conversation. Reply with only the title: "
+        "at most 6 words, no quotes, no trailing period, no preamble, no explanation. "
+        "If the first message is a greeting or small talk, use a short descriptive title "
+        '(for example "Greeting" or "Quick hello") — never reply that no task was provided.'
     )
+    _BAD_TITLE_RE = re.compile(r"^(no\s+(coding\s+)?task\b|no\s+task\b|n/?a\b|none\b|untitled\b|not\s+applicable\b)", re.I)
 
     async def _generate_title(self, task_id: str, text: str) -> None:
         try:
@@ -1684,8 +1687,11 @@ class Runtime:
                         first = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
                         raw = re.sub(r"^(title|name)\s*[:\-–]\s*", "", first, flags=re.I)
                         raw = raw.strip(" \t\"'`#*-.\u201c\u201d\u2018\u2019").strip()
-                        title = raw[:60]
-                        if title:
+                        candidate = raw[:60]
+                        # a refusal like "No coding task provided" is not a title — keep the
+                        # first-message fallback instead of surfacing it in the sidebar
+                        if candidate and not self._BAD_TITLE_RE.match(candidate):
+                            title = candidate
                             break
                     if out.get("finish_reason") != "length":
                         break
@@ -1741,6 +1747,10 @@ class Runtime:
 
     # --- tools (catalog + CLI bridge) ------------------------------------
     def tool_context(self, task: dict[str, Any]) -> ToolContext:
+        extra_roots: dict[str, Path] = {}
+        for w in self.workspace(task):
+            if not w.get("primary") and w.get("path"):
+                extra_roots[str(w["name"])] = Path(str(w["path"]))
         return ToolContext(
             workdir=Path(task["workdir"]),
             task_id=task["id"],
@@ -1752,6 +1762,7 @@ class Runtime:
             bin_dir=self.paths.bin_dir,
             salfa_home=self.paths.home,
             spill_dir=self.paths.home / "cache" / "tool-output" / task["id"],
+            extra_roots=extra_roots,
         )
 
     async def tool_catalog(self, agent: Agent | None, *, discover: bool = True) -> list[dict[str, Any]]:

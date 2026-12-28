@@ -19,7 +19,13 @@ async def test_task_prompt_has_follow_through_coding_and_safety_blocks(home: Pat
     assert "When the request is a review, findings or an opinion, deliver that and leave the code unchanged." in p
     # no fabrication, tools for facts
     assert "Never fabricate results" in p and "NEVER substitute plausible-looking invented output" in p
-    assert "Take dates, arithmetic, hashes and counts from a tool" in p
+    assert "Take dates, arithmetic, hashes and counts from the prompt context or a tool" in p
+    # workspace / session questions are answered from context; ambiguity is not an excuse to explore
+    assert "questions about this workspace or session itself" in p
+    assert "answered from this prompt and the conversation" in p
+    assert "answer the most likely reading and say which one you assumed" in p
+    # multi-root workspace access forms are promised by the prompt (and honoured by the tools)
+    assert "`<folder-name>/…` paths" in p and "absolute paths" in p and "shell `workdir`" in p
     # coding protocol
     assert "Read before you edit" in p and "Never invent files, symbols, APIs or imports" in p
     assert "Make changes with tools, not prose" in p and "rewrite the enclosing function or file with `write_file`" in p

@@ -171,7 +171,13 @@ def build_system_prompt(
         if settings.skills.enabled and ctx.skills:
             skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
         rules = [
-            "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, are listed under Location — use paths relative to the primary working directory or absolute paths for them.",
+            "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, are listed under Location — reach them with `<folder-name>/…` paths (e.g. `salfa/src/app.ts`), absolute paths, or by passing them as shell `workdir`.",
+            (
+                "Answer from what you already have: questions about this workspace or session itself (how many folders are open, the working directories, "
+                "the model, the date, what a file you already read contains) are answered from this prompt and the conversation — do not scan the filesystem, "
+                "query databases or read application source to answer them. If a request is ambiguous, answer the most likely reading and say which one "
+                "you assumed (or ask one clarifying question with `ask_user`) instead of investigating every possible interpretation."
+            ),
             (
                 "Read before you edit: locate code with `grep` and `glob` and read the relevant files with `read_file` before changing anything. "
                 "Trace a symbol to its definition and usages rather than guessing. Never invent files, symbols, APIs or imports — if you haven't seen it in the repo, go look. "
@@ -193,7 +199,8 @@ def build_system_prompt(
                 "instead of re-running a huge command. Never assume a command succeeded — check exit codes and output."
             ),
             (
-                "Finish the job: the deliverable is a working artifact backed by real tool output, not a description of one. Don't stop after writing a stub, a plan or a single command — "
+                "Finish the job: the deliverable is a working artifact backed by real tool output, not a description of one — for a plain question, a direct correct answer. "
+                "Don't stop after writing a stub, a plan or a single command — "
                 "keep working until you have exercised the code (ran the test, the build or the command) and report what real execution returned. "
                 "A question or complaint about something broken is a request to fix it: find the cause, fix it, verify the fix, then explain. "
                 "When the request is a review, findings or an opinion, deliver that and leave the code unchanged."
@@ -201,7 +208,7 @@ def build_system_prompt(
             (
                 "Never fabricate results: if a tool, install or network call fails and blocks the path, say so directly and try an alternative. "
                 "NEVER substitute plausible-looking invented output (made-up data, file contents, command output) for results you couldn't actually produce. "
-                "Take dates, arithmetic, hashes and counts from a tool when you have one, never from memory."
+                "Take dates, arithmetic, hashes and counts from the prompt context or a tool when you have one, never from memory."
             ),
             (
                 "Fix root causes, not symptoms: when you find a bug, check sibling call paths for the same flaw and fix the class. "

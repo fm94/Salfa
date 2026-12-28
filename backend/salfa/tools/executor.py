@@ -51,6 +51,9 @@ class ToolContext:
     salfa_home: Path | None = None
     extra_env: dict[str, str] = field(default_factory=dict)
     spill_dir: Path | None = None  # where truncated tool outputs are saved in full
+    # Additional workspace folders (name → path) from the task's extra_dirs. File tools accept
+    # absolute paths inside any of them and `<name>/…` paths relative to their root.
+    extra_roots: dict[str, Path] = field(default_factory=dict)
 
     def skill_disabled(self) -> list[str]:
         return list(self.settings.skills.disabled)
@@ -118,10 +121,9 @@ def _shell_cwd(ctx: ToolContext, args: dict[str, Any]) -> Path | str:
         return ctx.workdir
     if not isinstance(raw, str):
         return "workdir must be a string"
-    try:
-        target = ensure_within(ctx.workdir, Path(raw.strip()))
-    except ValueError as exc:
-        return str(exc)
+    target = _resolve(ctx, raw.strip())
+    if isinstance(target, str):
+        return target.replace("path ", "workdir ", 1) if target.startswith("path ") else target
     if not target.exists():
         return f"workdir not found: {raw}"
     if not target.is_dir():
@@ -200,16 +202,74 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 # files
 # ---------------------------------------------------------------------------
 
+def _is_within(root: Path, target: Path) -> bool:
+    r = root.resolve()
+    t = target.resolve() if target.is_absolute() else (r / target)
+    try:
+        t = t.resolve()
+    except OSError:
+        pass
+    return t == r or r in t.parents
+
+
+def _allowed_roots(ctx: ToolContext) -> str:
+    parts = [str(ctx.workdir.resolve())] + [f"{name}: {path.resolve()}" for name, path in ctx.extra_roots.items()]
+    return ", ".join(parts)
+
+
 def _resolve(ctx: ToolContext, path: Any, *, must_exist: bool = False) -> Path | str:
+    """Resolve a tool path inside the workspace (primary workdir + extra workspace folders).
+
+    Accepted forms:
+      - relative to the primary working directory (`src/app.py`)
+      - `<folder-name>/…` for an additional workspace folder (`salfa/backend/…`)
+      - absolute paths inside any workspace folder
+    """
     if not isinstance(path, str) or not path.strip():
         return "path must be a non-empty string"
-    try:
-        target = ensure_within(ctx.workdir, Path(path.strip()))
-    except ValueError as exc:
-        return str(exc)
+    raw = Path(path.strip())
+    if raw.is_absolute():
+        try:
+            target = raw.resolve()
+        except OSError as exc:
+            return f"invalid path {path}: {exc}"
+        roots = [ctx.workdir, *ctx.extra_roots.values()]
+        if not any(_is_within(root, target) for root in roots):
+            return f"path escapes the workspace: {path} (allowed roots: {_allowed_roots(ctx)})"
+    else:
+        try:
+            target = ensure_within(ctx.workdir, raw)
+        except ValueError as exc:
+            return str(exc)
+        # `<extra-folder>/<rel>` — only when the primary workdir has no such file/dir, so a real
+        # project folder that happens to share the name still wins.
+        if raw.parts and raw.parts[0] in ctx.extra_roots and not target.exists():
+            root = ctx.extra_roots[raw.parts[0]]
+            sub = Path(*raw.parts[1:]) if len(raw.parts) > 1 else Path(".")
+            try:
+                target = ensure_within(root, sub)
+            except ValueError:
+                return f"path escapes the workspace: {path} (allowed roots: {_allowed_roots(ctx)})"
     if must_exist and not target.exists():
         return f"file not found: {path}"
     return target
+
+
+def _display_path(ctx: ToolContext, target: Path) -> str:
+    """Tool-facing path: workdir-relative for the primary folder, `<name>/<rel>` for extras."""
+    resolved = target.resolve()
+    wd = ctx.workdir.resolve()
+    if resolved == wd:
+        return "."
+    if wd in resolved.parents:
+        return resolved.relative_to(wd).as_posix()
+    for name, root in ctx.extra_roots.items():
+        r = root.resolve()
+        if resolved == r:
+            return name
+        if r in resolved.parents:
+            return f"{name}/{resolved.relative_to(r).as_posix()}"
+    return str(resolved)
 
 
 def _is_binary(raw: bytes) -> bool:
@@ -242,15 +302,6 @@ def read_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     raw_path = args.get("path")
     target = _resolve(ctx, raw_path, must_exist=False)
     if isinstance(target, str):
-        # missing file? add a suggestion before returning the error
-        if raw_path and "not found" in target:
-            try:
-                cand = ensure_within(ctx.workdir, Path(str(raw_path).strip()))
-                hint = _suggest_path(cand, str(raw_path))
-                if hint:
-                    return _err(f"{target}.{hint}")
-            except ValueError:
-                pass
         return _err(target)
     if not target.exists():
         msg = f"file not found: {raw_path}.{_suggest_path(target, str(raw_path))}"
@@ -266,7 +317,7 @@ def read_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
     total = len(lines)
-    rel = str(target.relative_to(ctx.workdir.resolve()))
+    rel = _display_path(ctx, target)
     if total == 0:
         return _ok(f"Read file {rel}, 0 lines (empty file)", path=rel, total_lines=0)
 
@@ -332,7 +383,7 @@ def write_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         return _err("write_file requires `content` (string)")
     if resolved.exists() and resolved.is_dir():
         return _err(f"{args.get('path')} is a directory")
-    rel = str(resolved.relative_to(ctx.workdir.resolve()))
+    rel = _display_path(ctx, resolved)
     existed = resolved.exists()
     try:
         resolved.parent.mkdir(parents=True, exist_ok=True)
@@ -498,7 +549,7 @@ def edit_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             text = fh.read()
     except (OSError, UnicodeDecodeError) as exc:
         return _err(f"could not read {args.get('path')} as UTF-8 text: {exc}")
-    rel = str(resolved.relative_to(ctx.workdir.resolve()))
+    rel = _display_path(ctx, resolved)
     replace_all = bool(args.get("replace_all"))
 
     located = _locate_edit(text, old, new)
@@ -671,9 +722,13 @@ def _matches_include(rel: str, patterns: list[str]) -> bool:
     if not patterns:
         return True
     name = Path(rel).name
+    # paths in extra workspace folders look like "<folder>/backend/x.py" — also match the
+    # pattern against the path inside that folder ("backend/x.py")
+    inner = rel.split("/", 1)[1] if "/" in rel else rel
     for pat in patterns:
         if "/" in pat:
-            if fnmatch.fnmatchcase(rel, pat) or fnmatch.fnmatchcase(rel, pat.lstrip("./")):
+            want = pat.lstrip("./")
+            if fnmatch.fnmatchcase(rel, pat) or fnmatch.fnmatchcase(rel, want) or fnmatch.fnmatchcase(inner, want):
                 return True
         elif fnmatch.fnmatchcase(name, pat):
             return True
@@ -682,23 +737,15 @@ def _matches_include(rel: str, patterns: list[str]) -> bool:
 
 def _iter_files(root: Path, ctx: ToolContext):
     """Yield (path, rel) under ``root`` skipping VCS/build/venv directories; sorted, bounded."""
-    workdir = ctx.workdir.resolve()
     count = 0
     if root.is_file():
-        try:
-            rel = str(root.resolve().relative_to(workdir))
-        except ValueError:
-            rel = root.name
-        yield root, PurePosixPath(rel).as_posix()
+        yield root, PurePosixPath(_display_path(ctx, root)).as_posix()
         return
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d)))
         for fname in sorted(filenames):
             path = Path(dirpath) / fname
-            try:
-                rel = str(path.resolve().relative_to(workdir))
-            except ValueError:
-                rel = str(path.relative_to(root))
+            rel = _display_path(ctx, path)
             yield path, PurePosixPath(rel.replace(os.sep, "/")).as_posix()
             count += 1
             if count >= SEARCH_MAX_FILES:
@@ -718,6 +765,19 @@ def _grep_preview(line: str, pos: int) -> str:
     return piece
 
 
+def _search_roots(ctx: ToolContext, raw_path: str) -> tuple[list[Path], str]:
+    """Search root(s) for grep/glob: empty/'.' → every workspace folder, else that path."""
+    if raw_path in ("", ".", "./"):
+        roots = [ctx.workdir, *ctx.extra_roots.values()]
+        return [r for r in roots if r.exists()], ""
+    root = _resolve(ctx, raw_path, must_exist=False)
+    if isinstance(root, str):
+        return [], root
+    if not root.exists():
+        return [], f"path not found: {raw_path}.{_suggest_path(root, raw_path)}"
+    return [root], ""
+
+
 def grep_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     pattern = args.get("pattern")
     if not isinstance(pattern, str) or not pattern:
@@ -735,41 +795,42 @@ def grep_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             rx = re.compile(pattern, 0 if case_sensitive else re.IGNORECASE)
         except re.error as exc:
             return _err(f"Invalid regex pattern: {exc}")
-    raw_path = str(args.get("path") or ".")
-    root = _resolve(ctx, raw_path, must_exist=False)
-    if isinstance(root, str):
-        return _err(root)
-    if not root.exists():
-        return _err(f"path not found: {raw_path}.{_suggest_path(root, raw_path)}")
+    raw_path = str(args.get("path") or "")
+    roots, root_err = _search_roots(ctx, raw_path)
+    if root_err:
+        return _err(root_err)
 
     found: list[tuple[str, int, str]] = []
     truncated = False
-    for path, rel in _iter_files(root, ctx):
-        if not _matches_include(rel, include):
-            continue
-        try:
-            if path.stat().st_size > SEARCH_MAX_FILE_BYTES:
+    for _root in roots:
+        for path, rel in _iter_files(_root, ctx):
+            if not _matches_include(rel, include):
                 continue
-            raw = path.read_bytes()
-        except OSError:
-            continue
-        if b"\x00" in raw[:BINARY_SNIFF]:
-            continue
-        text = raw.decode("utf-8", errors="replace")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            pos = -1
-            if rx is not None:
-                m = rx.search(line)
-                if m is not None:
-                    pos = m.start()
-            else:
-                hay = line if case_sensitive else line.lower()
-                pos = hay.find(needle)
-            if pos >= 0:
-                found.append((rel, lineno, _grep_preview(line, pos)))
-                if len(found) >= limit:
-                    truncated = True
-                    break
+            try:
+                if path.stat().st_size > SEARCH_MAX_FILE_BYTES:
+                    continue
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            if b"\x00" in raw[:BINARY_SNIFF]:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                pos = -1
+                if rx is not None:
+                    m = rx.search(line)
+                    if m is not None:
+                        pos = m.start()
+                else:
+                    hay = line if case_sensitive else line.lower()
+                    pos = hay.find(needle)
+                if pos >= 0:
+                    found.append((rel, lineno, _grep_preview(line, pos)))
+                    if len(found) >= limit:
+                        truncated = True
+                        break
+            if truncated:
+                break
         if truncated:
             break
     if not found:
@@ -813,23 +874,24 @@ def glob_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         return _err("glob requires a non-empty `pattern` string (e.g. **/*.py)")
     pattern = pattern.strip()
     limit = max(1, min(SEARCH_LIMIT_MAX, _int_arg(args.get("limit"), SEARCH_LIMIT_DEFAULT)))
-    raw_path = str(args.get("path") or ".")
-    root = _resolve(ctx, raw_path, must_exist=False)
-    if isinstance(root, str):
-        return _err(root)
-    if not root.exists():
-        return _err(f"path not found: {raw_path}.{_suggest_path(root, raw_path)}")
+    raw_path = str(args.get("path") or "")
+    roots, root_err = _search_roots(ctx, raw_path)
+    if root_err:
+        return _err(root_err)
     allow_hidden = pattern.startswith(".") or "/." in pattern
     found: list[str] = []
     truncated = False
-    for _path, rel in _iter_files(root, ctx):
-        if not allow_hidden and any(part.startswith(".") for part in PurePosixPath(rel).parts):
-            continue
-        if _glob_match(rel, pattern):
-            found.append(rel)
-            if len(found) >= limit:
-                truncated = True
-                break
+    for _root in roots:
+        for _path, rel in _iter_files(_root, ctx):
+            if not allow_hidden and any(part.startswith(".") for part in PurePosixPath(rel).parts):
+                continue
+            if _glob_match(rel, pattern):
+                found.append(rel)
+                if len(found) >= limit:
+                    truncated = True
+                    break
+        if truncated:
+            break
     if not found:
         return _ok("No files found", files=0, truncated=False)
     found.sort()
