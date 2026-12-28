@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Backend, frontend and e2e tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Backend tests + lint
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/bin/python -m pip install --upgrade pip
+          backend/.venv/bin/python -m pip install -e "backend[dev]" ruff
+          backend/.venv/bin/python -m pytest backend/tests -q
+          ruff check backend
+
+      - name: Frontend typecheck + build
+        working-directory: frontend
+        run: |
+          npm ci --no-fund --no-audit
+          npm run typecheck
+          npm run build
+
+      - name: End-to-end tests (Playwright)
+        run: |
+          cd e2e
+          npm ci --no-fund --no-audit
+          npx playwright install --with-deps chromium
+          npx playwright test

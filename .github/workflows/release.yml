@@ -1,0 +1,207 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Verify tag, test and build Python packages
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify tag matches backend/salfa/__init__.py
+        id: version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          version = re.search(r'__version__\s*=\s*"([^"]+)"', Path("backend/salfa/__init__.py").read_text()).group(1)
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != f"v{version}":
+              sys.exit(f"Tag {tag} does not match __version__ {version}. Bump with scripts/bump_version.py and push tag v{version}.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"version={version}\n")
+              fh.write(f"prerelease={'true' if '-' in version else 'false'}\n")
+          print(f"Version {version} matches tag {tag}")
+          PY
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build web UI
+        working-directory: frontend
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
+      - name: Copy web UI into the package
+        run: |
+          rm -rf backend/salfa/web_dist
+          cp -r frontend/dist backend/salfa/web_dist
+
+      - name: Install backend + dev tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "backend[dev]" build ruff
+
+      - name: Backend tests
+        run: python -m pytest backend/tests -q
+
+      - name: Lint
+        run: ruff check backend
+
+      - name: Build wheel + sdist
+        run: python -m build backend --outdir dist
+
+      - name: Check the wheel bundles the web UI and builtin skills
+        shell: bash
+        run: |
+          python - <<'PY'
+          import glob, sys, zipfile
+          whl = glob.glob("dist/*.whl")[0]
+          names = zipfile.ZipFile(whl).namelist()
+          for needle in ("salfa/web_dist/index.html", "salfa/web_dist/assets/", "salfa/builtin_skills/"):
+              if not any(needle in n for n in names):
+                  sys.exit(f"wheel {whl} is missing {needle}")
+          print(f"{whl}: {len(names)} files, web UI + builtin skills present")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/*
+          if-no-files-found: error
+
+  binaries:
+    name: Binary (${{ matrix.asset }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: salfa-linux-x86_64
+          - os: windows-latest
+            asset: salfa-windows-x86_64.exe
+          - os: macos-15
+            asset: salfa-macos-arm64
+          - os: macos-15-intel
+            asset: salfa-macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build web UI and copy it into the package
+        shell: bash
+        run: |
+          (cd frontend && npm ci --no-fund --no-audit && npm run build)
+          rm -rf backend/salfa/web_dist
+          cp -r frontend/dist backend/salfa/web_dist
+
+      - name: Install backend + PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e backend pyinstaller
+
+      - name: Build standalone binary
+        shell: bash
+        run: python -m PyInstaller packaging/salfa.spec --noconfirm --distpath dist-bin --workpath build/pyinstaller
+
+      - name: Rename + smoke test the binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f dist-bin/salfa.exe ]; then mv dist-bin/salfa.exe "dist-bin/${{ matrix.asset }}"; else mv dist-bin/salfa "dist-bin/${{ matrix.asset }}"; fi
+          BIN="./dist-bin/${{ matrix.asset }}"
+          "$BIN" --version
+          "$BIN" doctor
+          # boot the server from the frozen binary; it must answer /api/health and serve the bundled UI
+          HOMEDIR="$RUNNER_TEMP/salfa-smoke"
+          SALFA_HOME="$HOMEDIR" "$BIN" serve --port 8798 --no-open --home "$HOMEDIR" > "$RUNNER_TEMP/serve.log" 2>&1 &
+          SERVER_PID=$!
+          OK=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8798/api/health >/dev/null 2>&1; then OK=1; break; fi
+            sleep 0.5
+          done
+          if [ "$OK" != 1 ]; then echo "--- server log ---"; cat "$RUNNER_TEMP/serve.log"; kill "$SERVER_PID" 2>/dev/null || true; exit 1; fi
+          curl -fsS http://127.0.0.1:8798/api/health; echo
+          curl -fsS http://127.0.0.1:8798/ | grep -q 'id="root"' && echo "bundled web UI served"
+          kill "$SERVER_PID" 2>/dev/null || true
+          sleep 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist-bin/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [check, binaries]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Stage install scripts
+        run: |
+          cp scripts/install-release.sh artifacts/install.sh
+          cp scripts/install-release.ps1 artifacts/install.ps1
+          chmod +x artifacts/install.sh
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.check.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          FLAGS=()
+          if [ "$PRERELEASE" = "true" ]; then FLAGS+=(--prerelease); fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* --title "Salfa $TAG" --generate-notes "${FLAGS[@]}"
+          fi
+          gh release view "$TAG" --json url,assets --jq '.url + " — " + ([.assets[].name] | join(", "))'
