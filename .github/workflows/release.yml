@@ -115,35 +115,25 @@ jobs:
         if: runner.os != 'Windows'
         uses: actions/checkout@v4
 
-      # actions/checkout failed on the Windows runner before running any step; clone with git
-      # directly there (Git Bash ships with the Windows image and the token keeps forks private).
-      # If git itself is the problem, fall back to GitHub's codeload tarball over curl.
-      - name: Checkout (Windows, git clone)
+      # actions/checkout failed on the Windows runner before running any step, and a plain git
+      # clone/fetch failed there too — fetch the source zip with PowerShell instead (no git,
+      # no bash required for this step).
+      - name: Checkout (Windows, source archive)
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
-          set -eo pipefail
-          export GIT_TERMINAL_PROMPT=0
-          git --version
-          git init -q .
-          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
-          if git fetch --depth 1 origin "${{ github.ref_name }}" > "$RUNNER_TEMP/clone.log" 2>&1; then
-            git checkout -q FETCH_HEAD
-            exit 0
-          fi
-          echo "--- git fetch failed ---"; cat "$RUNNER_TEMP/clone.log" || true
-          msg=$(tail -n 10 "$RUNNER_TEMP/clone.log" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
-          echo "::warning title=windows git fetch failed::$msg"
-          echo "--- falling back to the codeload source tarball ---"
-          if curl -fsSL -H "Authorization: Bearer ${{ github.token }}" "https://codeload.github.com/${{ github.repository }}/tar.gz/refs/tags/${{ github.ref_name }}" -o "$RUNNER_TEMP/src.tar.gz" > "$RUNNER_TEMP/curl.log" 2>&1; then
-            tar -xzf "$RUNNER_TEMP/src.tar.gz" --strip-components=1
-            echo "tarball checkout ok"
-          else
-            cat "$RUNNER_TEMP/curl.log" || true
-            msg2=$(tail -n 10 "$RUNNER_TEMP/curl.log" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
-            echo "::error title=windows checkout failed::$msg2"
-            exit 1
-          fi
+          $ErrorActionPreference = 'Stop'
+          try {
+            $url = "https://codeload.github.com/${{ github.repository }}/zip/refs/tags/${{ github.ref_name }}"
+            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ Authorization = "Bearer ${{ github.token }}" } -OutFile "$env:RUNNER_TEMP\src.zip"
+            Expand-Archive -Path "$env:RUNNER_TEMP\src.zip" -DestinationPath "$env:RUNNER_TEMP\src" -Force
+            $dir = Get-ChildItem "$env:RUNNER_TEMP\src" -Directory | Select-Object -First 1
+            Get-ChildItem -Force $dir.FullName | Copy-Item -Destination . -Recurse -Force
+            Get-ChildItem | Select-Object -First 12 | ForEach-Object { Write-Host $_.Name }
+          } catch {
+            Write-Host "::error title=windows tarball checkout failed::$($_.Exception.Message)"
+            throw
+          }
 
       - uses: actions/setup-python@v5
         with:
