@@ -130,11 +130,14 @@ jobs:
             Write-Host "PWD=$base RUNNER_TEMP=$($env:RUNNER_TEMP) tmp=$tmp"
             $zip = Join-Path $tmp 'src.zip'
             $src = Join-Path $tmp 'src'
-            if (Test-Path -LiteralPath $src) { Remove-Item -Recurse -Force $src }
+            New-Item -ItemType Directory -Force -Path $src | Out-Null
             $url = "https://codeload.github.com/${{ github.repository }}/zip/refs/tags/${{ github.ref_name }}"
             Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ Authorization = "Bearer ${{ github.token }}" } -OutFile $zip
             Write-Host "downloaded $((Get-Item -LiteralPath $zip).Length) bytes"
-            Expand-Archive -LiteralPath $zip -DestinationPath $src -Force
+            # Expand-Archive crashes on this runner (Test-Path null inside ExpandArchiveHelper);
+            # Windows' bundled bsdtar reads zip archives fine.
+            tar.exe -xf $zip -C $src
+            if ($LASTEXITCODE -ne 0) { throw "tar.exe extract failed with exit code $LASTEXITCODE" }
             $srcNames = @(Get-ChildItem -LiteralPath $src | ForEach-Object Name)
             Write-Host "extracted children: $($srcNames -join ', ')"
             $dir = @(Get-ChildItem -LiteralPath $src -Directory)[0].FullName
