@@ -858,9 +858,12 @@ async def _run_ddgs_subprocess(query: str, limit: int, cfg: WebSettings) -> list
         kwargs["creationflags"] = getattr(__import__("subprocess"), "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
+    # A PyInstaller binary has no `-m module` mode — it re-enters itself through the hidden
+    # `web-worker` CLI subcommand instead.
+    worker_argv = [sys.executable, "web-worker"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "salfa.web_worker"]
     try:
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "salfa.web_worker",
+            *worker_argv,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             env=env, **kwargs,
         )

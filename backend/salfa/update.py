@@ -19,6 +19,16 @@ from . import __version__
 
 MAX_STEP_OUTPUT = 4000
 
+BINARY_UPDATE_ERROR = (
+    "Salfa is running as a standalone binary — download the newest release from "
+    "https://github.com/fm94/Salfa/releases and replace the binary (your data in SALFA_HOME stays)."
+)
+
+
+def is_frozen() -> bool:
+    """True inside a PyInstaller-built standalone binary (no Python / git checkout)."""
+    return bool(getattr(sys, "frozen", False))
+
 
 # ---------------------------------------------------------------------------
 # process helpers
@@ -82,8 +92,12 @@ def check_status(repo: Path | None, *, remote: str = "origin", branch: str = "",
         "dirty": False, "dirty_files": [], "dirty_count": 0, "reason": "", "error": "",
     }
     if repo is None or not (repo / ".git").exists():
-        out["error"] = "Salfa is not running from a git checkout — self-update is unavailable."
-        out["reason"] = "no_repo"
+        if is_frozen():
+            out["error"] = BINARY_UPDATE_ERROR
+            out["reason"] = "binary_install"
+        else:
+            out["error"] = "Salfa is not running from a git checkout — self-update is unavailable."
+            out["reason"] = "no_repo"
         return out
     out["available"] = True
 
@@ -192,6 +206,10 @@ def apply_update(repo: Path | None, cfg: Any, *, fetch: bool = True, run_install
     branch = str(cget("branch", "") or "")
     steps: list[dict[str, Any]] = []
 
+    if is_frozen():
+        st = check_status(None, fetch=False)
+        return {"ok": False, "error": st.get("error") or BINARY_UPDATE_ERROR, "status": st, "steps": [], "before": "", "after": ""}
+
     def step(name: str, ok: bool, output: str) -> bool:
         steps.append({"name": name, "ok": bool(ok), "output": (output or "")[-MAX_STEP_OUTPUT:]})
         return bool(ok)
@@ -273,11 +291,16 @@ def spawn_restart(home: str, host: str, port: int) -> None:
     """Start a detached launcher that re-runs ``salfa serve`` once this process exits."""
     log_dir = Path(home) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", "salfa", "serve", "--host", str(host), "--port", str(int(port)), "--home", str(home), "--no-open"]
+    serve_args = ["serve", "--host", str(host), "--port", str(int(port)), "--home", str(home), "--no-open"]
+    if is_frozen():
+        # no Python interpreter for the `-c` launcher — start the binary itself
+        launch = [sys.executable, *serve_args]
+    else:
+        launch = [sys.executable, "-c", _RESTART_LAUNCHER, sys.executable, "-m", "salfa", *serve_args]
     env = {**os.environ, "SALFA_NO_OPEN": "1"}
     with open(log_dir / "restart.log", "ab") as log:
         subprocess.Popen(
-            [sys.executable, "-c", _RESTART_LAUNCHER, *cmd],
+            launch,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,

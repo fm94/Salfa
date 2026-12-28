@@ -26,15 +26,22 @@ def ensure_cli_shim(paths) -> None:
     """Put a `salfa` launcher in <SALFA_HOME>/bin so agent shells can call the CLI."""
     try:
         paths.bin_dir.mkdir(parents=True, exist_ok=True)
-        py = sys.executable
         sh = paths.bin_dir / "salfa"
-        sh.write_text(f'#!/bin/sh\nexec "{py}" -m salfa "$@"\n', encoding="utf-8")
+        cmd = paths.bin_dir / "salfa.cmd"
+        if getattr(sys, "frozen", False):
+            # standalone (PyInstaller) binary: the shim runs this executable itself — there is
+            # no Python interpreter to run `-m salfa` with
+            exe = str(Path(sys.executable).resolve())
+            sh.write_text(f'#!/bin/sh\nexec "{exe}" "$@"\n', encoding="utf-8")
+            cmd.write_text(f'@"{exe}" %*\r\n', encoding="utf-8", newline="")
+        else:
+            py = sys.executable
+            sh.write_text(f'#!/bin/sh\nexec "{py}" -m salfa "$@"\n', encoding="utf-8")
+            cmd.write_text(f'@"{py}" -m salfa %*\r\n', encoding="utf-8", newline="")
         try:
             os.chmod(sh, 0o755)
         except OSError:
             pass
-        cmd = paths.bin_dir / "salfa.cmd"
-        cmd.write_text(f'@"{py}" -m salfa %*\r\n', encoding="utf-8")
     except OSError:
         pass
 
@@ -249,6 +256,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_web_worker(args: argparse.Namespace) -> int:
+    """Internal: stdin/stdout JSON worker for ddgs web search (runs in a disposable subprocess)."""
+    from .web_worker import main as worker_main
+
+    return worker_main()
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     from .config import SettingsManager
     from .paths import Paths
@@ -258,7 +272,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     sm = SettingsManager(paths)
     print(f"Salfa {__version__}")
     print(f"home:      {paths.home}")
-    print(f"python:    {sys.executable} ({sys.version.split()[0]})")
+    if getattr(sys, "frozen", False):
+        print(f"binary:    {sys.executable} (standalone, Python {sys.version.split()[0]})")
+    else:
+        print(f"python:    {sys.executable} ({sys.version.split()[0]})")
     print(f"platform:  {sys.platform}")
     print(f"git:       {shutil.which('git') or 'NOT FOUND'}")
     dist = None
@@ -342,8 +359,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    # internal entry point for web.py's disposable ddgs worker (frozen binary re-enters itself
+    # with this command instead of `-m salfa.web_worker`); kept out of the visible --help
+    if args_list[:1] == ["web-worker"]:
+        return cmd_web_worker(argparse.Namespace())
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args_list)
     if not getattr(args, "cmd", None):
         parser.print_help()
         return 0

@@ -4,7 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "salfa"
-version = "0.1.0"
+# single source of truth: backend/salfa/__init__.py (__version__) — bump with scripts/bump_version.py
+dynamic = ["version"]
 description = "Salfa — a fast, token-efficient, cache-first agent framework with a beautiful web GUI"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -32,7 +33,12 @@ where = ["."]
 include = ["salfa*"]
 
 [tool.setuptools.package-data]
-salfa = ["builtin_skills/**/*.md", "builtin_skills/*/*"]
+# builtin_skills ships in every build; web_dist is the built frontend copied into the package
+# before packaging (release workflow / scripts/build-release.sh) — see docs/RELEASING.md
+salfa = ["builtin_skills/**/*.md", "builtin_skills/*/*", "web_dist/*", "web_dist/assets/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "salfa.__version__" }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

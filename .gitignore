@@ -8,6 +8,13 @@ venv/
 .ruff_cache/
 .mypy_cache/
 
+# Release build outputs
+backend/salfa/web_dist/
+dist/
+dist-bin/
+build/
+packaging/build/
+
 # Node
 node_modules/
 frontend/dist/
