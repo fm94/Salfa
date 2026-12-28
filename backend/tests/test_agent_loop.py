@@ -184,15 +184,17 @@ async def test_parallel_tasks_run_concurrently(home: Path, repo: Path):
     t1 = rt.create_task(workdir=str(repo))
     t2 = rt.create_task(workdir=str(repo))
     start = time.time()
+    # 0.8 s per task; run sequentially = ≥ 1.6 s, concurrently ≈ 0.8 s + overhead. The threshold
+    # leaves generous slack for slow CI runners while still failing on serialised tasks.
     await asyncio.gather(
-        rt.send_message(t1["id"], "mock:slow 0.6 one"),
-        rt.send_message(t2["id"], "mock:slow 0.6 two"),
+        rt.send_message(t1["id"], "mock:slow 0.8 one"),
+        rt.send_message(t2["id"], "mock:slow 0.8 two"),
     )
     await wait_until(lambda: rt.db.get_task(t1["id"])["status"] == "running" and rt.db.get_task(t2["id"])["status"] == "running")
     await asyncio.gather(wait_idle(rt, t1["id"]), wait_idle(rt, t2["id"]))
     elapsed = time.time() - start
-    assert elapsed < 1.0, f"tasks did not run in parallel ({elapsed:.2f}s)"
-    assert active_contents(rt, t1["id"], "assistant")[-1] == "Mock reply: mock:slow 0.6 one" or "one" in active_contents(rt, t1["id"], "assistant")[-1]
+    assert elapsed < 1.5, f"tasks did not run in parallel ({elapsed:.2f}s)"
+    assert "one" in active_contents(rt, t1["id"], "assistant")[-1]
     assert "two" in active_contents(rt, t2["id"], "assistant")[-1]
 
 

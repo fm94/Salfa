@@ -31,7 +31,7 @@ jobs:
           backend/.venv/bin/python -m pip install --upgrade pip
           backend/.venv/bin/python -m pip install -e "backend[dev]" ruff
           backend/.venv/bin/python -m pytest backend/tests -q
-          ruff check backend
+          backend/.venv/bin/ruff check backend   # ruff is installed inside the venv, not on PATH
 
       - name: Frontend typecheck + build
         working-directory: frontend

@@ -80,7 +80,7 @@ async def wait_until(predicate, timeout: float = 6.0, interval: float = 0.02, me
     raise AssertionError(message)
 
 
-async def wait_idle(rt: Runtime, task_id: str, timeout: float = 8.0) -> dict[str, Any]:
+async def wait_idle(rt: Runtime, task_id: str, timeout: float = 15.0) -> dict[str, Any]:
     async def _idle():
         task = rt.db.get_task(task_id)
         session = rt.sessions.get(task_id)

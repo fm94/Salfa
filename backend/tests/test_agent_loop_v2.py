@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -26,22 +25,31 @@ async def test_independent_read_calls_run_in_parallel_and_persist_in_order(home:
     import salfa.runtime as runtime_mod
 
     orig = runtime_mod.execute_builtin
+    # Deterministic concurrency proof: each read waits until the other one has also started.
+    # A sequential batch would block the first call until the 2 s barrier timeout.
+    started = 0
+    both_started = asyncio.Event()
 
-    async def slow_reads(ctx, name, args):
+    async def coordinated_reads(ctx, name, args):
+        nonlocal started
         if name == "read_file":
-            await asyncio.sleep(0.2)  # would take 0.4 s+ if run sequentially
+            started += 1
+            if started >= 2:
+                both_started.set()
+            try:
+                await asyncio.wait_for(both_started.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                raise AssertionError("consecutive read_file calls did not run concurrently") from None
         return await orig(ctx, name, args)
 
-    monkeypatch.setattr(runtime_mod, "execute_builtin", slow_reads)
+    monkeypatch.setattr(runtime_mod, "execute_builtin", coordinated_reads)
     (repo / "a.txt").write_text("alpha-content\n")
     (repo / "b.txt").write_text("beta-content\n")
     rt = mock_runtime(home)
     task = rt.create_task(workdir=str(repo))
-    start = time.time()
     await rt.send_message(task["id"], "mock:reads a.txt|b.txt")
     await wait_idle(rt, task["id"])
-    elapsed = time.time() - start
-    assert elapsed < 0.36, f"reads were not executed in parallel ({elapsed:.2f}s)"
+    assert started >= 2
     msgs = rt.db.list_messages(task["id"])
     tool_msgs = [m for m in msgs if m["role"] == "tool"]
     assert [m["tool_call_id"] for m in tool_msgs] == [m["tool_calls"][0]["id"] for m in msgs if m.get("tool_calls")][:1] + [m["tool_calls"][1]["id"] for m in msgs if m.get("tool_calls")][:1]
