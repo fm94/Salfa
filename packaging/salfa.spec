@@ -21,10 +21,12 @@ if not (PKG / "web_dist" / "index.html").is_file():
         "to backend/salfa/web_dist first (see scripts/build-release.sh)."
     )
 
-# salfa itself is collected completely (providers/skills/tools are imported lazily in places);
-# uvicorn/ddgs resolve submodules dynamically at runtime. Some packages (mcp.cli) call
-# sys.exit() when imported without their optional extras, so collection failures are tolerated
-# and the mcp modules salfa actually imports are listed explicitly.
+# salfa itself is collected completely by scanning the package tree: providers/skills/tools are
+# imported lazily in places, and collect_submodules("salfa") proved unreliable on Windows
+# (salfa.aux was missing from the frozen PYZ, crashing the binary at startup). Scanning the
+# filesystem is deterministic and has no import side effects.
+# uvicorn/ddgs resolve submodules dynamically at runtime, and mcp.cli calls sys.exit() when
+# imported without its optional extras, so those use the tolerant collector.
 def _collect(pkg: str) -> list[str]:
     try:
         return collect_submodules(pkg)
@@ -33,8 +35,18 @@ def _collect(pkg: str) -> list[str]:
         return []
 
 
+def _salfa_modules() -> list[str]:
+    mods: list[str] = []
+    for path in sorted(PKG.rglob("*.py")):
+        parts = list(path.relative_to(BACKEND).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        mods.append(".".join(parts))
+    return mods
+
+
 hiddenimports = (
-    _collect("salfa")
+    _salfa_modules()
     + _collect("uvicorn")
     + _collect("ddgs")
     + ["mcp", "mcp.client.streamable_http"]
