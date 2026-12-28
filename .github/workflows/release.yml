@@ -124,11 +124,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           try {
+            $zip = Join-Path $env:RUNNER_TEMP 'src.zip'
+            $src = Join-Path $env:RUNNER_TEMP 'src'
+            Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
             $url = "https://codeload.github.com/${{ github.repository }}/zip/refs/tags/${{ github.ref_name }}"
-            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ Authorization = "Bearer ${{ github.token }}" } -OutFile "$env:RUNNER_TEMP\src.zip"
-            Expand-Archive -Path "$env:RUNNER_TEMP\src.zip" -DestinationPath "$env:RUNNER_TEMP\src" -Force
-            $dir = Get-ChildItem "$env:RUNNER_TEMP\src" -Directory | Select-Object -First 1
-            Get-ChildItem -Force $dir.FullName | Copy-Item -Destination . -Recurse -Force
+            Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ Authorization = "Bearer ${{ github.token }}" } -OutFile $zip
+            Expand-Archive -LiteralPath $zip -DestinationPath $src -Force
+            $dir = (Get-ChildItem -LiteralPath $src -Directory | Select-Object -First 1).FullName
+            if (-not $dir) { throw "archive did not contain a top-level directory" }
+            Write-Host "Extracted to $dir -> $($PWD.Path)"
+            robocopy $dir $PWD.Path /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+            $global:LASTEXITCODE = 0
             Get-ChildItem | Select-Object -First 12 | ForEach-Object { Write-Host $_.Name }
           } catch {
             Write-Host "::error title=windows tarball checkout failed::$($_.Exception.Message)"
