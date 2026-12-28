@@ -138,6 +138,7 @@ export interface DebugEntry extends DebugEntryMeta {
 
 export interface UpdateSettings {
   enabled: boolean;
+  repository?: string;
   repo_dir: string;
   remote: string;
   branch: string;
@@ -156,9 +157,12 @@ export interface UpdateCommit {
 }
 
 export interface UpdateStatus {
+  mode?: 'git' | 'binary' | 'package' | string;
   available: boolean;
   enabled: boolean;
   version: string;
+  repository?: string;
+  repo_url?: string;
   repo: string;
   error: string;
   reason: string;
@@ -180,8 +184,20 @@ export interface UpdateStatus {
   fetched?: boolean;
   auto_restart?: boolean;
   last_update_at?: number | null;
-  checked_at?: number;
-  settings?: { remote: string; branch: string };
+  checked_at?: number | null;
+  settings?: { remote: string; branch: string; repository?: string };
+  // GitHub Releases installs (mode: binary | package)
+  latest_version?: string;
+  latest_tag?: string;
+  release_url?: string;
+  published_at?: string;
+  release_notes?: string;
+  asset?: string;
+  asset_url?: string;
+  sha256_url?: string;
+  asset_size?: number;
+  asset_kind?: string;
+  executable?: string;
 }
 
 export interface UpdateStep {

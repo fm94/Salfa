@@ -310,9 +310,12 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     command, stdin/stdout worker protocol, frozen update message).
 - **Installers** — `scripts/install-release.sh` (POSIX `sh`, detects linux/macos × x86_64/arm64,
   downloads `releases/latest/download/salfa-<os>-<arch>`, verifies `SHA256SUMS.txt`, installs
-  to `~/.local/bin/salfa`, clears the macOS quarantine flag) and `scripts/install-release.ps1`
+  to `~/.local/bin/salfa`, clears the macOS quarantine flag), `scripts/install-release.ps1`
   (Windows: `%LOCALAPPDATA%\Programs\Salfa\salfa.exe`, adds to the user PATH, verifies the
-  checksum). The release job attaches them as `install.sh` / `install.ps1`. Both accept
+  checksum, sets TLS 1.2 for Windows PowerShell 5.1) and `scripts/install-release.cmd` — a
+  double-click wrapper that fetches/runs `install.ps1` with `-ExecutionPolicy Bypass`, so a
+  downloaded unsigned script is never blocked by PowerShell ("not digitally signed"). The
+  release job attaches them as `install.sh` / `install.ps1` / `install.cmd`. Both installers accept
   `SALFA_DOWNLOAD_BASE` (mirror / self-test) and the Unix one `SALFA_BIN_DIR`.
 - **GitHub Release** — `release` job downloads all artifacts, stages the installers, writes
   `SHA256SUMS.txt` (`sha256sum *`), then `gh release create <tag> artifacts/* --generate-notes`

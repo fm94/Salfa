@@ -49,7 +49,7 @@ backend/salfa/
 ├── workflows.py               stages + workflow graphs, plan/status text, topo order
 ├── changes.py, diffutil.py    per-task baselines, diffs, hunks, accept/reject
 ├── review.py                  git review (status, working diff, branch compare, stashes, commits)
-├── update.py                  self-update (git ff, install, build, restart)
+├── update.py                  self-update (git ff / GitHub Releases binary+wheel, install, build, restart)
 ├── presets.py                 provider presets (+ model defaults heuristics)
 ├── util.py                    ids, hashing, token estimates, atomic writes, truncation
 ├── agent/
@@ -101,7 +101,7 @@ packaging/                     PyInstaller entry.py + salfa.spec for standalone 
 | **Learning** | `agent/learning.py` | Reflection prompt, apply/undo learnings | db, memory, skills, auxiliary |
 | **Change tracker** | `changes.py` | Baselines, diffs, hunks, accept/reject | git, db, snapshots |
 | **Review** | `review.py` | Git status/branches/stashes/commits diffs | git |
-| **Update** | `update.py` | Check & apply self-update, restart | git, subprocess |
+| **Update** | `update.py` | Check & apply self-update (git pull / GitHub Releases for binaries+wheels), restart | git, subprocess, GitHub API |
 | **Server** | `server/app.py`, `api.py` | Auth, REST, WebSocket, static SPA | Runtime |
 | **GUI store** | `lib/store.ts` | Client state: tasks, details, pending approvals, websocket events | api, ws |
 | **GUI views** | `tabs/*`, `pages/*` | Chat, Files/editor, Changes, Review, Workflow; Tools/MCP/Agents/Skills/Memory/Settings | store, api |

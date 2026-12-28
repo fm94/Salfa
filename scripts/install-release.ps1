@@ -1,9 +1,21 @@
 # Install the latest standalone Salfa binary for Windows from GitHub Releases.
+#
+# Recommended (never blocked by the execution policy, no "not digitally signed" prompt):
 #   irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
+#   - or download install.cmd from the release and double-click it (runs this script with
+#     -ExecutionPolicy Bypass).
+# If you downloaded install.ps1 yourself and PowerShell refuses to run it
+# ("cannot be loaded ... not digitally signed" / "running scripts is disabled"):
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+#   (or right-click the file -> Properties -> Unblock, then retry).
 #
 # Environment overrides: SALFA_INSTALL_DIR (default %LOCALAPPDATA%\Programs\Salfa),
 # SALFA_DOWNLOAD_BASE (mirror / self-test).
 $ErrorActionPreference = "Stop"
+try {
+  # Windows PowerShell 5.1 can still default to TLS 1.0/1.1; GitHub requires TLS 1.2+.
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {}
 
 $Repo = "fm94/Salfa"
 $Base = if ($env:SALFA_DOWNLOAD_BASE) { $env:SALFA_DOWNLOAD_BASE } else { "https://github.com/$Repo/releases/latest/download" }

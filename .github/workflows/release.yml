@@ -198,6 +198,7 @@ jobs:
         run: |
           cp scripts/install-release.sh artifacts/install.sh
           cp scripts/install-release.ps1 artifacts/install.ps1
+          cp scripts/install-release.cmd artifacts/install.cmd
           chmod +x artifacts/install.sh
 
       - name: Generate SHA256SUMS.txt

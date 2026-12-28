@@ -9,7 +9,7 @@ flowchart LR
     B --> C["GitHub Actions: Release workflow"]
     C --> D["check job<br/>tag = __version__ · backend tests · ruff · wheel + sdist"]
     C --> E["binaries jobs (matrix)<br/>Linux · Windows · macOS arm64"]
-    D --> F["release job<br/>SHA256SUMS.txt + install.sh/install.ps1"]
+    D --> F["release job<br/>SHA256SUMS.txt + install.sh / install.ps1 / install.cmd"]
     E --> F
     F --> G["GitHub Release v0.2.0<br/>release notes + 8 assets"]
     G --> H["users: install.sh / install.ps1<br/>or manual download / pip install wheel"]
@@ -34,7 +34,7 @@ flowchart LR
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
-  | `install.sh`, `install.ps1` | copies of `scripts/install-release.{sh,ps1}` | one-line installers that download the right binary from this release |
+  | `install.sh`, `install.ps1`, `install.cmd` | copies of `scripts/install-release.{sh,ps1,cmd}` | one-line installers that download the right binary from this release (`install.cmd` runs `install.ps1` with `-ExecutionPolicy Bypass`, so downloaded scripts are not blocked) |
   | `SHA256SUMS.txt` | `sha256sum` of every asset | verified by the installers |
 - **Asset names are versionless on purpose** — `releases/latest/download/salfa-linux-x86_64`
   always points at the newest stable release, which is what `install.sh`, `install.ps1` and
@@ -121,7 +121,7 @@ everything.
    `Salfa v0.2.0`, generated notes, and the assets:
    `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-windows-x86_64.exe`,
    `salfa-0.2.0-py3-none-any.whl`, `salfa-0.2.0.tar.gz`, `install.sh`, `install.ps1`,
-   `SHA256SUMS.txt`.
+   `install.cmd`, `SHA256SUMS.txt`.
 
 6. **Smoke test the install paths**
 
@@ -138,7 +138,10 @@ everything.
    curl -fsS http://127.0.0.1:8799/api/health
    ```
 
-   On Windows: `irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex`.
+   On Windows: `irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex`
+   (or download `install.cmd` and double-click it — it bypasses the execution policy for
+   `install.ps1`; a downloaded `install.ps1` run directly needs
+   `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`).
 
 7. **If you need to redo a tag** (only before anyone uses the release — asset URLs stay the
    same for the same tag, and prereleases are ignored by `latest`):
@@ -163,8 +166,10 @@ everything.
     Gatekeeper warns on first launch — the installer clears the quarantine flag
     (`xattr -d com.apple.quarantine`), and manual downloads can do the same.
   - Windows: SmartScreen shows “Windows protected your PC” → *More info → Run anyway*. Signing
-    with an Authenticode certificate (or Azure Trusted Signing) removes it; add
-    `signtool sign` after PyInstaller in `release.yml`.
+    the binaries with an Authenticode certificate (or Azure Trusted Signing) removes it; add
+    `signtool sign` after PyInstaller in `release.yml`. Separately, PowerShell blocks unsigned
+    downloaded scripts — `install.cmd` (ExecutionPolicy Bypass wrapper) stays in the assets so
+    users never need `Unblock-File` or manual policy changes.
 - **Linux arm64** — add a matrix entry (e.g. `ubuntu-24.04-arm`) with asset
   `salfa-linux-arm64` once runners are available; update `scripts/install-release.sh`'s platform
   guard (it currently rejects Linux arm64 with a clear message).

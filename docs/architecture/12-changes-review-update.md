@@ -96,36 +96,60 @@ branch compare selects, stashes, commits; `compare-run` testid).
 
 ## 3. Self-update (`update.py`)
 
-Settings → Update (`update` section): `enabled` (default true), `repo_dir` (empty →
-auto-detect the checkout Salfa runs from: walks up from the package file to a directory with
-.git), `remote` (origin), `branch` (empty = current branch), `install_command` /
-`build_command` (empty = auto), `restart` (default true), `last_update_at` (stamped on success).
+Settings → Update (`update` section): `enabled` (default true), `repository`
+(`fm94/Salfa`, GitHub `<owner>/<repo>` used for release-based updates), `repo_dir`
+(empty → auto-detect the checkout Salfa runs from: walks up from the package file to a
+directory with .git), `remote` (origin), `branch` (empty = current branch),
+`install_command` / `build_command` (empty = auto), `restart` (default true),
+`last_update_at` (stamped on success).
 
-### `check_status(repo, remote="origin", branch="", fetch=True)`
+Every install stays **connected to the repository**: a git checkout tracks its remote branch;
+a standalone binary (`sys.frozen`) or a pip wheel install (no `.git`) tracks the GitHub
+Releases of `repository`. `check_status` returns `mode: "git" | "binary" | "package"` and the
+API/UI pick the matching view.
+
+### Git mode — `check_status(repo, remote="origin", branch="", fetch=True, repository="")`
 
 Runs `git -C <repo> fetch <remote> [branch]` (when fetch), resolves the upstream
 (`<remote>/<branch>` or the configured tracking branch), and reports:
 
 ```
-{available, enabled?, reason: ok | update_available | up_to_date | dirty | ahead | no_upstream | fetch_failed | not_a_repo,
- behind, ahead, dirty: bool, dirty_files: [..], can_update,
+{mode: "git", repository, repo_url, available, reason: ok | update_available | up_to_date | dirty | ahead |
+ no_remote | no_branch | fetch_failed, behind, ahead, dirty: bool, dirty_files: [..], can_update,
  sha: <HEAD short>, remote_sha: <upstream short>, branch, upstream, remote, repo, error?, checked_at}
 ```
-
-Standalone binary releases (`sys.frozen`, PyInstaller) are not git checkouts:
-`check_status` reports `reason: "binary_install"` with a message pointing at the GitHub
-Releases page and `apply_update` refuses for the same reason (the Update page simply shows
-that error). Updating a binary install means replacing the executable / re-running the
-installer — `SALFA_HOME` data is untouched. `is_frozen()` also switches `spawn_restart` to
-launch the executable itself instead of `sys.executable -c`.
 
 Guards for `can_update`: clean tree, `behind > 0`, `ahead == 0` (fast-forward only),
 upstream known.
 
-### `apply_update(repo, cfg, fetch=True, run_install=True, run_build=True)`
+### Release mode — `check_release_status(mode="binary"|"package", repository, fetch=True)`
+
+Calls `GET https://api.github.com/repos/<repository>/releases/latest` (cached per repo for
+`RELEASE_CACHE_TTL` = 120 s so `fetch=False` / apply-time checks do not re-hit GitHub) and
+reports the same status shape plus release fields:
+
+```
+{mode, repository, repo_url, version (__version__), latest_version, latest_tag, release_url,
+ published_at, release_notes, asset, asset_url, asset_kind, sha256_url, executable,
+ behind (1 if newer), can_update, reason: not_checked | up_to_date | update_available |
+ unsupported_platform | fetch_failed, error?, checked_at}
+```
+
+- `asset` for `binary` = `release_asset_for_platform()` (`salfa-windows-x86_64.exe`,
+  `salfa-linux-x86_64` on x86_64, `salfa-macos-arm64` on Apple Silicon; empty elsewhere);
+  for `package` = `salfa-<latest_version>-py3-none-any.whl`.
+- Version comparison is semver-ish (`_version_key`: numeric triple, stable > prerelease).
+- Up to date when `latest <= __version__`; a missing asset for a newer release yields
+  `unsupported_platform` with a pointer to the wheel/source install.
+- Metadata (package name, installer scripts) stays server-side; credentials are never stored.
+
+### `apply_update(repo, cfg, fetch=True, run_install=True, run_build=True, repository="")`
 
 Returns `{ok, error, status, before, after, steps: [{name, ok, output(≤ tail 4000)}, …]}`.
-Never touches a dirty tree, never creates merge commits:
+Routes by install kind: a directory with `.git` → git path below; `sys.frozen` →
+`apply_release_update`; otherwise → `apply_package_update`.
+
+Git path — never touches a dirty tree, never creates merge commits:
 
 1. `check_status` — refuses if not available / fetch failed / **dirty** (“The working tree has
    uncommitted changes…”) / already up to date / `ahead > 0` (“fast-forward is not possible”).
@@ -143,29 +167,60 @@ Never touches a dirty tree, never creates merge commits:
 5. Final `check_status(fetch=False)` → `after` commit; on success `update.last_update_at` is
    stamped by the API layer.
 
+Binary path (`apply_release_update`):
+
+1. `check_release_status(mode="binary", fetch=True)`; refuses on fetch failure / up to date /
+   missing platform asset.
+2. Stream the asset into a staging file **next to the installed executable**
+   (`.<exe>.new-<ts>`, so the final `os.replace` is atomic on the same filesystem).
+3. Download `SHA256SUMS.txt` and verify the SHA-256 (mismatch → abort, nothing replaced).
+4. Replace the executable: `os.replace(staging, exe)`. If the OS refuses (Windows locks a
+   running executable), rename the old file to `<exe>.old-<ts>` first, move the new one in,
+   restore the backup if that fails; stale `.old-*` backups are pruned on the next update.
+   Read-only locations (e.g. an AppImage mount) fail with the release URL + manual
+   instructions.
+5. Return `before = __version__`, `after = latest_version`; the API restarts the server so the
+   new binary serves the next request.
+
+Package path (`apply_package_update`): same download + SHA-256 verification in a temp dir,
+then `[sys.executable, "-m", "pip", "install", "-q", "--upgrade", <wheel>]` (step
+`pip install --upgrade <wheel>`), temp dir removed afterwards.
+
 ### Restart (`spawn_restart(home, host, port)`)
 
 The API handler (`POST /api/update/apply {restart}`) runs `apply_update` in a thread; if it
-succeeded and `restart` is allowed (`update.restart` and the request flag), it schedules
-`spawn_restart` **after** the HTTP response: a detached launcher
-(`python -c "import subprocess, sys, time; time.sleep(1.5); subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL)"`
-with `cmd = [sys.executable, "-m", "salfa", "serve", "--host", host, "--port", port, "--home",
-home, "--no-open"]`, `start_new_session=True`, stdout/stderr appended to
-`<home>/logs/restart.log`), then the current process exits (`os._exit` after a short delay so
-uvicorn releases the port). The host/port are the ones the server was started with
+succeeded and `restart` is allowed (`update.restart` and the request flag) it schedules
+`spawn_restart`: a detached process (`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` on Windows,
+`start_new_session=True` on POSIX) running either the frozen binary directly or
+`[sys.executable, "-m", "salfa", "serve", "--host", host, "--port", port, "--home", home,
+"--no-open"]`, with `SALFA_RESTART_DELAY=2.0` and stdout/stderr appended to
+`<home>/logs/restart.log`. `cli.main()` sleeps for `SALFA_RESTART_DELAY` seconds before doing
+anything, so the fresh process (binary included — no Python launcher) waits for the old server
+to exit; the current process is signalled (`SIGTERM`) 0.8 s after the HTTP response so uvicorn
+releases the port. The host/port are the ones the server was started with
 (`rt.serve_host_port`, remembered in `cmd_serve`). The GUI reconnects automatically; the
 response carries `restarting: true` and a `restart_note`.
 
+**Desktop app (`SALFA_DESKTOP=1`)**: the Electron shell owns the server child process, so the
+API installs the update but does **not** restart/kill the backend — `restart_note` tells the
+user to restart the Salfa app, which then launches the new binary.
+
 Tests (`test_update.py`) build scratch git repositories (`origin` bare + clones) and run
 `check_status`/`apply_update` with `run_install=False/run_build=False` or trivial custom
-commands, asserting the step list and the resulting HEAD.
+commands; release tests monkeypatch `_http_get_json` / `_download_asset` / `_http_get_text` /
+`_run` to cover up-to-date, update-available, unsupported-platform, fetch failure, binary
+replacement, checksum mismatch, pip upgrade and the desktop restart note.
 
 ## 4. Related GUI pieces
 
 - `FilesTab` diff mode and `DiffView` show the same unified diffs for files changed by a task.
 - `ApprovalCard` renders `write_file`/`edit_file` previews (diffs computed in
   `Runtime.build_preview`, not via `changes.py`).
-- Settings → Update card: status badges, dirty file list, commits-to-pull list
-  (`behind`), **Apply update** with the step result table, restart note.
+- Settings → Update (`frontend/src/pages/settings/UpdateSection.tsx`): git mode shows commit
+  badges, dirty files, commits-to-pull list and step results; release mode shows the connected
+  repository, current version, latest release tag, platform asset and release notes, and
+  auto-checks GitHub Releases on open. Both share the apply result table, restart note and
+  update-settings card (release mode swaps the git remote/branch/custom-command fields for
+  `repository` + the read-only `GitHub Releases · latest` channel).
 
 Next: [Development guide →](13-development.md)

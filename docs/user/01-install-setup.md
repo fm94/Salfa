@@ -44,15 +44,25 @@ irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
 salfa serve
 ```
 
+PowerShell blocks unsigned downloaded scripts by default. `irm … | iex` above is not affected;
+if you downloaded `install.ps1` and see “not digitally signed” / “running scripts is disabled”,
+run it with the policy bypassed once, or use the `install.cmd` wrapper from the release:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 Manual download: `chmod +x salfa-<platform>` and run `./salfa-<platform> serve`. On macOS,
 if Gatekeeper says the unsigned binary “cannot be opened”, clear the quarantine flag once:
 `xattr -d com.apple.quarantine salfa-macos-arm64` (the installer does this for you). Windows
 SmartScreen may ask you to confirm *More info → Run anyway* (the binary is unsigned).
 
 The binary needs no Python, Node or npm; it stores its data in `~/.salfa` like every other
-install, so updating — re-running the installer or replacing the binary — keeps tasks,
-settings, memory and skills. **Settings → Update** self-update only applies to git checkouts;
-a binary install tells you to download the newest release instead.
+install, so updating — Settings → Update, or re-running the installer — keeps tasks,
+settings, memory and skills. **Settings → Update** is connected to the GitHub repository for
+every install type: a standalone binary checks the latest release, verifies
+`SHA256SUMS.txt`, replaces itself in place and restarts the backend; a wheel install upgrades
+the wheel with pip; a git checkout pulls and rebuilds.
 
 ### Option B — Python wheel (needs Python 3.11+)
 

@@ -80,18 +80,31 @@ curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | s
 ```
 
 ```powershell
-# Windows (PowerShell)
+# Windows (PowerShell) — installs to %LOCALAPPDATA%\Programs\Salfa\salfa.exe and adds it to PATH
 irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
 salfa serve
 ```
+
+If you downloaded `install.ps1` and PowerShell refuses to run it (“not digitally signed” /
+“running scripts is disabled on this system”), bypass the execution policy for that one run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+or download `install.cmd` from the release and double-click it (a thin wrapper that runs the
+same script with `-ExecutionPolicy Bypass`).
 
 Manual alternative: download `salfa-linux-x86_64`, `salfa-macos-arm64`
 or `salfa-windows-x86_64.exe` from the latest release, make it executable (`chmod +x salfa-*`
 on Linux/macOS; on macOS also `xattr -d com.apple.quarantine salfa-*` if Gatekeeper blocks
 the unsigned binary) and run `./salfa-… serve`. (Intel Macs: use the wheel or the source
 install — the prebuilt macOS binary is for Apple Silicon.) The binary bundles the backend, the web UI and
-Python — your data lives in `~/.salfa` and survives updates. **Updating:** re-run the installer
-(or download the new binary); Settings → Update self-update is for git checkouts only.
+Python — your data lives in `~/.salfa` and survives updates. **Updating:** Settings → Update
+is connected to the GitHub repository for every install type: a standalone binary checks the
+latest release, verifies `SHA256SUMS.txt`, replaces itself in place and restarts (desktop app
+asks you to restart it); a git checkout pulls and rebuilds; a pip wheel install upgrades the
+wheel. Re-running the installer also works.
 
 The **Python wheel** (`salfa-<version>-py3-none-any.whl`, also on the Releases page) is a
 pure-Python alternative that bundles the UI: `pip install salfa-0.1.0-py3-none-any.whl && salfa serve`

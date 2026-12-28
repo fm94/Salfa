@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import webbrowser
 from pathlib import Path
 
@@ -375,8 +376,24 @@ def reconfigure_stdio(streams=None) -> None:
             pass
 
 
+def _apply_restart_delay() -> None:
+    """Honour ``SALFA_RESTART_DELAY`` (seconds) set by the self-updater on the fresh process.
+
+    Waiting a moment lets the old server release its port before the new one binds — this
+    also works for the frozen binary, which has no Python launcher process.
+    """
+    raw = (os.environ.pop("SALFA_RESTART_DELAY", "") or "").strip()
+    if not raw:
+        return
+    try:
+        time.sleep(max(0.0, min(float(raw), 30.0)))
+    except ValueError:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     reconfigure_stdio()
+    _apply_restart_delay()
     args_list = list(sys.argv[1:] if argv is None else argv)
     # internal entry point for web.py's disposable ddgs worker (frozen binary re-enters itself
     # with this command instead of `-m salfa.web_worker`); kept out of the visible --help

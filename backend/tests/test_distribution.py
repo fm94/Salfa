@@ -4,6 +4,7 @@ binary-install self-update message, and the web-worker JSON protocol."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -69,16 +70,25 @@ def test_web_worker_protocol_over_stdin_stdout():
 
 
 def test_update_reports_binary_install_when_frozen(monkeypatch):
+    # Frozen binary without a checkout: still connected to the GitHub repository (Releases).
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    update_mod._RELEASE_CACHE.clear()
     st = update_mod.check_status(None, fetch=False)
-    assert st["available"] is False and st["reason"] == "binary_install"
-    assert "releases" in st["error"] and "binary" in st["error"]
-    assert update_mod.is_frozen() is True
-    res = update_mod.apply_update(None, {})
-    assert res["ok"] is False
-    assert res["status"]["reason"] == "binary_install"
-    assert "releases" in res["error"]
-    assert res["steps"] == []
+    assert st["available"] is True and st["mode"] == "binary"
+    assert st["repository"] == "fm94/Salfa" and st["reason"] == "not_checked"
+    assert st["version"] == cli.__version__ and st["can_update"] is False
+    assert st["branch"] == "releases" and st["asset"]
+
+
+def test_cli_restart_delay_waits_and_clears_env(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setenv("SALFA_RESTART_DELAY", "1.5")
+    monkeypatch.setattr(cli.time, "sleep", lambda s: sleeps.append(s))
+    cli._apply_restart_delay()
+    assert sleeps == [1.5] and "SALFA_RESTART_DELAY" not in os.environ
+    monkeypatch.setenv("SALFA_RESTART_DELAY", "bogus")
+    cli._apply_restart_delay()  # never raises on a bad value
+    assert len(sleeps) == 1
 
 
 def test_cli_reconfigures_stdio_for_utf8():
@@ -117,8 +127,21 @@ def test_no_windows_reserved_file_names_in_repo():
     assert not bad, f"tracked paths use Windows reserved device names: {bad}"
 
 
+def test_windows_installer_has_bypass_wrapper():
+    root = Path(__file__).resolve().parents[2]
+    cmd = (root / "scripts" / "install-release.cmd").read_text(encoding="utf-8")
+    ps1 = (root / "scripts" / "install-release.ps1").read_text(encoding="utf-8")
+    assert "-ExecutionPolicy Bypass" in cmd and "install.ps1" in cmd
+    assert "ExecutionPolicy Bypass" in ps1  # documented usage for downloaded install.ps1
+    assert "[Net.SecurityProtocolType]::Tls12" in cmd and "[Net.SecurityProtocolType]::Tls12" in ps1
+
+
 def test_update_from_source_still_reports_no_repo(monkeypatch):
+    # A non-frozen install without a checkout (e.g. pip wheel) also checks GitHub Releases.
     monkeypatch.delattr(sys, "frozen", raising=False)
+    update_mod._RELEASE_CACHE.clear()
     st = update_mod.check_status(None, fetch=False)
-    assert st["reason"] == "no_repo" and "git checkout" in st["error"]
+    assert st["available"] is True and st["mode"] == "package"
+    assert st["repository"] == "fm94/Salfa" and st["reason"] == "not_checked"
+    assert st["asset_kind"] == "wheel" and st["can_update"] is False
     assert update_mod.is_frozen() is False

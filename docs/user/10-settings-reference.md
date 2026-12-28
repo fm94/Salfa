@@ -191,15 +191,21 @@ compaction summary and error/retry cards are visible in every mode.
 
 ## Update
 
-- **Update Salfa** — status card: current commit, branch, how many commits behind the remote,
-  whether the tree is dirty (blocks the update), *Check* and *Apply update* buttons, and the
-  step-by-step result (git merge → install → build → restart). See
-  [Install & first task](01-install-setup.md#updating-salfa).
-- **Update settings** — `update.enabled`, `update.repo_dir` (empty = auto-detect the checkout
-  Salfa runs from), `update.remote` (origin), `update.branch` (empty = current), `update.
-  install_command` (empty = auto: editable install of `backend/`), `update.build_command`
-  (empty = auto: `npm install && npm run build` in `frontend/`), `update.restart` (restart the
-  server after a successful update).
+- **Update Salfa** — always connected to the repository. Git checkouts show the current commit,
+  branch, commits behind the remote and dirty state (which blocks the update); standalone
+  binaries and pip wheel installs show the connected GitHub repository, current version, the
+  latest release tag, the platform asset (`salfa-windows-x86_64.exe`, …) and the release
+  notes. *Check for updates* refreshes from GitHub; *Update* downloads the release asset,
+  verifies its SHA-256 and replaces the binary / runs `pip install --upgrade`, then restarts
+  the server (desktop app: asks you to restart the app instead). The step-by-step result table
+  lists download, checksum verification, replacement and restart.
+- **Update settings** — `update.enabled`, `update.repository` (GitHub `<owner>/<repo>` for
+  release-based updates, default `fm94/Salfa`), and for git checkouts `update.repo_dir`
+  (empty = auto-detect the checkout Salfa runs from), `update.remote` (origin), `update.branch`
+  (empty = current), `update.install_command` (empty = auto: editable install of `backend/`),
+  `update.build_command` (empty = auto: `npm install && npm run build` in `frontend/`),
+  `update.restart` (restart the server after a successful update). Release installs show the
+  repository + a read-only `GitHub Releases · latest` channel instead of the git fields.
 
 ## About
 

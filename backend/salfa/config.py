@@ -243,9 +243,10 @@ class ServerSettings(_Model):
 
 
 class UpdateSettings(_Model):
-    """Self-update from a git checkout (Settings → Update)."""
+    """Self-update: git pull for checkouts, GitHub Releases for binaries / wheel installs."""
 
     enabled: bool = True
+    repository: str = "fm94/Salfa"  # GitHub <owner>/<repo> used for release-based updates
     repo_dir: str = ""  # empty = auto-detect the checkout Salfa is running from
     remote: str = "origin"
     branch: str = ""  # empty = current branch

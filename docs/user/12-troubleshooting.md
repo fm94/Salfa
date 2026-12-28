@@ -24,12 +24,19 @@ database, config, frontend build, token and reports readable answers.
   one-liner does this). On Windows, SmartScreen’s *“Windows protected your PC”* →
   **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not found`, your distro is older
   than Ubuntu 22.04 / Debian 12 — use the wheel or build from source.
-- **“Salfa is running as a standalone binary” on Settings → Update** — expected: self-update
-  needs a git checkout. Download the newest release (or re-run the installer); `~/.salfa`
-  stays intact.
+- **Settings → Update can’t reach GitHub Releases** — check that the machine can reach
+  `api.github.com` and `github.com` (proxy/VPN); the panel shows the exact HTTP error. The
+  repository can be changed in Settings → Update (`update.repository`) for forks. A binary in
+  a read-only location (e.g. a mounted AppImage) cannot replace itself — download the new
+  asset or re-run the installer; `~/.salfa` stays intact.
 - **`install.sh` fails with “checksum verification failed”** — the download was truncated or a
   proxy altered it. Re-run; if it persists, download the asset and `SHA256SUMS.txt` manually
   from the Releases page and verify with `sha256sum -c`.
+- **PowerShell refuses `.\install.ps1` (“not digitally signed” / “running scripts is disabled”)** —
+  Windows blocks unsigned downloaded scripts by default. Use the one-liner (`irm … | iex`), the
+  `install.cmd` wrapper from the release, or run the downloaded file once with
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` (or
+  `Unblock-File .\install.ps1` after checking its Properties).
 - **Binary download blocked (corporate proxy)** — mirror the release assets and point the
   installer at the mirror: `SALFA_DOWNLOAD_BASE=https://mirror.example/salfa/… sh install.sh`.
 

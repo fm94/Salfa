@@ -197,11 +197,14 @@ def _update_repo(rt):
 async def update_status(request: Request, fetch: bool = True) -> dict[str, Any]:
     rt = rt_of(request)
     cfg = rt.sm.settings.update
-    res = await asyncio.to_thread(update_mod.check_status, _update_repo(rt), remote=cfg.remote, branch=cfg.branch, fetch=fetch)
+    res = await asyncio.to_thread(
+        update_mod.check_status, _update_repo(rt), remote=cfg.remote, branch=cfg.branch, fetch=fetch,
+        repository=cfg.repository,
+    )
     res["enabled"] = cfg.enabled
     res["auto_restart"] = cfg.restart
     res["last_update_at"] = cfg.last_update_at
-    res["settings"] = {"remote": cfg.remote, "branch": cfg.branch}
+    res["settings"] = {"remote": cfg.remote, "branch": cfg.branch, "repository": cfg.repository}
     return res
 
 
@@ -211,21 +214,26 @@ async def update_apply(request: Request, body: dict = Body(default={})) -> dict[
     cfg = rt.sm.settings.update
     if not cfg.enabled:
         raise _bad("Self-update is disabled (Settings → Update).")
-    res = await asyncio.to_thread(update_mod.apply_update, _update_repo(rt), cfg)
+    res = await asyncio.to_thread(update_mod.apply_update, _update_repo(rt), cfg, repository=cfg.repository)
     if res.get("ok"):
         rt.sm.patch({"update": {"last_update_at": now()}})
     res["restarting"] = False
     if res.get("ok") and cfg.restart and body.get("restart", True):
-        host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
-        try:
-            update_mod.spawn_restart(str(rt.paths.home), str(host), int(port))
-            res["restarting"] = True
-            # Give the HTTP response time to flush, then shut down gracefully; the detached
-            # launcher starts a fresh `salfa serve` on the same host/port ~1.5 s later.
-            asyncio.get_running_loop().call_later(0.8, lambda: os.kill(os.getpid(), signal.SIGTERM))
-            res["restart_note"] = f"Restarting on {host}:{port} — the page reconnects automatically."
-        except Exception as exc:  # noqa: BLE001
-            res["restart_error"] = str(exc)
+        if os.environ.get("SALFA_DESKTOP") == "1":
+            # The desktop app owns the server child process — restarting it here would leave
+            # the window without a backend. The new binary is used on the next app launch.
+            res["restart_note"] = "Update installed — restart the Salfa app to use the new version."
+        else:
+            host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
+            try:
+                update_mod.spawn_restart(str(rt.paths.home), str(host), int(port))
+                res["restarting"] = True
+                # Give the HTTP response time to flush, then shut down gracefully; the detached
+                # launcher starts a fresh `salfa serve` on the same host/port ~2 s later.
+                asyncio.get_running_loop().call_later(0.8, lambda: os.kill(os.getpid(), signal.SIGTERM))
+                res["restart_note"] = f"Restarting on {host}:{port} — the page reconnects automatically."
+            except Exception as exc:  # noqa: BLE001
+                res["restart_error"] = str(exc)
     return res
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 from pathlib import Path
 
@@ -54,14 +55,17 @@ def test_check_status_up_to_date(update_env):
     assert st["branch"] == "main" and st["upstream"] == "origin/main" and len(st["sha"]) == 12
 
 
-def test_status_not_a_repo_and_missing_remote(update_env, tmp_path: Path):
+def test_status_not_a_repo_and_missing_remote(update_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Not a git checkout -> connected through GitHub Releases (package mode when not frozen).
+    monkeypatch.setattr(update_mod, "is_frozen", lambda: False)
+    update_mod._RELEASE_CACHE.clear()
     st = update_mod.check_status(tmp_path, fetch=False)
-    assert st["available"] is False and st["reason"] == "no_repo"
-    st = update_mod.check_status(tmp_path, fetch=False)
-    assert "git checkout" in st["error"]
+    assert st["available"] is True and st["mode"] == "package" and st["reason"] == "not_checked"
+    assert st["repository"] == "fm94/Salfa"
     _tmp, _origin, work, _other = update_env
     st = update_mod.check_status(work, remote="nope", fetch=False)
     assert st["available"] is True and st["reason"] == "no_remote" and "nope" in st["error"]
+    assert st["mode"] == "git"
 
 
 def test_check_and_apply_update(update_env):
@@ -172,6 +176,181 @@ async def test_api_update_status_and_apply(home: Path, update_env, monkeypatch: 
 
         r = await c.get("/api/update/status", headers=H)
         assert r.json()["behind"] == 0 and r.json()["can_update"] is False
+
+
+@pytest.fixture(autouse=True)
+def _clear_release_cache():
+    update_mod._RELEASE_CACHE.clear()
+    yield
+    update_mod._RELEASE_CACHE.clear()
+
+
+def _release_payload(tag: str, assets: dict[str, str]) -> dict:
+    return {
+        "tag_name": tag,
+        "html_url": f"https://github.com/fm94/Salfa/releases/tag/{tag}",
+        "published_at": "2026-12-28T00:00:00Z",
+        "body": "Release notes body",
+        "assets": [
+            {"name": name, "browser_download_url": url, "size": 1234}
+            for name, url in assets.items()
+        ],
+    }
+
+
+def _platform_asset() -> str:
+    return update_mod.release_asset_for_platform() or "salfa-linux-x86_64"
+
+
+def _fake_release(monkeypatch: pytest.MonkeyPatch, tag: str, asset: str, content: bytes, *, sums_ok: bool = True) -> None:
+    payload = _release_payload(tag, {asset: f"https://dl/{asset}", "SHA256SUMS.txt": "https://dl/SHA256SUMS.txt"})
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: payload)
+
+    def fake_download(url, dest, timeout=300.0):
+        dest.write_bytes(content)
+        return len(content), hashlib.sha256(content).hexdigest()
+
+    monkeypatch.setattr(update_mod, "_download_asset", fake_download)
+    want = hashlib.sha256(content).hexdigest() if sums_ok else "0" * 64
+    monkeypatch.setattr(update_mod, "_http_get_text", lambda url, timeout=20.0: f"{want}  {asset}\n")
+
+
+def test_release_status_binary_and_package(monkeypatch: pytest.MonkeyPatch):
+    asset = _platform_asset()
+    wheel = "salfa-9.9.9-py3-none-any.whl"
+    assets = {asset: f"https://dl/{asset}", wheel: f"https://dl/{wheel}", "SHA256SUMS.txt": "https://dl/SHA256SUMS.txt"}
+    payload = _release_payload("v9.9.9", assets)
+    calls: list[str] = []
+
+    def fake_json(url, timeout=20.0):
+        calls.append(url)
+        return payload
+
+    monkeypatch.setattr(update_mod, "_http_get_json", fake_json)
+    st = update_mod.check_release_status(mode="binary", repository="fm94/Salfa", fetch=True)
+    assert st["reason"] == "update_available" and st["can_update"] is True and st["behind"] == 1
+    assert st["latest_version"] == "9.9.9" and st["latest_tag"] == "v9.9.9"
+    assert st["asset"] == asset and st["asset_url"].endswith(asset) and st["sha256_url"].endswith("SHA256SUMS.txt")
+    assert calls and "api.github.com/repos/fm94/Salfa/releases/latest" in calls[0]
+    assert st["repository"] == "fm94/Salfa" and st["mode"] == "binary"
+    # cached fetch=False does not hit the network
+    st2 = update_mod.check_release_status(mode="binary", repository="fm94/Salfa", fetch=False)
+    assert st2["latest_version"] == "9.9.9" and len(calls) == 1
+    # package mode picks the wheel
+    update_mod._RELEASE_CACHE.clear()
+    stp = update_mod.check_release_status(mode="package", repository="fm94/Salfa", fetch=True)
+    assert stp["asset"] == wheel and stp["asset_kind"] == "wheel" and stp["reason"] == "update_available"
+    # up to date when the release tag equals the running version
+    update_mod._RELEASE_CACHE.clear()
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: _release_payload("v0.1.0", assets))
+    stu = update_mod.check_release_status(mode="binary", fetch=True)
+    assert stu["reason"] == "up_to_date" and stu["can_update"] is False and stu["behind"] == 0
+    # missing platform asset
+    update_mod._RELEASE_CACHE.clear()
+    monkeypatch.setattr(
+        update_mod, "_http_get_json",
+        lambda url, timeout=20.0: _release_payload("v9.9.9", {"SHA256SUMS.txt": "https://dl/SHA256SUMS.txt"}),
+    )
+    stm = update_mod.check_release_status(mode="binary", fetch=True)
+    assert stm["reason"] == "unsupported_platform" and stm["can_update"] is False and "no" in stm["error"]
+
+
+def test_release_status_fetch_failure(monkeypatch: pytest.MonkeyPatch):
+    def boom(url, timeout=20.0):
+        raise update_mod.UpdateHttpError("GitHub API returned HTTP 403 — rate limit")
+
+    monkeypatch.setattr(update_mod, "_http_get_json", boom)
+    st = update_mod.check_release_status(mode="binary", fetch=True)
+    assert st["available"] is True and st["reason"] == "fetch_failed" and "403" in st["error"]
+    assert st["can_update"] is False and st["repository"] == "fm94/Salfa"
+
+
+def test_apply_release_update_replaces_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    asset = _platform_asset()
+    exe = tmp_path / asset
+    exe.write_bytes(b"old-binary")
+    new_bytes = b"new-binary-v9"
+    _fake_release(monkeypatch, "v9.9.9", asset, new_bytes)
+    res = update_mod.apply_release_update(repository="fm94/Salfa", exe_path=str(exe))
+    assert res["ok"] is True, res
+    assert res["before"] == update_mod.__version__ and res["after"] == "9.9.9"
+    names = [s["name"] for s in res["steps"]]
+    assert any(n.startswith("download ") for n in names)
+    assert any(n.startswith("verify SHA-256") for n in names)
+    assert any(n.startswith("replace ") for n in names)
+    assert exe.read_bytes() == new_bytes
+    assert not list(tmp_path.glob(f".{asset}.new-*"))
+    assert exe.stat().st_mode & 0o111
+
+
+def test_apply_release_update_rejects_bad_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    asset = _platform_asset()
+    exe = tmp_path / asset
+    exe.write_bytes(b"old-binary")
+    _fake_release(monkeypatch, "v9.9.9", asset, b"tampered", sums_ok=False)
+    res = update_mod.apply_release_update(exe_path=str(exe))
+    assert res["ok"] is False and "Checksum" in res["error"]
+    assert exe.read_bytes() == b"old-binary"
+    assert not list(tmp_path.glob(f".{asset}.new-*"))
+
+
+def test_apply_package_update_runs_pip(monkeypatch: pytest.MonkeyPatch):
+    wheel = "salfa-9.9.9-py3-none-any.whl"
+    content = b"wheel-bytes"
+    payload = _release_payload("v9.9.9", {wheel: f"https://dl/{wheel}", "SHA256SUMS.txt": "https://dl/SHA256SUMS.txt"})
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: payload)
+
+    def fake_download(url, dest, timeout=300.0):
+        dest.write_bytes(content)
+        return len(content), hashlib.sha256(content).hexdigest()
+
+    monkeypatch.setattr(update_mod, "_download_asset", fake_download)
+    monkeypatch.setattr(
+        update_mod, "_http_get_text",
+        lambda url, timeout=20.0: f"{hashlib.sha256(content).hexdigest()}  {wheel}\n",
+    )
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        cmds.append(list(cmd))
+        return 0, "Successfully installed salfa-9.9.9"
+
+    monkeypatch.setattr(update_mod, "_run", fake_run)
+    res = update_mod.apply_package_update(repository="fm94/Salfa")
+    assert res["ok"] is True and res["after"] == "9.9.9" and res["before"] == update_mod.__version__
+    assert [s["name"] for s in res["steps"]][-1].startswith("pip install")
+    flat = " ".join(cmds[0])
+    assert "-m pip install" in flat and "--upgrade" in flat and wheel in flat
+
+
+async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(update_mod, "is_frozen", lambda: True)
+    monkeypatch.setattr(update_mod, "locate_repo", lambda configured="": None)
+    asset = _platform_asset()
+    payload = _release_payload("v9.9.9", {asset: f"https://dl/{asset}", "SHA256SUMS.txt": "https://dl/SHA256SUMS.txt"})
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: payload)
+    rt = mock_runtime(home)
+    async with make_client(rt) as c:
+        r = await c.get("/api/update/status?fetch=true", headers=H)
+        data = r.json()
+        assert r.status_code == 200 and data["available"] is True and data["mode"] == "binary"
+        assert data["repository"] == "fm94/Salfa" and data["latest_version"] == "9.9.9"
+        assert data["can_update"] is True and data["settings"]["repository"] == "fm94/Salfa"
+        assert data["branch"] == "releases"
+
+    # desktop app: apply succeeds but does not kill the backend the window depends on
+    monkeypatch.setenv("SALFA_DESKTOP", "1")
+
+    def fake_apply(repo, cfg, *, repository="", **kw):
+        st = update_mod.check_release_status(mode="binary", repository=repository, fetch=False)
+        return {"ok": True, "error": "", "status": st, "before": "0.1.0", "after": "9.9.9", "steps": []}
+
+    monkeypatch.setattr(update_mod, "apply_update", fake_apply)
+    async with make_client(rt) as c:
+        r = await c.post("/api/update/apply", headers=H, json={"restart": True})
+        res = r.json()
+        assert r.status_code == 200 and res["ok"] is True and res["restarting"] is False
+        assert "restart the Salfa app" in res["restart_note"]
 
 
 async def test_api_update_disabled(home: Path, update_env, monkeypatch: pytest.MonkeyPatch):
