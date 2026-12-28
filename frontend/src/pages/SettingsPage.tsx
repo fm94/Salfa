@@ -663,11 +663,11 @@ function AppearanceSection() {
     <>
       <SectionCard
         title="Chat transcript"
-        description="How much of the agent's working process the Chat tab shows. Your messages, final answers, approvals, questions and error cards are always visible — this only changes what happens to intermediate steps (thinking blocks and tool calls)."
+        description="How much of the agent's working process the Chat tab shows. Your messages, final answers, approvals, questions and error cards are always visible — each turn collapses its intermediate work into one collapsible thinking section between your question and the answer."
       >
         <Field
           label="Detail level"
-          hint="Everything: every assistant step with its thinking block and tool cards, like a full activity log. Answers + thinking: collapsed thinking blocks stay, but tool-driving steps without text or thoughts collapse into a single “N steps hidden” marker. Answers only: also hides thinking — just the conversation and final answers."
+          hint="Everything: the thinking section holds every round with its reasoning, intermediate text and its tool cards (expand it to inspect calls and output). Answers + thinking: the thinking section holds only the reasoning of all rounds, tool cards are summarised as a tool-name line. Answers only: hides the thinking section entirely — just the conversation and final answers."
         >
           <Segmented
             size="md"
@@ -720,6 +720,9 @@ function AppearanceSection() {
               </button>
             );
           })}
+        </div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 12, lineHeight: 1.55 }} data-testid="status-cost-help">
+          <b>Session cost</b> is provider-reported when the API returns the cost of each request (GitHub Copilot&apos;s copilot_usage.total_nano_aiu, gateways with usage.cost / total_cost); otherwise it is estimated from the model&apos;s pricing in Settings → Providers, or from the provider&apos;s model catalog (models.dev: CommandCode pricing and Copilot fallback, refreshed daily). “—” means the cost is unknown.
         </div>
       </SectionCard>
     </>

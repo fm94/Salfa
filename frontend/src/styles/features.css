@@ -395,20 +395,6 @@
 }
 .file-tab__close:hover { background: var(--hover, rgba(148, 163, 184, .18)); color: var(--text); }
 
-/* ------------------------------------------------------------ chat: collapsed steps marker */
-
-.steps-hidden {
-  display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;
-  margin: 0 0 2px 34px; padding: 3px 9px; border-radius: 999px;
-  font-size: 11px; color: var(--text-3); background: var(--panel); border: 1px dashed var(--border);
-  cursor: default; max-width: calc(100% - 44px);
-}
-.steps-hidden span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 860px) {
-  .file-tab { max-width: 170px; }
-  .steps-hidden { margin-left: 0; }
-}
-
 /* ------------------------------------------------------------ phone home (task list) */
 
 .home {

@@ -341,6 +341,8 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
   // the session cost is shown in the status bar (from provider-reported cost or model pricing)
   await expect(page.getByTestId('sb-cost')).toBeVisible();
   await expect(page.getByTestId('sb-cost')).toContainText('$');
+  // the session cost carries no long tooltip itself — the explanation lives in Settings
+  await expect(page.getByTestId('sb-cost')).not.toHaveAttribute('title', /Session cost/);
   // per-answer meta no longer repeats the cache percentage (the status bar has the cache info)
   await expect(page.locator('.msg__assistant-meta').last()).not.toContainText('cache');
   // status bar cache-state flag: cold after the first (uncached) answer …
@@ -351,6 +353,26 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
   await expect(page.locator('.chat__inner')).toContainText('Mock reply: tell me more');
   await expect(page.getByTestId('sb-cache-state')).toHaveAttribute('data-state', 'hot');
   await expect(page.getByTestId('sb-cache-state')).toContainText('cache hot');
+});
+
+test('quick chat header gives the title the remaining horizontal space (long titles fit)', async ({ page }) => {
+  await boot(page);
+  await page.getByTestId('quick-chat').click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  await send(page, 'plan a weekend trip to the mountains with three friends and a dog and list what to pack');
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply:');
+  await expect(page.getByTestId('task-title')).toContainText('Mock: plan a weekend trip to the mountains');
+  const sizes = await page.evaluate(() => {
+    const title = document.querySelector('[data-testid="task-title"]') as HTMLElement;
+    const block = document.querySelector('.tv__titleblock') as HTMLElement;
+    const controls = document.querySelector('.tv__controls') as HTMLElement;
+    return { titleClient: title.clientWidth, titleScroll: title.scrollWidth, block: block.clientWidth, controls: controls.clientWidth };
+  });
+  // the title block takes the leftover header width instead of hugging its text and being
+  // squeezed by the model/effort controls
+  expect(sizes.block).toBeGreaterThan(sizes.controls);
+  expect(sizes.block).toBeGreaterThan(300);
+  expect(sizes.titleScroll).toBeLessThanOrEqual(sizes.titleClient + 1);
 });
 
 test('context injection settings can be toggled and persisted', async ({ page }) => {
@@ -632,34 +654,39 @@ test('assistant replies stream progressively and thinking is collapsed until exp
   const finVals = finSamples.filter((n) => n >= 0);
   expect(new Set(finVals).size).toBeGreaterThanOrEqual(3);
 
-  const rb = last.getByTestId('reasoning-block');
-  await expect(rb).toHaveAttribute('data-open', '0');
-  await expect(rb.getByTestId('reasoning-body')).toHaveCount(0);
-  await rb.getByTestId('reasoning-toggle').click();
-  await expect(rb).toHaveAttribute('data-open', '1');
-  await expect(rb.getByTestId('reasoning-body')).toContainText('Thinking about the request.');
-  const fonts = await last.evaluate((el) => {
-    const body = el.querySelector('[data-testid="reasoning-body"]') as HTMLElement;
-    const md = el.querySelector('.md') as HTMLElement;
+  // the turn's single thinking section arrives collapsed by default and shows the reasoning
+  // in a smaller font than the answer markdown when opened
+  const tt = page.getByTestId('turn-thinking').last();
+  await expect(tt).toHaveAttribute('data-open', '0');
+  await expect(tt.getByTestId('turn-thinking-body')).toHaveCount(0);
+  await expect(tt).toContainText('Thinking');
+  await tt.getByTestId('turn-thinking-toggle').click();
+  await expect(tt).toHaveAttribute('data-open', '1');
+  await expect(tt.getByTestId('turnstep-reasoning').last()).toContainText('Thinking about the request.');
+  const fonts = await page.evaluate(() => {
+    const bodies = document.querySelectorAll('[data-testid="turnstep-reasoning"]');
+    const mds = document.querySelectorAll('[data-testid="msg-assistant"] .md');
+    const body = bodies[bodies.length - 1] as HTMLElement;
+    const md = mds[mds.length - 1] as HTMLElement;
     return { body: parseFloat(getComputedStyle(body).fontSize), md: parseFloat(getComputedStyle(md).fontSize) };
   });
   expect(fonts.body).toBeLessThan(fonts.md);
   expect(fonts.body).toBeLessThanOrEqual(12);
-  await rb.getByTestId('reasoning-toggle').click();
-  await expect(rb).toHaveAttribute('data-open', '0');
+  await tt.getByTestId('turn-thinking-toggle').click();
+  await expect(tt).toHaveAttribute('data-open', '0');
 });
 
-test('gateway inline <think> blocks become a collapsed reasoning block', async ({ page }) => {
+test('gateway inline <think> blocks become the turn thinking section', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E inline think');
   await send(page, 'mock:inline hidden chain of thought | The visible answer.');
   const last = page.getByTestId('msg-assistant').last();
   await expect(last).toContainText('The visible answer.', { timeout: 20_000 });
   await expect(last).not.toContainText('<think>');
-  const rb = last.getByTestId('reasoning-block');
-  await expect(rb).toHaveAttribute('data-open', '0');
-  await rb.getByTestId('reasoning-toggle').click();
-  await expect(rb.getByTestId('reasoning-body')).toContainText('hidden chain of thought');
+  const tt = page.getByTestId('turn-thinking').last();
+  await expect(tt).toHaveAttribute('data-open', '0');
+  await tt.getByTestId('turn-thinking-toggle').click();
+  await expect(tt.getByTestId('turnstep-reasoning')).toContainText('hidden chain of thought');
 });
 
 test('web tools: listed on the Tools page and gated from Settings → Web access', async ({ page }) => {
@@ -903,45 +930,58 @@ test('files tab: opening a nested file via quick open expands the tree to it', a
   await expect(page.locator('[data-testid="tree-dir"][data-path="src"]')).toContainText('src');
 });
 
-test('chat transcript detail: Everything / Answers + thinking / Answers only', async ({ page }) => {
+test('chat transcript detail: one collapsed thinking section per turn, Everything / Answers + thinking / Answers only', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E transcript detail');
   // turn 1: a tool step (memory, no approval needed) followed by the final answer
   await send(page, 'mock:memory e2e transcript note');
   await expect(page.locator('.chat__inner')).toContainText('Done — memory');
-  // turn 2: a reply with a collapsed reasoning block
+  // turn 2: a reply with reasoning
   await send(page, 'mock:burst mock:reason Short final answer.');
   await expect(page.locator('.chat__inner')).toContainText('Short final answer.');
 
-  // Everything (default): tool card + reasoning block, nothing collapsed
+  // Everything (default): ONE thinking section per turn, collapsed; tool cards live inside
+  const thinking = page.getByTestId('turn-thinking');
+  await expect(thinking).toHaveCount(2);
+  await expect(thinking.nth(0)).toHaveAttribute('data-steps', '2');
+  await expect(thinking.nth(0)).toHaveAttribute('data-rounds', '1');
+  await expect(thinking.nth(0)).toHaveAttribute('data-open', '0');
+  await expect(thinking.nth(1)).toHaveAttribute('data-rounds', '1');
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
+  await thinking.nth(0).getByTestId('turn-thinking-toggle').click();
+  await expect(thinking.nth(0).getByTestId('turn-step')).toHaveCount(1);
   await expect(page.getByTestId('tool-card')).toHaveCount(1);
-  await expect(page.getByTestId('reasoning-block').first()).toBeVisible();
-  await expect(page.getByTestId('steps-hidden')).toHaveCount(0);
+  await expect(page.getByTestId('tool-card')).toContainText('memory');
+  await thinking.nth(1).getByTestId('turn-thinking-toggle').click();
+  await expect(thinking.nth(1).getByTestId('turnstep-reasoning')).toContainText('Thinking about the request.');
 
-  // Answers + thinking: the tool-driving step collapses into one marker; thinking stays
+  // Answers + thinking: thinking sections stay, tool cards and intermediate text are gone
   await page.locator('.navitem', { hasText: 'Settings' }).click();
   await page.getByTestId('settings-nav-appearance').click();
   await page.getByTestId('chat-detail-thinking').click();
   await expect(page.getByTestId('chat-detail-current')).toContainText('Answers + thinking');
+  // the session-cost explanation lives here in Settings (not as a tooltip on the status bar)
+  await expect(page.getByTestId('status-cost-help')).toContainText('provider-reported');
   await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/chat_detail: thinking/);
   await page.locator('.task-item', { hasText: 'E2E transcript detail' }).click();
   await expect(page.getByTestId('tool-card')).toHaveCount(0);
-  await expect(page.getByTestId('steps-hidden')).toHaveCount(1);
-  await expect(page.getByTestId('steps-hidden')).toContainText('1 step hidden');
-  await expect(page.getByTestId('steps-hidden')).toContainText('memory');
-  await expect(page.getByTestId('reasoning-block').first()).toBeVisible();
+  await expect(page.getByTestId('turn-thinking')).toHaveCount(2);
+  await page.getByTestId('turn-thinking').nth(0).getByTestId('turn-thinking-toggle').click();
+  await expect(page.getByTestId('turnstep-used')).toContainText('tools: memory');
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
   await expect(page.locator('.chat__inner')).toContainText('Short final answer.');
   await expect(page.locator('.chat__inner')).toContainText('Done — memory');
 
-  // Answers only: thinking is hidden too
+  // Answers only: no thinking section at all — just the questions and final answers
   await page.locator('.navitem', { hasText: 'Settings' }).click();
   await page.getByTestId('settings-nav-appearance').click();
   await page.getByTestId('chat-detail-answer').click();
   await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/chat_detail: answer/);
   await page.locator('.task-item', { hasText: 'E2E transcript detail' }).click();
+  await expect(page.getByTestId('turn-thinking')).toHaveCount(0);
   await expect(page.getByTestId('reasoning-block')).toHaveCount(0);
   await expect(page.getByTestId('tool-card')).toHaveCount(0);
-  await expect(page.getByTestId('steps-hidden')).toHaveCount(1);
+  await expect(page.getByTestId('msg-assistant')).toHaveCount(2);
   await expect(page.locator('.chat__inner')).toContainText('Short final answer.');
   await expect(page.locator('.chat__inner')).toContainText('Done — memory');
 
@@ -1027,6 +1067,11 @@ test('agent loop: parallel read-only tool calls in one step render two cards in 
   await createTask(page, 'E2E loop parallel reads');
   await send(page, 'mock:reads README.md|src/math.js');
   await expect(page.locator('.chat__inner')).toContainText('Done — read_file');
+  // the whole turn collapses into one thinking section — expand it to reach the tool cards
+  const tt = page.getByTestId('turn-thinking');
+  await expect(tt).toHaveAttribute('data-open', '0');
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
+  await tt.getByTestId('turn-thinking-toggle').click();
   const cards = page.locator('[data-testid="tool-card"][data-tool="read_file"]');
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(0)).toContainText('README.md');
@@ -1050,7 +1095,8 @@ test('agent loop: verified edit flow completes with a passing check and no verif
   await expect(shellApproval).toContainText('Run a shell command');
   await shellApproval.getByTestId('approval-allow').click();
   await expect(page.locator('.chat__inner')).toContainText('Implemented and verified.');
-  // shell verification card rendered with exit 0
+  // expand the turn's thinking section to inspect the verification tool card
+  await page.getByTestId('turn-thinking').getByTestId('turn-thinking-toggle').click();
   const shellCard = page.locator('[data-testid="tool-card"][data-tool="shell"]');
   await expect(shellCard).toHaveCount(1);
   await expect(shellCard).toContainText('exit 0');
