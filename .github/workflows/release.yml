@@ -106,7 +106,7 @@ jobs:
             asset: salfa-windows-x86_64.exe
           # Intel macOS: use the Python wheel or the source install (no prebuilt asset yet) —
           # macOS arm64 covers Apple Silicon, the overwhelmingly common case.
-          - os: macos-14
+          - os: macos-26
             asset: salfa-macos-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
