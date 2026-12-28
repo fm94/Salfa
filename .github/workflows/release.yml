@@ -108,8 +108,16 @@ jobs:
           - os: macos-15-intel
             asset: salfa-macos-x86_64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        id: checkout1
+        uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: Checkout (retry after transient failure)
+        if: steps.checkout1.outcome == 'failure'
+        uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
@@ -142,21 +150,25 @@ jobs:
         run: |
           set -euo pipefail
           if [ -f dist-bin/salfa.exe ]; then mv dist-bin/salfa.exe "dist-bin/${{ matrix.asset }}"; else mv dist-bin/salfa "dist-bin/${{ matrix.asset }}"; fi
-          BIN="./dist-bin/${{ matrix.asset }}"
+          BIN="$PWD/dist-bin/${{ matrix.asset }}"
           "$BIN" --version
           "$BIN" doctor
           # boot the server from the frozen binary; it must answer /api/health and serve the bundled UI
           HOMEDIR="$RUNNER_TEMP/salfa-smoke"
           SALFA_HOME="$HOMEDIR" "$BIN" serve --port 8798 --no-open --home "$HOMEDIR" > "$RUNNER_TEMP/serve.log" 2>&1 &
           SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
           OK=0
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8798/api/health >/dev/null 2>&1; then OK=1; break; fi
+            if curl -fsS -o /dev/null http://127.0.0.1:8798/api/health 2>/dev/null; then OK=1; break; fi
             sleep 0.5
           done
-          if [ "$OK" != 1 ]; then echo "--- server log ---"; cat "$RUNNER_TEMP/serve.log"; kill "$SERVER_PID" 2>/dev/null || true; exit 1; fi
+          if [ "$OK" != 1 ]; then echo "--- server did not become healthy ---"; cat "$RUNNER_TEMP/serve.log"; exit 1; fi
           curl -fsS http://127.0.0.1:8798/api/health; echo
-          curl -fsS http://127.0.0.1:8798/ | grep -q 'id="root"' && echo "bundled web UI served"
+          # save the page first: `curl | grep -q` can fail with SIGPIPE under `set -o pipefail`
+          curl -fsS http://127.0.0.1:8798/ -o "$RUNNER_TEMP/index.html"
+          grep -q 'id="root"' "$RUNNER_TEMP/index.html"
+          echo "bundled web UI served"
           kill "$SERVER_PID" 2>/dev/null || true
           sleep 1
 
