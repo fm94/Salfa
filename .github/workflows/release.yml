@@ -8,8 +8,9 @@ permissions:
   contents: write
 
 concurrency:
+  # a re-pushed tag replaces a stale run; the publish job is idempotent (upload --clobber)
   group: release-${{ github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -110,14 +111,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - name: Checkout
-        id: checkout1
+      - name: Checkout (Linux/macOS)
+        if: runner.os != 'Windows'
         uses: actions/checkout@v4
-        continue-on-error: true
 
-      - name: Checkout (retry after transient failure)
-        if: steps.checkout1.outcome == 'failure'
-        uses: actions/checkout@v4
+      # actions/checkout failed on the Windows runner before running any step; clone with git
+      # directly there (Git Bash ships with the Windows image and the token keeps forks private)
+      - name: Checkout (Windows, git clone)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          git init -q .
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.ref_name }}"
+          git checkout -q FETCH_HEAD
 
       - uses: actions/setup-python@v5
         with:
