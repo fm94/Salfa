@@ -295,10 +295,13 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   (PyInstaller 6, one-file, console): `datas` bundle `salfa/builtin_skills` and
   `salfa/web_dist`; hidden imports collect `salfa`, `uvicorn`, `ddgs` (tolerating import
   failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
-  `mcp.client.streamable_http`. Built in a matrix (`ubuntu-22.04` → `salfa-linux-x86_64`,
-  `windows-2022` → `salfa-windows-x86_64.exe`, `macos-26` → `salfa-macos-arm64`; add `macos-15-intel` → `salfa-macos-x86_64` if Intel
-  Macs should get a prebuilt binary), each job smoke tests `--version`, `doctor`, boots
-  `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`).
+  `mcp.client.streamable_http`. Built by a `binaries` matrix (`ubuntu-22.04` →
+  `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`) plus a single `macos`
+  job on `macos-15` (arm64) that also builds the macOS desktop app (`salfa-macos-arm64` +
+  `Salfa-<version>-arm64.dmg`/`.zip`; add `macos-15-intel` → `salfa-macos-x86_64` if Intel Macs
+  should get a prebuilt binary). Each job smoke tests `--version`, `doctor`, boots
+  `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`). The macOS binary is
+  ad-hoc signed (`codesign --force --sign -`) and the app uses `mac.identity: "-"`.
 - **Frozen-mode code paths** (`sys.frozen`):
   - `cli.ensure_cli_shim` writes `<home>/bin/salfa` + `salfa.cmd` pointing at the executable
     itself (`.cmd` written with explicit `\r\n` via `write_text(..., newline="")`).
