@@ -101,12 +101,14 @@ for prereleases. The version has a single source of truth — `__version__` in
   (`tar` added to the lockfile by `npm audit fix`); they are not shipped in the app and require
   an upstream electron-builder release.
 
-- **macOS prebuilt artifacts temporarily paused** — GitHub's hosted arm64 runners repeatedly
-  failed to acquire a machine for the macOS job (15-minute queue, then `The job was not
-  acquired by Runner of type hosted`), blocking the 0.4.0 release. The macOS job was removed
-  from the Release workflow (`release.needs` is `check`, `binaries`, `desktop`); macOS users
-  install the Python wheel or build from source. Re-enable from the pre-v0.4.0 workflow when
-  the runner pool is reliable.
+- **macOS artifacts moved to a separate, non-blocking workflow** — GitHub's hosted arm64
+  runners can queue for 15+ minutes and then fail with `The job was not acquired by Runner of
+  type hosted`, which used to hold back the whole release. The macOS CLI binary + desktop app
+  are now built by `.github/workflows/release-macos.yml` on tag pushes (or manually via
+  `workflow_dispatch` with a tag). It waits for the main Release workflow to publish and then
+  attaches `salfa-macos-arm64`, the `.dmg`/`.zip` and a refreshed `SHA256SUMS.txt` to the same
+  release. The Linux/Windows release finishes in ~5 minutes even when the macOS runner queue
+  stalls; re-running the Release macOS workflow later attaches the assets.
 
 ### Fixed
 

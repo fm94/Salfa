@@ -1,0 +1,201 @@
+name: Release macOS
+
+# macOS arm64 artifacts are built in a separate workflow so GitHub's slow/flaky arm64 runner
+# queue can never block the Linux/Windows release. It runs on tag pushes alongside Release,
+# waits for the published GitHub Release, then attaches the CLI binary, desktop app and
+# refreshed SHA256SUMS.txt. If the runner queue stalls (the job is cancelled after ~15 min
+# with "not acquired by Runner of type hosted"), the release is already live — re-run this
+# workflow from the Actions tab or dispatch it with the tag to attach the macOS assets.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach (e.g. v0.4.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-macos-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (binary + desktop app)
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: write  # gh release download/upload in the attach step
+    steps:
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::not a version tag: $TAG"; exit 1 ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Verify tag matches backend/salfa/__init__.py
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          version = re.search(r'__version__\s*=\s*"([^"]+)"', Path("backend/salfa/__init__.py").read_text()).group(1)
+          tag = os.environ["TAG"]
+          if tag != f"v{version}":
+              sys.exit(f"::error::tag {tag} does not match __version__ {version}")
+          print(f"tag {tag} matches version {version}")
+          PY
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Build web UI and copy it into the package
+        shell: bash
+        run: |
+          (cd frontend && npm ci --no-fund --no-audit && npm run build)
+          rm -rf backend/salfa/web_dist
+          cp -r frontend/dist backend/salfa/web_dist
+
+      - name: Install backend + PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e backend pyinstaller
+
+      - name: Build standalone binary
+        shell: bash
+        run: python -m PyInstaller packaging/salfa.spec --noconfirm --distpath dist-bin --workpath build/pyinstaller
+
+      - name: Ad-hoc sign the macOS binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No Apple Developer ID certificate in CI: an ad-hoc signature keeps Apple Silicon
+          # happy (no "damaged" error). Gatekeeper still prompts on first launch until the
+          # quarantine flag is cleared (install.sh does that automatically).
+          codesign --force --sign - dist-bin/salfa
+          codesign --verify --strict --verbose=2 dist-bin/salfa
+
+      - name: Rename + smoke test the binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          emit_error() {
+            echo "--- $1 ---"
+            [ -f "$2" ] && cat "$2"
+            local msg
+            msg=$(tail -n 40 "$2" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
+            echo "::error title=$1::$msg"
+          }
+          mv dist-bin/salfa dist-bin/salfa-macos-arm64
+          BIN="$PWD/dist-bin/salfa-macos-arm64"
+          "$BIN" --version > "$RUNNER_TEMP/version.log" 2>&1 || { emit_error "binary --version failed" "$RUNNER_TEMP/version.log"; exit 1; }
+          cat "$RUNNER_TEMP/version.log"
+          "$BIN" doctor > "$RUNNER_TEMP/doctor.log" 2>&1 || { emit_error "binary doctor failed" "$RUNNER_TEMP/doctor.log"; exit 1; }
+          cat "$RUNNER_TEMP/doctor.log"
+          HOMEDIR="$RUNNER_TEMP/salfa-smoke"
+          SALFA_HOME="$HOMEDIR" "$BIN" serve --port 8798 --no-open --home "$HOMEDIR" > "$RUNNER_TEMP/serve.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          OK=0
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8798/api/health 2>/dev/null; then OK=1; break; fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
+            sleep 0.5
+          done
+          if [ "$OK" != 1 ]; then emit_error "binary serve failed on salfa-macos-arm64" "$RUNNER_TEMP/serve.log"; exit 1; fi
+          curl -fsS http://127.0.0.1:8798/api/health; echo
+          curl -fsS http://127.0.0.1:8798/ -o "$RUNNER_TEMP/index.html" || { emit_error "GET / failed" "$RUNNER_TEMP/serve.log"; exit 1; }
+          grep -q 'id="root"' "$RUNNER_TEMP/index.html" || { emit_error "bundled UI not served" "$RUNNER_TEMP/index.html"; exit 1; }
+          echo "bundled web UI served"
+          kill "$SERVER_PID" 2>/dev/null || true
+          sleep 1
+
+      - name: Prepare desktop backend binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p desktop/bin
+          cp dist-bin/salfa-macos-arm64 desktop/bin/salfa
+          chmod +x desktop/bin/salfa
+
+      - name: Install Electron tooling
+        working-directory: desktop
+        run: npm ci --no-fund --no-audit
+
+      - name: Build desktop installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"  # ad-hoc signing via mac.identity "-"
+        run: npm run dist -- --mac dmg zip
+
+      - name: Verify macOS app signature (ad-hoc)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/macapp"
+          unzip -q desktop/dist/Salfa-*-arm64.zip -d "$RUNNER_TEMP/macapp"
+          APP="$(find "$RUNNER_TEMP/macapp" -maxdepth 3 -name 'Salfa.app' -type d | head -1)"
+          test -n "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E "Signature|TeamIdentifier"
+
+      - name: Attach macOS assets to the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The main Release workflow publishes Linux/Windows first; give it up to 10 minutes.
+          for i in $(seq 1 300); do
+            if gh release view "$TAG" >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          gh release view "$TAG" >/dev/null
+          SUMDIR="$RUNNER_TEMP/sums"
+          mkdir -p "$SUMDIR"
+          if gh release download "$TAG" -p SHA256SUMS.txt -O "$SUMDIR/SHA256SUMS.txt" 2>/dev/null; then
+            grep -vE '  (salfa-macos-arm64|Salfa-[^ ]*-arm64\.(dmg|zip))$' "$SUMDIR/SHA256SUMS.txt" > "$SUMDIR/remaining.txt" || true
+          else
+            : > "$SUMDIR/remaining.txt"
+          fi
+          ASSETS=(dist-bin/salfa-macos-arm64 desktop/dist/Salfa-*-arm64.dmg desktop/dist/Salfa-*-arm64.zip)
+          for f in "${ASSETS[@]}"; do test -f "$f"; done
+          {
+            cat "$SUMDIR/remaining.txt"
+            for f in "${ASSETS[@]}"; do
+              echo "$(shasum -a 256 "$f" | awk '{print $1}')  $(basename "$f")"
+            done
+          } > "$SUMDIR/SHA256SUMS.txt"
+          gh release upload "$TAG" "${ASSETS[@]}" "$SUMDIR/SHA256SUMS.txt" --clobber
+          echo "Attached macOS assets to $TAG"

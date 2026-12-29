@@ -305,12 +305,13 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   `salfa/web_dist`; hidden imports collect `salfa`, `uvicorn`, `ddgs` (tolerating import
   failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
   `mcp.client.streamable_http`. Built by a `binaries` matrix (`ubuntu-22.04` →
-  `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`) plus a single `macos`
-  job on `macos-15` (arm64) that also builds the macOS desktop app (`salfa-macos-arm64` +
-  `Salfa-<version>-arm64.dmg`/`.zip`; add `macos-15-intel`/`macos-26-intel` → `salfa-macos-x86_64` if Intel Macs
-  should get a prebuilt binary). Each job smoke tests `--version`, `doctor`, boots
-  `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`). The macOS binary is
-  ad-hoc signed (`codesign --force --sign -`) and the app uses `mac.identity: "-"`.
+  `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`). A separate
+  `release-macos.yml` workflow (same tag trigger, does not block the main release) builds the
+  macOS CLI binary + desktop app on `macos-15` (arm64): ad-hoc signed (`codesign --force --sign
+  -`, `mac.identity: "-"`), smoke tested, then attached to the published release together
+  with a refreshed `SHA256SUMS.txt` (re-run the workflow with a tag when the arm64 runner
+  queue stalls). Each binary job smoke tests `--version`, `doctor`, boots `serve --no-open`
+  and checks `/api/health` + the bundled UI (`id="root"`).
 - **Frozen-mode code paths** (`sys.frozen`):
   - `cli.ensure_cli_shim` writes `<home>/bin/salfa` + `salfa.cmd` pointing at the executable
     itself (`.cmd` written with explicit `\r\n` via `write_text(..., newline="")`).
@@ -341,6 +342,10 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     `<userData>/logs/server.log` (`0600` in a `0700` dir, token no longer printed). Quitting
     kills the whole backend process tree (`taskkill /T /F` on Windows, process-group SIGTERM on
     POSIX).
+  - Desktop shell env/restart: `desktop/main.js` passes `SALFA_ELECTRON_PID` to the backend;
+    on self-update the backend manages its own replacement on the same port (watchdog
+    `SALFA_WATCH_PARENT_PID` terminates it when Electron exits), so the window survives and
+    reloads even with older shells that ignore a clean child exit.
   - `package.json` + `build/` icons drive electron-builder: Windows NSIS (`Salfa-Setup-<v>.exe`,
     Start menu + desktop shortcut, per-user), macOS arm64 dmg/zip (`Salfa-<v>-arm64.dmg`),
     Linux AppImage + deb (`Salfa-<v>-x86_64.AppImage`, `Salfa-<v>-amd64.deb` with a desktop

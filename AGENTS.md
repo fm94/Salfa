@@ -39,15 +39,24 @@ in the host venvs — install with `uv pip install --python backend/.venv/bin/py
   tree. Keep new modules Windows-safe and import-safe — hidden-import failures only show up
   in the release workflow's binary smoke test.
 - Desktop shell conventions: `desktop/main.js` starts the bundled binary on a free
-  `127.0.0.1` port with `SALFA_DESKTOP=1` / `SALFA_NO_OPEN=1`, waits for `/api/health`, and
-  loads the UI in a `BrowserWindow`; quitting must kill the whole backend process tree
-  (`taskkill /T /F` on Windows, process-group SIGTERM on POSIX). `SALFA_DESKTOP=1` makes
-  Settings → Update install the new binary without restarting the backend. macOS builds are
+  `127.0.0.1` port with `SALFA_DESKTOP=1` / `SALFA_NO_OPEN=1` / `SALFA_ELECTRON_PID=<pid>`,
+  waits for `/api/health`, and loads the UI in a `BrowserWindow`; quitting must kill the whole
+  backend process tree (`taskkill /T /F` on Windows, process-group SIGTERM on POSIX).
+  `SALFA_DESKTOP=1` self-update restarts in place on the same port: the old backend spawns the
+  replacement (`spawn_restart`, `SALFA_WATCH_PARENT_PID`) and exits with code 0 after the
+  response flushes; the window stays open, the page polls `/api/health` and reloads, and the
+  replacement watchdog exits when Electron is gone (works with older shells too — the backend
+  walks the process ancestry when `SALFA_ELECTRON_PID` is absent). macOS builds are
   **ad-hoc signed** (`desktop/package.json` `mac.identity: "-"` + `hardenedRuntime: false`;
   electron-builder 26.15+ no longer falls back to ad-hoc on its own → unsigned apps fail with
-  “damaged” on Apple Silicon; the CLI binary gets `codesign --force --sign -` in `release.yml`).
-  Gatekeeper still asks once for browser-downloaded files until notarized with an Apple
-  Developer ID — keep the `xattr -dr com.apple.quarantine …` instructions in README/troubleshooting.
+  “damaged” on Apple Silicon; the CLI binary gets `codesign --force --sign -` in
+  `release-macos.yml`). Gatekeeper still asks once for browser-downloaded files until notarized
+  with an Apple Developer ID — keep the `xattr -dr com.apple.quarantine …` instructions in
+  README/troubleshooting. macOS binaries/dmg/zip are built by the separate non-blocking
+  `.github/workflows/release-macos.yml` (same tag trigger; waits for and attaches to the
+  published release, updates `SHA256SUMS.txt`); `release.yml` stays Linux/Windows so a stalled
+  arm64 runner queue never blocks a release. Re-run/dispatch Release macOS with the tag if the
+  queue drops the job.
 - **README.md is intentionally short** — a presentation with screenshots, quickest install per
   platform (desktop installer, CLI one-liner, wheel), source/dev commands and doc links. Put
   feature, setting, self-update and troubleshooting details in `docs/user/` / `docs/architecture/`.
