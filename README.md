@@ -24,7 +24,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Files, search & quick open** — tabbed CodeMirror editor, project-wide search (`Ctrl+Shift+F`), fuzzy quick open (`Ctrl+Shift+P`), workspace folders and `@file#symbol` references.
 - **Agents, providers & workflows** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, stage-graph workflows, skills, memory and reflection learning.
 - **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
-- **Persistent & remote-ready** — everything lives in `~/.salfa`; the GUI can point at a local or remote backend with an access token.
+- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the status bar dropdown or sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
 
@@ -94,7 +94,7 @@ cd frontend && npm run dev                            # terminal 2 -> http://127
 env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 233 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 37 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 39 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/

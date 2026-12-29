@@ -1,31 +1,35 @@
 /* Server-side directory browser (used for task working directory + review repo picker). */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowUp, Check, Folder, FolderOpen, GitBranch, Loader2 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, apiFor, type ApiTarget } from '../lib/api';
 import { cls, parseErrorText, shortenPath } from '../lib/format';
 import type { BrowseResult } from '../lib/types';
 import { Button, InlineError, Input, Modal } from './ui';
 
-export function DirBrowser({ open, onClose, onSelect, initialPath, title = 'Choose a directory', selectLabel = 'Select this folder' }: {
+export function DirBrowser({ open, onClose, onSelect, initialPath, title = 'Choose a directory', selectLabel = 'Select this folder', target }: {
   open: boolean;
   onClose: () => void;
   onSelect: (path: string) => void;
   initialPath?: string;
   title?: string;
   selectLabel?: string;
+  /** Server to browse (defaults to the active one). */
+  target?: ApiTarget;
 }) {
   const [data, setData] = useState<BrowseResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [pathInput, setPathInput] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const client = useMemo(() => (target ? apiFor(target) : api), [target?.baseUrl, target?.token]);
 
   const load = async (path?: string) => {
     setLoading(true);
     setError('');
     try {
-      const res = await api.browse(path);
+      const res = await client.browse(path);
       setData(res);
       setPathInput(res.path);
     } catch (err) {
@@ -38,9 +42,9 @@ export function DirBrowser({ open, onClose, onSelect, initialPath, title = 'Choo
   useEffect(() => {
     if (!open) return;
     void load(initialPath || undefined);
-    api.recentDirs().then((r) => setRecent(r.recent)).catch(() => undefined);
+    client.recentDirs().then((r) => setRecent(r.recent)).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialPath]);
+  }, [open, initialPath, client]);
 
   const go = (e?: React.FormEvent) => {
     e?.preventDefault();

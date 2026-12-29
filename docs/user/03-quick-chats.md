@@ -6,6 +6,10 @@ tools `web_search` / `web_extract`). Nothing else is injected — no
 identity/environment/location sections, no `AGENTS.md` standards, no memory snapshot, no skill
 index, no workspace folders, no workflow plan and no file/shell tools.
 
+Quick chats always run on the **local server** (the backend serving this GUI). There is no
+server picker for them: if the default server is a remote one, starting a quick chat creates
+it on the local server and switches the default back to local.
+
 ## When to use it
 
 - A quick question, translation, wording check, definition — anything that is plain chat.

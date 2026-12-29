@@ -114,7 +114,8 @@ the task was created is listed here, independent of whether the directory is a g
   deleted). *Accept all files* sits in the top bar.
 - Clicking a file in a chat changes card selects that file here and scrolls to its first hunk.
   Deleted files show their removed lines; binary files and files larger than 600 KB show a note
-  (the hunks still cover the whole diff).
+  (the hunks still cover the whole diff). If a connected server doesn't send the file text
+  (older Salfa versions), the GUI loads the whole file through the Files API automatically.
 - Accepted/rejected hunks are remembered per task in the database, so their state survives a
   restart. New edits after that appear as fresh hunks.
 - While the agent works, this view refreshes automatically after write/edit/shell tool calls.

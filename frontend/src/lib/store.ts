@@ -1,7 +1,11 @@
 /* Global client state (zustand): connection, tasks, per-task detail, live events. */
 
 import { create } from 'zustand';
-import { api, configureApi, ApiError } from './api';
+import { api, apiFor, configureApi, ApiError } from './api';
+import {
+  LOCAL_SERVER_ID, LS_ACTIVE, LS_BASE, LS_TOKEN, loadSavedServers, localProfile, normalizeBaseUrl, remoteProfile,
+  saveServers, serverHost, type ServerProfile,
+} from './servers';
 import { connectWs, type WsHandle } from './ws';
 import { uid } from './format';
 import type {
@@ -66,6 +70,8 @@ interface Store {
   wsOpen: boolean;
   token: string;
   baseUrl: string;
+  servers: ServerProfile[];
+  activeServerId: string;
   meta: Meta | null;
   settings: SettingsData | null;
   agents: Agent[];
@@ -85,6 +91,12 @@ interface Store {
   boot: () => Promise<void>;
   connectTo: (baseUrl: string, token: string) => Promise<boolean>;
   disconnect: () => void;
+  addServer: (input: { name?: string; baseUrl: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
+  removeServer: (id: string) => Promise<void>;
+  switchServer: (id: string) => Promise<boolean>;
+  refreshServerStatuses: () => Promise<void>;
+  createTaskOnServer: (serverId: string, body: Record<string, unknown>) => Promise<Task | null>;
+  createQuickChat: () => Promise<Task | null>;
   loadEverything: () => Promise<void>;
   refreshTasks: () => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -110,9 +122,19 @@ interface Store {
 }
 
 let wsHandle: WsHandle | null = null;
-const LS_TOKEN = 'salfa.token';
-const LS_BASE = 'salfa.baseUrl';
-const LS_ACTIVE = 'salfa.activeTask';
+
+function persistServers(activeId: string, servers: ServerProfile[]): void {
+  saveServers(activeId, servers);
+  try {
+    const active = servers.find((s) => s.id === activeId);
+    if (active) {
+      localStorage.setItem(LS_TOKEN, active.token);
+      localStorage.setItem(LS_BASE, active.baseUrl);
+    }
+  } catch {
+    /* private mode */
+  }
+}
 
 function applyUiToDom(settings: SettingsData | null) {
   const ui = settings?.ui;
@@ -196,6 +218,8 @@ export const useStore = create<Store>((set, get) => ({
   wsOpen: false,
   token: '',
   baseUrl: '',
+  servers: [],
+  activeServerId: LOCAL_SERVER_ID,
   meta: null,
   settings: null,
   agents: [],
@@ -227,9 +251,6 @@ export const useStore = create<Store>((set, get) => ({
     if (window.location.hash.startsWith('#token=')) {
       hashToken = decodeURIComponent(window.location.hash.slice(7));
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      try {
-        localStorage.setItem(LS_TOKEN, hashToken);
-      } catch { /* private mode */ }
     }
     let savedToken = '';
     let savedBase = '';
@@ -237,37 +258,98 @@ export const useStore = create<Store>((set, get) => ({
       savedToken = localStorage.getItem(LS_TOKEN) || '';
       savedBase = localStorage.getItem(LS_BASE) || '';
     } catch { /* ignore */ }
-    const token = injected || hashToken || savedToken;
-    if (!token) {
-      set({ booted: true, conn: 'need_connection', token: '', baseUrl: savedBase });
+    const normSavedBase = normalizeBaseUrl(savedBase);
+    const saved = loadSavedServers();
+    let servers: ServerProfile[];
+    let activeId: string;
+    if (saved) {
+      servers = saved.profiles.map((p) => ({
+        id: p.id,
+        name: p.name || (p.isLocal ? 'Local' : p.baseUrl),
+        baseUrl: p.isLocal ? '' : normalizeBaseUrl(p.baseUrl),
+        token: p.token || '',
+        isLocal: !!p.isLocal,
+        status: 'unknown' as const,
+      }));
+      if (!servers.some((s) => s.isLocal)) servers.unshift(localProfile(''));
+      const local = servers.find((s) => s.isLocal)!;
+      // A token injected by the local backend (desktop shell / localhost) is authoritative.
+      if (injected) local.token = injected;
+      else if (!local.token && !normSavedBase && (hashToken || savedToken)) local.token = hashToken || savedToken;
+      activeId = servers.some((s) => s.id === saved.activeId) ? saved.activeId : LOCAL_SERVER_ID;
+      if (!servers.some((s) => s.id === activeId)) activeId = local.id;
+    } else {
+      const local = localProfile(injected || (!normSavedBase ? (hashToken || savedToken) : ''));
+      servers = [local];
+      activeId = local.id;
+      if (normSavedBase) {
+        // migrate the pre-multi-server single remote connection into the server list
+        const remote = remoteProfile('', normSavedBase, hashToken || savedToken);
+        remote.token = hashToken || savedToken;
+        servers.push(remote);
+        activeId = remote.id;
+      }
+    }
+    const active = servers.find((s) => s.id === activeId) || servers[0];
+    if (hashToken) {
+      try { localStorage.setItem(LS_TOKEN, hashToken); } catch { /* ignore */ }
+    }
+    if (!active || !active.token) {
+      set({
+        booted: true, conn: 'need_connection', token: '', baseUrl: active?.baseUrl || '',
+        servers, activeServerId: active?.id || LOCAL_SERVER_ID,
+      });
       return;
     }
-    const base = injected && !savedBase ? '' : savedBase;
-    configureApi(token, base);
+    configureApi(active.token, active.baseUrl);
     try {
-      await api.verify();
+      const v = await api.verify();
+      active.status = 'online';
+      active.version = v.version;
     } catch (err) {
-      set({ booted: true, conn: 'need_connection', connError: err instanceof ApiError && err.status === 401 ? 'The saved token was rejected. Paste a fresh token from ~/.salfa/token.' : (err as Error).message, token: '', baseUrl: savedBase });
+      set({
+        booted: true, conn: 'need_connection',
+        connError: err instanceof ApiError && err.status === 401 ? 'The saved token was rejected. Paste a fresh token from ~/.salfa/token.' : (err as Error).message,
+        token: '', baseUrl: active.baseUrl, servers, activeServerId: active.id,
+      });
       return;
     }
-    set({ token, baseUrl: base });
+    persistServers(active.id, servers);
+    set({ token: active.token, baseUrl: active.baseUrl, servers, activeServerId: active.id });
     await get().loadEverything();
   },
 
   connectTo: async (baseUrl, token) => {
-    const base = (baseUrl || '').trim().replace(/\/+$/, '');
-    configureApi(token.trim(), base === window.location.origin ? '' : base);
+    const base = normalizeBaseUrl(baseUrl);
+    const cleanToken = token.trim();
+    const target = apiFor({ baseUrl: base, token: cleanToken });
+    let version = '';
     try {
-      await api.verify();
+      const v = await target.verify();
+      version = v.version;
     } catch (err) {
       set({ connError: err instanceof ApiError ? err.message : (err as Error).message });
       return false;
     }
-    try {
-      localStorage.setItem(LS_TOKEN, token.trim());
-      localStorage.setItem(LS_BASE, base === window.location.origin ? '' : base);
-    } catch { /* ignore */ }
-    set({ token: token.trim(), baseUrl: base === window.location.origin ? '' : base, connError: null });
+    const servers = get().servers.map((s) => ({ ...s }));
+    if (!servers.some((s) => s.isLocal)) servers.unshift(localProfile(''));
+    let profile: ServerProfile | undefined;
+    if (base === '') profile = servers.find((s) => s.isLocal)!;
+    else profile = servers.find((s) => !s.isLocal && s.baseUrl === base);
+    if (profile) {
+      profile.token = cleanToken;
+      profile.status = 'online';
+      profile.version = version;
+      profile.error = undefined;
+    } else {
+      profile = remoteProfile('', base, cleanToken);
+      profile.status = 'online';
+      profile.version = version;
+      servers.push(profile);
+    }
+    configureApi(profile.token, profile.baseUrl);
+    persistServers(profile.id, servers);
+    set({ token: profile.token, baseUrl: profile.baseUrl, servers, activeServerId: profile.id, connError: null });
     await get().loadEverything();
     return true;
   },
@@ -280,7 +362,187 @@ export const useStore = create<Store>((set, get) => ({
       localStorage.removeItem(LS_BASE);
       localStorage.removeItem(LS_ACTIVE);
     } catch { /* ignore */ }
-    set({ conn: 'need_connection', token: '', baseUrl: '', tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false });
+    const active = get().servers.find((s) => s.id === get().activeServerId);
+    set({
+      conn: 'need_connection', token: '', baseUrl: active?.baseUrl || '', tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false,
+    });
+  },
+
+  addServer: async (input) => {
+    const base = normalizeBaseUrl(input.baseUrl);
+    const token = (input.token || '').trim();
+    if (!base) return { ok: false, error: 'Enter the remote server URL (e.g. http://192.168.1.20:8788).' };
+    if (!token) return { ok: false, error: 'Paste the access token of that server (~/.salfa/token on the server host).' };
+    const target = apiFor({ baseUrl: base, token });
+    let version = '';
+    try {
+      const v = await target.verify();
+      version = v.version;
+    } catch (err) {
+      return { ok: false, error: err instanceof ApiError ? err.message : (err as Error).message };
+    }
+    const servers = get().servers.map((s) => ({ ...s }));
+    let profile = servers.find((s) => !s.isLocal && s.baseUrl === base);
+    if (profile) {
+      profile.name = (input.name || '').trim() || profile.name;
+      profile.token = token;
+      profile.status = 'online';
+      profile.version = version;
+      profile.error = undefined;
+    } else {
+      profile = remoteProfile(input.name || '', base, token);
+      profile.status = 'online';
+      profile.version = version;
+      servers.push(profile);
+    }
+    const activeId = get().activeServerId;
+    persistServers(activeId, servers);
+    set({ servers });
+    return { ok: true };
+  },
+
+  removeServer: async (id) => {
+    const target = get().servers.find((s) => s.id === id);
+    if (!target || target.isLocal) return;
+    const servers = get().servers.filter((s) => s.id !== id);
+    const wasActive = get().activeServerId === id;
+    if (wasActive) {
+      const local = servers.find((s) => s.isLocal);
+      persistServers(local?.id || LOCAL_SERVER_ID, servers);
+      set({ servers });
+      if (local && local.token) {
+        await get().switchServer(local.id);
+      } else {
+        wsHandle?.close();
+        wsHandle = null;
+        configureApi('', '');
+        set({ activeServerId: local?.id || LOCAL_SERVER_ID, token: '', baseUrl: '', conn: 'need_connection', tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false });
+      }
+    } else {
+      persistServers(get().activeServerId, servers);
+      set({ servers });
+    }
+  },
+
+  switchServer: async (id) => {
+    const s = get();
+    const profile = s.servers.find((p) => p.id === id);
+    if (!profile) return false;
+    if (!profile.token) {
+      s.toast('error', 'No access token', `Add the access token for ${profile.name} in Settings → Backend.`);
+      return false;
+    }
+    if (s.activeServerId === id && s.conn === 'connected') return true;
+    const target = apiFor(profile);
+    let version = '';
+    try {
+      const v = await target.verify();
+      version = v.version;
+    } catch (err) {
+      const msg = (err as Error).message;
+      set((st) => ({ servers: st.servers.map((p) => (p.id === id ? { ...p, status: 'offline' as const, error: msg } : p)) }));
+      s.toast('error', `Could not connect to ${profile.name}`, msg);
+      return false;
+    }
+    wsHandle?.close();
+    wsHandle = null;
+    configureApi(profile.token, profile.baseUrl);
+    try { localStorage.removeItem(LS_ACTIVE); } catch { /* ignore */ }
+    const servers = s.servers.map((p) => (p.id === id ? { ...p, status: 'online' as const, version, error: undefined } : p));
+    persistServers(id, servers);
+    set({
+      activeServerId: id, token: profile.token, baseUrl: profile.baseUrl, servers, connError: null,
+      tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false, meta: null, settings: null, agents: [],
+    });
+    await get().loadEverything();
+    const after = get();
+    after.toast('info', `Server: ${profile.name}`, `${serverHost(profile)} — default server switched.`);
+    return true;
+  },
+
+  refreshServerStatuses: async () => {
+    const { servers, activeServerId, meta, conn } = get();
+    if (!servers.length) return;
+    const results = await Promise.all(servers.map(async (p) => {
+      if (p.id === activeServerId && conn === 'connected') {
+        return { id: p.id, status: 'online' as const, version: meta?.version || p.version, error: undefined };
+      }
+      if (!p.token) return { id: p.id, status: 'offline' as const, version: p.version, error: 'No token' };
+      try {
+        const v = await apiFor(p).verify();
+        return { id: p.id, status: 'online' as const, version: v.version, error: undefined };
+      } catch (err) {
+        return { id: p.id, status: 'offline' as const, version: p.version, error: err instanceof ApiError ? err.message : (err as Error).message };
+      }
+    }));
+    set((st) => ({
+      servers: st.servers.map((p) => {
+        const r = results.find((x) => x.id === p.id);
+        return r ? { ...p, status: r.status, version: r.version, error: r.error } : p;
+      }),
+    }));
+  },
+
+  createTaskOnServer: async (serverId, body) => {
+    const s = get();
+    if (serverId === s.activeServerId) return get().createTask(body);
+    const profile = s.servers.find((p) => p.id === serverId);
+    if (!profile) {
+      s.toast('error', 'Server not found', 'Pick another server for this task.');
+      return null;
+    }
+    if (!profile.token) {
+      s.toast('error', 'No access token', `Add the access token for ${profile.name} in Settings → Backend.`);
+      return null;
+    }
+    let task: Task;
+    try {
+      const res = await apiFor(profile).createTask(body);
+      task = res.task;
+    } catch (err) {
+      s.toast('error', 'Could not create the task', (err as Error).message);
+      return null;
+    }
+    const ok = await get().switchServer(serverId);
+    if (!ok) {
+      s.toast('info', 'Task created on another server', `${profile.name} answered, but switching to it failed.`);
+      return null;
+    }
+    set((st) => {
+      const tasks = { ...st.tasks, [task.id]: task };
+      return { tasks, taskOrder: sortTaskOrder(tasks) };
+    });
+    get().openTask(task.id);
+    return task;
+  },
+
+  createQuickChat: async () => {
+    const s = get();
+    const local = s.servers.find((p) => p.isLocal);
+    if (!local) return null;
+    if (s.activeServerId === local.id && s.conn === 'connected') {
+      return get().createTask({ kind: 'quick' });
+    }
+    if (!local.token) {
+      s.toast('error', 'Quick chats use the local server', 'No local access token is available. Open the GUI from the local backend or add the local token via Connect.');
+      return null;
+    }
+    let task: Task;
+    try {
+      const res = await apiFor(local).createTask({ kind: 'quick' });
+      task = res.task;
+    } catch (err) {
+      s.toast('error', 'Could not start a quick chat on the local server', (err as Error).message);
+      return null;
+    }
+    const ok = await get().switchServer(local.id);
+    if (!ok) return null;
+    set((st) => {
+      const tasks = { ...st.tasks, [task.id]: task };
+      return { tasks, taskOrder: sortTaskOrder(tasks) };
+    });
+    get().openTask(task.id);
+    return task;
   },
 
   loadEverything: async () => {
@@ -289,7 +551,11 @@ export const useStore = create<Store>((set, get) => ({
       const tasks: Record<string, Task> = {};
       for (const t of tasksRes.tasks) tasks[t.id] = t;
       applyUiToDom(settings);
-      set({ meta, settings, agents: agentsRes.agents, tasks, taskOrder: sortTaskOrder(tasks), conn: 'connected', booted: true });
+      const activeId = get().activeServerId;
+      const servers = get().servers.map((p) => (p.id === activeId ? { ...p, status: 'online' as const, version: meta.version, error: undefined } : p));
+      persistServers(activeId, servers);
+      set({ meta, settings, agents: agentsRes.agents, tasks, taskOrder: sortTaskOrder(tasks), conn: 'connected', booted: true, servers });
+      void get().refreshServerStatuses();
       // websocket
       wsHandle?.close();
       wsHandle = connectWs(

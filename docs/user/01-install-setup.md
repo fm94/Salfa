@@ -157,6 +157,29 @@ browser remembers it. On localhost the token is injected automatically.
 > leaks, delete `~/.salfa/token` and restart Salfa to generate a new one (all browsers will
 > ask for it again).
 
+### Multiple servers (local + remote backends)
+
+The GUI can keep several Salfa backends side by side. The local server (the one serving the
+GUI — on the desktop app and localhost it signs in automatically) is always present.
+
+1. Open **Settings → Backend → Add a server**, enter a name, the remote URL
+   (`salfa serve --host 0.0.0.0`, e.g. `http://192.168.1.20:8788`) and its token
+   (`cat ~/.salfa/token` on that machine). *Add & connect* verifies the connection and adds
+   it to the list with an online dot and its version — the default stays what it was.
+2. Switch the default server from the **status bar dropdown** (the server name next to the
+   server icon) or the sidebar `Live · <server>` chip; *Use as default* in Settings does the
+   same. The sidebar/status bar always show the active server's name, and the dropdown lists
+   every server with live status dots.
+3. **New task** has a **Server** field: pick any server there and its agents, providers,
+   models, recent folders and *Browse…* directory picker are loaded from that machine.
+   Starting the task switches the default server to it and opens the task.
+4. **Quick chats always use the local server** — there is no server picker for them; starting
+   one while a remote server is active creates the quick chat locally and switches back.
+
+Tokens are stored in the browser's localStorage for this origin. The browser talks directly
+to remote servers, so all connections must be http(s) and the remote server must be reachable
+from this machine (Salfa's API allows cross-origin requests by default).
+
 ## First run: add a provider
 
 1. Open **Settings → Providers → Add provider**.

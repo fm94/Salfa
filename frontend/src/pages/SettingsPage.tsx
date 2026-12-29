@@ -7,8 +7,10 @@ import {
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
 import { useStore } from '../lib/store';
+import { getApiBase } from '../lib/api';
+import { serverUrl } from '../lib/servers';
 import { STATUS_ITEMS } from '../components/StatusBar';
-import { Badge, Button, Field, Input, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
+import { Badge, Button, Field, InlineError, Input, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
 import { ProvidersSettings } from './settings/ProvidersSettings';
 import { UpdateSection } from './settings/UpdateSection';
 import type { ApprovalMode, AuxTask, SendMode, WebSettings } from '../lib/types';
@@ -735,11 +737,24 @@ function BackendSection() {
   const meta = useStore((s) => s.meta);
   const conn = useStore((s) => s.conn);
   const wsOpen = useStore((s) => s.wsOpen);
+  const servers = useStore((s) => s.servers);
+  const activeServerId = useStore((s) => s.activeServerId);
+  const addServer = useStore((s) => s.addServer);
+  const removeServer = useStore((s) => s.removeServer);
+  const switchServer = useStore((s) => s.switchServer);
+  const refreshServerStatuses = useStore((s) => s.refreshServerStatuses);
   const toast = useStore((s) => s.toast);
   const disconnect = useStore((s) => s.disconnect);
   const [host, setHost] = useState(settings.server.host);
   const [port, setPort] = useState(String(settings.server.port));
   const [saving, setSaving] = useState(false);
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [token, setToken] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const active = servers.find((s) => s.id === activeServerId);
 
   const save = async () => {
     setSaving(true);
@@ -751,9 +766,94 @@ function BackendSection() {
     }
   };
 
+  const submitAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddError('');
+    setAdding(true);
+    const res = await addServer({ name, baseUrl: url, token });
+    setAdding(false);
+    if (!res.ok) {
+      setAddError(res.error || 'Could not connect to that server.');
+      return;
+    }
+    toast('success', 'Server added', `${name.trim() || url.trim()} is in the list — pick it in New task or make it the default.`);
+    setName('');
+    setUrl('');
+    setToken('');
+  };
+
+  const useServer = async (id: string) => {
+    setSwitchingId(id);
+    await switchServer(id);
+    setSwitchingId(null);
+  };
+
+  const remove = async (id: string) => {
+    await removeServer(id);
+    toast('info', 'Server removed');
+  };
+
   return (
     <>
-      <SectionCard title="Backend bind address" description="Where `salfa serve` listens when no --host/--port flags are passed. Keep 127.0.0.1 for local-only use; use 0.0.0.0 to reach the backend from another machine (clients must sign in with the token).">
+      <SectionCard
+        title="Servers"
+        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. Switch the default here, from the status bar or the sidebar chip. New tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
+      >
+        <div className="servers" data-testid="servers-list">
+          {servers.map((s) => {
+            const isActive = s.id === activeServerId;
+            return (
+              <div key={s.id} className={cls('serverrow', isActive && 'is-active')} data-testid="server-row" data-server-id={s.id} data-server-name={s.name} data-active={isActive ? '1' : '0'}>
+                <span className={cls('srv-dot srv-dot--row', `is-${s.status}`)} title={s.error || s.status} />
+                <div className="serverrow__main">
+                  <div className="serverrow__title">
+                    <b>{s.name}</b>
+                    {s.isLocal && <Badge tone="neutral">local</Badge>}
+                    {isActive && <Badge tone="accent">default</Badge>}
+                    {s.version && <span className="muted mono" style={{ fontSize: 11 }}>v{s.version}</span>}
+                  </div>
+                  <div className="serverrow__url mono truncate" title={s.isLocal ? window.location.origin : serverUrl(s)}>
+                    {s.isLocal ? `this device · ${window.location.origin}` : serverUrl(s)}
+                  </div>
+                  {!isActive && s.status === 'offline' && s.error && <div className="serverrow__err">{s.error}</div>}
+                </div>
+                <div className="serverrow__actions">
+                  {!isActive && (
+                    <Button size="sm" variant="secondary" loading={switchingId === s.id} onClick={() => useServer(s.id)} data-testid="server-use">Use as default</Button>
+                  )}
+                  {!s.isLocal && (
+                    <Button size="sm" variant="ghost" icon={Trash2} onClick={() => remove(s.id)} data-testid="server-remove" title="Remove this server" />
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="row" style={{ marginTop: 10 }}>
+          <Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => void refreshServerStatuses()} data-testid="server-ping">Check connections</Button>
+        </div>
+
+        <form className="serveradd" onSubmit={submitAdd} data-testid="server-add-form">
+          <div className="serveradd__title">Add a server</div>
+          {addError && <InlineError>{addError}</InlineError>}
+          <div className="grid-2">
+            <Field label="Name (optional)">
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Build box" data-testid="server-add-name" />
+            </Field>
+            <Field label="Backend URL">
+              <Input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.20:8788" data-testid="server-add-url" />
+            </Field>
+          </div>
+          <Field label="Access token" hint="Stored in this browser only. Find it in ~/.salfa/token on the server host (or the `salfa serve` banner). Remote servers need --host 0.0.0.0.">
+            <div className="row">
+              <Input className="mono grow" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="paste token…" data-testid="server-add-token" />
+              <Button type="submit" variant="primary" icon={Plus} loading={adding} disabled={!url.trim() || !token.trim()} data-testid="server-add-submit">Add &amp; connect</Button>
+            </div>
+          </Field>
+        </form>
+      </SectionCard>
+
+      <SectionCard title="Backend bind address" description="Where `salfa serve` listens when no --host/--port flags are passed (setting on the default server). Keep 127.0.0.1 for local-only use; use 0.0.0.0 to reach the backend from another machine (clients must sign in with the token).">
         <div className="grid-3">
           <Field label="Host"><Input className="mono" value={host} onChange={(e) => setHost(e.target.value)} data-testid="server-host" /></Field>
           <Field label="Port"><Input className="mono" type="number" value={port} onChange={(e) => setPort(e.target.value)} data-testid="server-port" /></Field>
@@ -763,7 +863,8 @@ function BackendSection() {
       <SectionCard title="This connection">
         <div className="kv-grid">
           <div className="kv"><span>Status</span><b className={conn === 'connected' && wsOpen ? 'tone-green' : 'tone-amber'}>{conn === 'connected' ? (wsOpen ? 'Connected · live' : 'Connected · reconnecting') : conn}</b></div>
-          <div className="kv"><span>Backend URL</span><b className="mono">{settings.home || '—'}</b></div>
+          <div className="kv"><span>Default server</span><b>{active?.name || '—'} {active ? (active.isLocal ? '(local)' : '(remote)') : ''}</b></div>
+          <div className="kv"><span>Backend URL</span><b className="mono">{getApiBase()}</b></div>
           <div className="kv"><span>Salfa home</span><b className="mono">{meta?.home || '—'}</b></div>
           <div className="kv"><span>Platform (backend)</span><b>{meta?.platform || '—'}</b></div>
           <div className="kv"><span>Token file</span><b className="mono">{(meta?.home || '~/.salfa') + '/token'}</b></div>

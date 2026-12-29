@@ -9,7 +9,29 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Added
+
+- **Multiple servers (local + remote backends)** — Settings → Backend now has a *Servers* list
+  with the local server always present; adding a remote server (name, URL, token) verifies it
+  immediately and stores it in localStorage with live online/offline status and version. The
+  status bar (server dropdown with every server + status dots) and the sidebar `Live · <name>`
+  chip show the active/default server and switch it; `switchServer` reconnects the WebSocket and
+  reloads tasks/settings from the chosen backend. The **New task** dialog has a **Server** field:
+  picking another server loads its agents, providers/models, recent folders and the *Browse…*
+  directory picker from that machine, and creating the task switches the default server and
+  opens it. **Quick chats** always use the local server (no picker) — starting one while a
+  remote server is default creates it locally and switches back. `api.ts` gained an `apiFor()`
+  client factory bound to arbitrary `{baseUrl, token}` targets.
+
+### Fixed
+
+- **Changes tab shows the entire file on every server** — when a connected backend doesn't send
+  `content` in its `/changes` payload (older Salfa versions), the GUI now fetches the current
+  file text through the Files API and renders it with the hunks inline; previously only the
+  hunks/sections were visible there.
+- **Connection chip / status bar no longer always says “Local”** — both show the active
+  server's name (e.g. `Live · Remote Box`) and the status bar exposes a server dropdown listing
+  all configured servers.
 
 ## [0.2.0] - 2026-12-29
 

@@ -183,11 +183,25 @@ compaction summary and error/retry cards are visible in every mode.
 
 ## Backend
 
+- **Servers** card — every backend this GUI knows. The **local** server (the one serving this
+  page) is always in the list; add remote servers with a name (optional), URL (e.g.
+  `http://192.168.1.20:8788`) and access token (`~/.salfa/token` on the server host).
+  **Add & connect** verifies the URL + token immediately and adds the server to the list;
+  each row shows an online/offline dot, the server version, a *local*/*default* badge,
+  *Use as default* for the other servers and *Remove* (remote servers only). *Check
+  connections* re-pings every server. Tokens are kept in this browser's localStorage for this
+  origin. The default server can also be switched from the server dropdown in the status bar
+  (and from the sidebar's `Live · <server>` chip). When creating a task you can pick any
+  server — agents, providers/models, folders and *Browse* come from it. **Quick chats always
+  use the local server** (starting one while a remote server is default creates it locally
+  and switches back).
 - **Host / Port** (`server.host`, `server.port`, defaults `127.0.0.1:8788`) — where `salfa
-  serve` listens when started without `--host/--port`. Use `0.0.0.0` to reach it from other
-  devices (clients sign in with the token). Takes effect on the next server start.
-- **This connection** card — server URL, whether you are connected over a local or remote
-  address, token status (never the token itself), client version info.
+  serve` listens when started without `--host/--port` (a setting of the default server). Use
+  `0.0.0.0` to reach it from other devices (clients sign in with the token). Takes effect on
+  the next server start.
+- **This connection** card — connection status, default server name (local/remote), backend
+  URL, Salfa home, platform, token file and the *Disconnect / connect to another backend*
+  button.
 
 ## Update
 

@@ -19,6 +19,9 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [flashPath, setFlashPath] = useState<string | null>(null);
   const [flashHunk, setFlashHunk] = useState<string | null>(null);
+  // Full-file fallback for backends that don't return `content` in the changes payload (older
+  // remote servers): fetch the current file text through the Files API on demand.
+  const [fetchedContent, setFetchedContent] = useState<Record<string, { content?: string | null; truncated?: boolean; binary?: boolean; error?: string }>>({});
   const bodyRef = useRef<HTMLDivElement>(null);
   const lastFocusRef = useRef<number | null>(null);
 
@@ -28,6 +31,38 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
   const summary = changes?.summary || { files: 0, adds: 0, dels: 0 };
   const totals = useMemo(() => files.reduce((acc, f) => acc + f.hunks.length, 0), [files]);
   const selected = useMemo(() => files.find((f) => f.path === selectedPath) || null, [files, selectedPath]);
+
+  // If the server didn't send the full file text (older backend), fetch it via the Files API.
+  // Re-fetch after hunk actions (hunks key changes) because rejecting reverts the file on disk.
+  const selectedHunksKey = selected ? selected.hunks.map((h) => h.hash).join('|') : '';
+  useEffect(() => {
+    if (!selected) return;
+    if (typeof selected.content === 'string' || selected.binary || selected.status === 'D') return;
+    const path = selected.path;
+    let cancelled = false;
+    api.file(task.id, path)
+      .then((res) => {
+        if (cancelled) return;
+        setFetchedContent((cur) => ({ ...cur, [path]: { content: res.binary ? null : res.content, truncated: res.truncated, binary: res.binary } }));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setFetchedContent((cur) => ({ ...cur, [path]: { content: null, error: (err as Error).message } }));
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id, selected?.path, selected?.content, selected?.binary, selected?.status, selectedHunksKey]);
+
+  const selectedView = useMemo<DiffFile | null>(() => {
+    if (!selected) return null;
+    if (typeof selected.content === 'string' || selected.binary) return selected;
+    if (selected.status === 'D') return { ...selected, content: '' };
+    const cached = fetchedContent[selected.path];
+    if (!cached) return selected; // shows the hunks while the file text loads
+    if (cached.error) return { ...selected, content: null, content_error: cached.error };
+    if (cached.binary) return { ...selected, binary: true };
+    return { ...selected, content: cached.content ?? '', content_truncated: cached.truncated, content_error: '' };
+  }, [selected, fetchedContent]);
 
   useEffect(() => {
     void fetchChanges(task.id);
@@ -175,7 +210,7 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
           </aside>
 
           <section className="changes__main" data-testid="changes-file-view" data-path={selected?.path || ''}>
-            {selected ? (
+            {selected && selectedView ? (
               <>
                 <div className="changes__view-head">
                   <span className={cls('dfile__status', `tone-${statusLetter(selected.status).tone}`)}>{statusLetter(selected.status).letter}</span>
@@ -204,7 +239,7 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
                   </span>
                 </div>
                 <div className="changes__view-body scroll-y" ref={bodyRef}>
-                  <FileWithHunks file={selected} actions={{ onHunk, onFile, busy }} flashHunk={flashHunk} />
+                  <FileWithHunks file={selectedView} actions={{ onHunk, onFile, busy }} flashHunk={flashHunk} />
                 </div>
               </>
             ) : (

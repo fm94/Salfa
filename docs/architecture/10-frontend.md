@@ -431,12 +431,49 @@ pane on the right for the selected file (`changes-file-view`).
   opt-in — the GET `/changes` route and hunk/file action responses request it; lightweight
   callers (`emit_files_changed`, `changed_paths`, runtime turn summaries) skip reading files.
 - `components/DiffView.tsx::FileWithHunks` renders the whole file: plain `ContextRow`s outside
-  the hunks and a `HunkBlock` (sticky header with Accept/Reject) embedded at each hunk's
+  the hunks and a `HunkBlock` (sticky header with Accept/Reject hunk) embedded at each hunk's
   `new_start`, so already-accepted hunks naturally appear as ordinary lines and rejected hunks
   disappear while the file text refreshes from the server response.
+- When a server omits `content` (older remote backends), `ChangesTab` fetches the current file
+  text through `GET /api/tasks/{tid}/file` on selection (and again when the hunk list changes
+  after an action) and merges it into the rendered file; deleted files use `content: ""`.
 - Per-file *Accept file* / *Reject file* buttons sit in the selected file's header; *Accept all
   files* and Refresh stay in the top bar. Clicking a file in a chat changes card
   (`detail.focusChange`) selects it and scrolls/flashes its first hunk. The selection stays
   valid when files drop out of the list (moves to the first remaining file, or the empty state).
+
+### Server profiles & multi-server (`lib/servers.ts`, `lib/api.ts`, `lib/store.ts`)
+
+- `lib/api.ts` builds clients with `buildApi(getTarget)`: `api` is bound to the module's
+  `activeTarget` (set by `configureApi(token, baseUrl)`), while `apiFor({baseUrl, token})`
+  returns a client for any server — used for connection pings, dialog data, remote task
+  creation and quick-chat fallback. `ws.ts` keeps reading `getApiBase()` / `getToken()` of the
+  active target.
+- Profiles (`ServerProfile { id, name, baseUrl, token, isLocal, status, version, error }`) are
+  persisted in localStorage under `salfa.servers.v1` (`{activeId, profiles}`); the local
+  profile has `id: "local"`, `baseUrl: ""` (this page's origin) and is always present.
+  Pre-multi-server installs migrate their single remote (`salfa.baseUrl` + `salfa.token`) into
+  a profile on first boot; the local token is refreshed from `window.__SALFA_TOKEN__` when the
+  page is served by the local backend. The legacy `salfa.token` / `salfa.baseUrl` keys mirror
+  the active profile.
+- Store actions: `addServer` (verifies with `apiFor(...).verify()` then stores it online
+  without changing the default), `removeServer` (remote only; falls back to local when it was
+  active), `switchServer` (verifies, closes the WS, resets tasks/details/meta/settings/agents,
+  clears the saved active task, `configureApi`, `loadEverything`), `refreshServerStatuses`
+  (parallel `verify()` for non-active profiles; the active one is online by definition),
+  `createTaskOnServer` (creates through `apiFor(profile)` when the target isn't active, then
+  switches and opens the task) and `createQuickChat` (always the local profile: creates the
+  quick chat through `apiFor(local)` while a remote server is active, then switches back and
+  opens it).
+- UI: `components/ServerSwitcher.tsx` renders the active server in the status bar (the
+  `backend` segment and the task-less footer) and as the sidebar `Live · <name>` chip; its
+  portal-rendered popover lists every server with status dot, URL/version, active check,
+  click-to-switch and *Manage servers…*. Settings → Backend lists the servers (status,
+  *local*/*default* badges, *Use as default*, *Remove*), *Check connections* and the
+  *Add & connect* form. `NewTaskDialog` has a Server `<select>`: for the active server it
+  reuses store settings/agents, otherwise it fetches `getSettings()`, `agents()` and
+  `recentDirs()` through `apiFor(profile)` (clearing folders when the server changes), passes
+  the target to `DirBrowser` (new `target` prop) so *Browse…* lists that machine's filesystem,
+  and creates through `createTaskOnServer`.
 
 Next: [Persistence →](11-persistence.md)

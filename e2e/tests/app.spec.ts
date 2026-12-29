@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { spawn } from 'node:child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -8,6 +9,7 @@ import * as path from 'path';
  */
 
 const E2E_DIR = path.resolve(__dirname, '..');
+const ROOT = path.resolve(E2E_DIR, '..');
 const HOME = path.join(E2E_DIR, '.home');
 const REPO = path.join(E2E_DIR, '.repo');
 
@@ -160,6 +162,43 @@ test('changes tab: file list, full file with inline hunks, per-file actions', as
   await page.locator('[data-testid="changes-file-view"][data-path="e2e-c.js"]').getByTestId('file-reject').click();
   await expect(page.getByText('No pending changes')).toBeVisible();
   expect(fs.existsSync(path.join(REPO, 'e2e-c.js'))).toBe(false);
+});
+
+test('changes tab: full file renders via Files API fallback when a server omits content', async ({ page }) => {
+  // Older Salfa backends don't include `content` in /changes — the UI must still show the whole
+  // file by fetching it from the Files API (so remote servers on 0.1.x work too).
+  await page.route(/\/api\/tasks\/[^/]+\/changes$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const resp = await route.fetch();
+    const body = await resp.json();
+    for (const f of body.files || []) {
+      delete f.content;
+      delete f.content_truncated;
+      delete f.content_error;
+    }
+    await route.fulfill({ response: resp, json: body });
+  });
+  await boot(page);
+  await createTask(page, 'E2E fallback full file');
+  const baseLines = fs.readFileSync(path.join(REPO, 'notes.txt'), 'utf8').replace(/\n$/, '').split('\n');
+  const changed = [...baseLines];
+  changed[5] = 'line 06 fallback';
+  changed[15] = 'line 16 fallback';
+  await send(page, `mock:edit notes.txt ${changed.join('\\n')}`);
+  await allowWrite(page);
+  await expect(page.getByTestId('changes-card')).toContainText('notes.txt');
+  await page.getByTestId('review-changes').click();
+  const view = page.locator('[data-testid="changes-file-view"][data-path="notes.txt"]');
+  const full = view.getByTestId('full-file');
+  await expect(full).toBeVisible();
+  await expect(view.getByTestId('file-hunk')).toHaveCount(2);
+  // untouched line between the hunks comes from the Files API fallback, so the whole file shows
+  await expect(full.locator('.dl__row--ctx').filter({ hasText: 'line 11' })).toBeVisible();
+  await expect(full).toContainText('line 20');
+  await view.getByTestId('file-hunk').first().getByTestId('hunk-accept').click();
+  await expect(view.getByTestId('file-hunk')).toHaveCount(1);
+  await expect(full.locator('.dl__row--ctx').filter({ hasText: 'line 06 fallback' })).toBeVisible();
+  await expect(full.locator('.dl__row--ctx').filter({ hasText: 'line 11' })).toBeVisible();
 });
 
 test('files tab: directory tree and syntax-highlighted preview', async ({ page }) => {
@@ -439,6 +478,128 @@ test('quick chat header gives the title the remaining horizontal space (long tit
   expect(sizes.block).toBeGreaterThan(sizes.controls);
   expect(sizes.block).toBeGreaterThan(300);
   expect(sizes.titleScroll).toBeLessThanOrEqual(sizes.titleClient + 1);
+});
+
+test('multiple servers: add remote backend, switch from status bar, create task on it, quick chats stay local', async ({ page }) => {
+  const REMOTE_HOME = path.join(E2E_DIR, '.home-remote');
+  const REMOTE_REPO = path.join(E2E_DIR, '.repo-remote');
+  fs.rmSync(REMOTE_HOME, { recursive: true, force: true });
+  fs.rmSync(REMOTE_REPO, { recursive: true, force: true });
+  fs.mkdirSync(REMOTE_HOME, { recursive: true });
+  fs.mkdirSync(REMOTE_REPO, { recursive: true });
+  fs.writeFileSync(path.join(REMOTE_HOME, 'config.yaml'), [
+    'model:',
+    '  provider: mock',
+    '  model: mock',
+    'agent:',
+    '  verify_nudge: false',
+    'providers:',
+    '  mock:',
+    '    name: Mock (Remote)',
+    '    type: mock',
+    "    base_url: ''",
+    '    enabled: true',
+    '    models:',
+    '      - id: mock',
+    '        context_window: 128000',
+    '        max_tokens: 8000',
+    '        reasoning: none',
+    '        pricing:',
+    '          input_per_m: 1.0',
+    '          cached_input_per_m: 0.1',
+    '          output_per_m: 2.0',
+    '',
+  ].join('\n'));
+  const remote = spawn(path.join(ROOT, 'backend', '.venv', 'bin', 'python'), [
+    '-m', 'salfa', 'serve', '--port', '8793', '--no-open', '--home', REMOTE_HOME,
+  ], {
+    cwd: ROOT,
+    env: { ...process.env, SALFA_HOME: REMOTE_HOME, SALFA_NO_OPEN: '1' },
+    stdio: 'ignore',
+  });
+  try {
+    await expect.poll(() => fs.existsSync(path.join(REMOTE_HOME, 'token')), { timeout: 20_000 }).toBe(true);
+    const remoteToken = fs.readFileSync(path.join(REMOTE_HOME, 'token'), 'utf8').trim();
+    await expect.poll(async () => {
+      try {
+        const r = await fetch('http://127.0.0.1:8793/api/health');
+        return r.ok;
+      } catch {
+        return false;
+      }
+    }, { timeout: 20_000 }).toBe(true);
+
+    await boot(page);
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
+
+    // Settings → Backend: the local server is listed by default; add the remote one
+    await page.locator('.navitem', { hasText: 'Settings' }).click();
+    await page.getByTestId('settings-nav-backend').click();
+    await expect(page.locator('[data-testid="server-row"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="server-row"][data-active="1"]')).toHaveAttribute('data-server-name', 'Local');
+    await page.getByTestId('server-add-name').fill('Remote Box');
+    await page.getByTestId('server-add-url').fill('http://127.0.0.1:8793');
+    await page.getByTestId('server-add-token').fill(remoteToken);
+    await page.getByTestId('server-add-submit').click();
+    const remoteRow = page.locator('[data-testid="server-row"][data-server-name="Remote Box"]');
+    await expect(remoteRow).toBeVisible();
+    await expect(remoteRow).toContainText('http://127.0.0.1:8793');
+    await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
+
+    // Status bar switcher lists every server (with live status dots) and switches the default
+    await page.getByTestId('server-switcher-statusbar').click();
+    await expect(page.getByTestId('server-menu')).toBeVisible();
+    await expect(page.getByTestId('server-option')).toHaveCount(2);
+    await expect(page.locator('[data-testid="server-option"][data-server-name="Remote Box"] .srv-dot.is-online')).toBeVisible();
+    await page.locator('[data-testid="server-option"][data-server-name="Remote Box"]').click();
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Remote Box');
+
+    // Quick chat has no server picker: it always creates on the local server (and switches back)
+    await page.getByTestId('quick-chat').click();
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
+    await expect(page.getByTestId('task-view')).toBeVisible();
+    await expect(page.locator('.tv__meta')).toHaveCount(0);
+    const remoteBefore = await (await fetch('http://127.0.0.1:8793/api/tasks', { headers: { 'x-salfa-token': remoteToken } })).json();
+    expect(remoteBefore.tasks.length).toBe(0);
+
+    // New task dialog: pick the remote server → folders/agents/providers come from that server
+    await page.getByTestId('new-task').click();
+    await expect(page.getByTestId('new-task-server')).toBeVisible();
+    await page.getByTestId('new-task-workdir').fill('/tmp/local-only-folder');
+    await page.getByTestId('add-workspace-folder').click();
+    await expect(page.getByTestId('workspace-folder-chip')).toHaveCount(1);
+    const remoteOption = page.getByTestId('new-task-server').locator('option', { hasText: 'Remote Box' });
+    const remoteServerId = await remoteOption.getAttribute('value');
+    await page.getByTestId('new-task-server').selectOption(remoteServerId || '');
+    await expect(page.getByTestId('workspace-folder-chip')).toHaveCount(0);
+    await expect(page.getByTestId('new-task-server-loading')).toHaveCount(0);
+    await expect(page.getByTestId('new-task-provider').locator('option', { hasText: 'Mock (Remote)' })).toHaveCount(1);
+    await expect(page.getByTestId('new-task-agent')).toContainText('Default');
+    await page.getByTestId('new-task-workdir').fill(REMOTE_REPO);
+    await page.locator('.modal input[placeholder="Auto"]').fill('Remote task');
+    await page.getByTestId('create-task').click();
+    await expect(page.getByTestId('task-view')).toBeVisible();
+    await expect(page.getByTestId('task-title')).toHaveText('Remote task');
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect.poll(async () => {
+      const r = await fetch('http://127.0.0.1:8793/api/tasks', { headers: { 'x-salfa-token': remoteToken } });
+      const j = await r.json();
+      return j.tasks.map((t: { title: string }) => t.title).join('|');
+    }, { timeout: 10_000 }).toContain('Remote task');
+
+    // Reload: the remote default + server list persist (local token comes from page injection)
+    await page.reload();
+    await expect(page.locator('.app')).toBeVisible();
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect(page.getByTestId('task-title')).toHaveText('Remote task');
+    await page.locator('.navitem', { hasText: 'Settings' }).click();
+    await page.getByTestId('settings-nav-backend').click();
+    await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
+    await expect(page.locator('[data-testid="server-row"][data-active="1"]')).toHaveAttribute('data-server-name', 'Remote Box');
+  } finally {
+    remote.kill('SIGTERM');
+  }
 });
 
 test('context injection settings can be toggled and persisted', async ({ page }) => {

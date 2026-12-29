@@ -5,6 +5,7 @@ import {
   BookOpen, Bot, Brain, Plug, Plus, Search, Settings, Trash2, Wrench, X, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
+import { ServerSwitcher } from './ServerSwitcher';
 import { basename, cls, relativeTime, shortModel } from '../lib/format';
 import type { PageId, Task } from '../lib/types';
 import { SalfaMark } from './SalfaMark';
@@ -31,15 +32,13 @@ function taskGlyphClass(task: Task, unread: boolean): string {
 export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
-  const createTask = useStore((s) => s.createTask);
+  const createQuickChat = useStore((s) => s.createQuickChat);
   const [creatingQuick, setCreatingQuick] = useState(false);
   const tasks = useStore((s) => s.tasks);
   const taskOrder = useStore((s) => s.taskOrder);
   const active = useStore((s) => s.active);
   const details = useStore((s) => s.details);
   const agents = useStore((s) => s.agents);
-  const conn = useStore((s) => s.conn);
-  const wsOpen = useStore((s) => s.wsOpen);
   const meta = useStore((s) => s.meta);
   const openTask = useStore((s) => s.openTask);
   const openPage = useStore((s) => s.openPage);
@@ -64,7 +63,6 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   }, [taskOrder, tasks, query, agentName]);
 
   const isPageActive = (page: PageId) => active && active.kind === 'page' && active.page === page;
-  const host = meta?.home ? 'local' : 'remote';
 
   return (
     <aside className={cls('sidebar', sidebarOpen && 'is-open')} data-testid="sidebar">
@@ -88,7 +86,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           disabled={creatingQuick}
           onClick={async () => {
             setCreatingQuick(true);
-            await createTask({ kind: 'quick' }); // placeholder title "Quick chat"; auto-titled from the first message
+            await createQuickChat(); // always the local server — placeholder title, auto-titled from the first message
             setCreatingQuick(false);
           }}
         >
@@ -186,10 +184,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         ))}
       </nav>
 
-      <div className="conn" title={wsOpen ? 'Connected — live updates flowing' : 'Reconnecting to the backend…'}>
-        <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} />
-        <span className="conn__text">{conn === 'connected' ? (wsOpen ? 'Live' : 'Reconnecting…') : 'Offline'} · {host}</span>
-      </div>
+      <ServerSwitcher variant="conn" />
 
       <Modal
         open={!!confirmDelete}

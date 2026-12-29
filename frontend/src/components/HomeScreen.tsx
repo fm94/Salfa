@@ -50,7 +50,7 @@ export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
   const taskOrder = useStore((s) => s.taskOrder);
   const agents = useStore((s) => s.agents);
   const details = useStore((s) => s.details);
-  const createTask = useStore((s) => s.createTask);
+  const createQuickChat = useStore((s) => s.createQuickChat);
   const openPage = useStore((s) => s.openPage);
   const toast = useStore((s) => s.toast);
   const [pagesOpen, setPagesOpen] = useState(false);
@@ -70,7 +70,7 @@ export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
   const startQuick = async () => {
     setCreating(true);
     try {
-      await createTask({ kind: 'quick' });
+      await createQuickChat();
     } catch (err) {
       toast('error', 'Could not start a quick chat', (err as Error).message);
     } finally {

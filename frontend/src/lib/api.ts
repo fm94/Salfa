@@ -8,9 +8,6 @@ import type {
   DebugEntry, DebugEntryMeta,
 } from './types';
 
-let TOKEN = '';
-let BASE = ''; // '' = same origin
-
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -19,53 +16,31 @@ export class ApiError extends Error {
   }
 }
 
+/** Where a request goes: base URL ('' = this page's origin) + access token. */
+export interface ApiTarget {
+  baseUrl: string;
+  token: string;
+}
+
+let activeTarget: ApiTarget = { baseUrl: '', token: '' };
+
+const cleanBase = (baseUrl: string): string => (baseUrl || '').trim().replace(/\/+$/, '');
+
 export function configureApi(token: string, baseUrl: string): void {
-  TOKEN = token || '';
-  BASE = (baseUrl || '').replace(/\/+$/, '');
+  activeTarget = { token: token || '', baseUrl: cleanBase(baseUrl) };
+}
+
+export function getApiTarget(): ApiTarget {
+  return activeTarget;
 }
 
 export function getApiBase(): string {
-  return BASE || window.location.origin;
+  return activeTarget.baseUrl || window.location.origin;
 }
 
 export function getToken(): string {
-  return TOKEN;
+  return activeTarget.token;
 }
-
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let resp: Response;
-  try {
-    resp = await fetch(BASE + path, {
-      method,
-      headers: {
-        'x-salfa-token': TOKEN,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  } catch (err) {
-    throw new ApiError(0, 'Cannot reach the Salfa backend. Is `salfa serve` running?');
-  }
-  let data: any = null;
-  const text = await resp.text();
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = { detail: text };
-  }
-  if (!resp.ok) {
-    let detail = data?.detail;
-    if (Array.isArray(detail)) detail = detail.map((d: any) => d.msg || JSON.stringify(d)).join('; ');
-    throw new ApiError(resp.status, detail || `Request failed (${resp.status})`);
-  }
-  return data as T;
-}
-
-const get = <T,>(path: string) => request<T>('GET', path);
-const post = <T,>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
-const put = <T,>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {});
-const patch = <T,>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {});
-const del = <T,>(path: string) => request<T>('DELETE', path);
 
 const qs = (params: Record<string, string | number | boolean | undefined | null>): string => {
   const sp = new URLSearchParams();
@@ -74,7 +49,44 @@ const qs = (params: Record<string, string | number | boolean | undefined | null>
   return s ? `?${s}` : '';
 };
 
-export const api = {
+function buildApi(getTarget: () => ApiTarget) {
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const target = getTarget();
+    let resp: Response;
+    try {
+      resp = await fetch(target.baseUrl + path, {
+        method,
+        headers: {
+          'x-salfa-token': target.token,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new ApiError(0, 'Cannot reach the Salfa backend. Is `salfa serve` running?');
+    }
+    let data: any = null;
+    const text = await resp.text();
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = { detail: text };
+    }
+    if (!resp.ok) {
+      let detail = data?.detail;
+      if (Array.isArray(detail)) detail = detail.map((d: any) => d.msg || JSON.stringify(d)).join('; ');
+      throw new ApiError(resp.status, detail || `Request failed (${resp.status})`);
+    }
+    return data as T;
+  }
+
+  const get = <T,>(path: string) => request<T>('GET', path);
+  const post = <T,>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
+  const put = <T,>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {});
+  const patch = <T,>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {});
+  const del = <T,>(path: string) => request<T>('DELETE', path);
+
+  return {
   // meta / auth
   health: () => request<{ ok: boolean; version: string }>('GET', '/api/health'),
   verify: () => get<{ ok: boolean; version: string; home: string }>('/api/auth/verify'),
@@ -196,6 +208,16 @@ export const api = {
   // fs browser
   browse: (path?: string) => get<BrowseResult>(`/api/fs/browse${qs({ path })}`),
   recentDirs: () => get<{ recent: string[] }>('/api/fs/recent'),
-};
+  };
+}
+
+/** Client bound to one server (base URL + token) — for calling a non-active backend. */
+export function apiFor(target: ApiTarget) {
+  const fixed: ApiTarget = { token: target.token || '', baseUrl: cleanBase(target.baseUrl) };
+  return buildApi(() => fixed);
+}
+
+/** Client bound to the active/default server (configured via configureApi). */
+export const api = buildApi(() => activeTarget);
 
 export type { DiffFile, Preset };

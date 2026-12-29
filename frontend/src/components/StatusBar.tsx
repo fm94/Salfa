@@ -1,10 +1,10 @@
 /* Bottom status bar — configurable segments (Settings → Appearance → Status bar). */
 
 import type { ReactElement } from 'react';
-import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Server, Snowflake, Timer, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Snowflake, Timer, Zap } from 'lucide-react';
 import { useStore, useActiveTask } from '../lib/store';
 import { cls, fmtCost, fmtNumber, fmtPercent, fmtTokens, shortModel, statusLabel } from '../lib/format';
-import { getApiBase } from '../lib/api';
+import { ServerSwitcher } from './ServerSwitcher';
 
 export const STATUS_ITEMS: { id: string; label: string }[] = [
   { id: 'status', label: 'Task status' },
@@ -27,24 +27,15 @@ function cacheClass(rate: number): string {
 export function StatusBar() {
   const task = useActiveTask();
   const settings = useStore((s) => s.settings);
-  const meta = useStore((s) => s.meta);
   const wsOpen = useStore((s) => s.wsOpen);
   const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency', 'backend'];
-
-  const host = (() => {
-    try {
-      return new URL(getApiBase()).host;
-    } catch {
-      return 'backend';
-    }
-  })();
 
   if (!task) {
     return (
       <footer className="statusbar" data-testid="statusbar">
-        <span className="sb-item sb-item--muted"><Server size={12} />{host}</span>
+        <ServerSwitcher variant="statusbar-empty" />
         <span className="sb-sep" />
-        <span className="sb-item sb-item--muted">Salfa v{meta?.version || ''}</span>
+        <span className="sb-item sb-item--muted">Salfa</span>
         <span className="sb-grow" />
         <span className="sb-item sb-item--muted">
           <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} style={{ width: 6, height: 6 }} />
@@ -128,11 +119,7 @@ export function StatusBar() {
         <Timer size={12} />{(latency / 1000).toFixed(1)}s{tps ? ` · ${tps} tok/s` : ''}
       </span>
     ) : null,
-    backend: (
-      <span key="backend" className="sb-item" title={`Backend: ${getApiBase()}`}>
-        <Server size={12} />{host}
-      </span>
-    ),
+    backend: <ServerSwitcher key="backend" variant="statusbar" />,
   };
 
   return (
