@@ -11,8 +11,8 @@ flowchart LR
     A["bump_version.py 0.2.0<br/>commit + tag v0.2.0"] --> B["git push origin main v0.2.0"]
     B --> C["GitHub Actions: Release workflow"]
     C --> D["check job<br/>tag = __version__ · backend tests · ruff · wheel + sdist"]
-    C --> E["binaries (Linux · Windows) + macOS job<br/>CLI binaries · binaries smoke tests"]
-    E --> K["desktop jobs (Linux · Windows) + macOS job<br/>NSIS · dmg + zip · AppImage + deb"]
+    C --> E["binaries (Linux · Windows)<br/>CLI binaries · binaries smoke tests"]
+    E --> K["desktop jobs (Linux · Windows)<br/>NSIS · AppImage + deb"]
     D --> F["release job<br/>SHA256SUMS.txt + install.sh / install.ps1 / install.cmd"]
     E --> F
     K --> F
@@ -38,10 +38,10 @@ flowchart LR
   | Asset | How | Notes |
   | --- | --- | --- |
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
-  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` (arm64) | Apple Silicon; ad-hoc signed (`codesign --force --sign -`) so it runs without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -d com.apple.quarantine`). Intel Macs use the wheel or source install |
+  | `salfa-macos-arm64` | **temporarily disabled** — PyInstaller binary on a macOS arm64 runner | Paused: GitHub's hosted arm64 runners repeatedly failed to start (`job was not acquired by Runner of type hosted`). macOS users install the wheel or build from source |
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `Salfa-Setup-<version>.exe` | Electron desktop app, NSIS installer on `windows-2022` | Start menu + desktop shortcut, per-user; bundles `salfa-windows-x86_64.exe`; unsigned (SmartScreen) |
-  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | Electron desktop app on `macos-15` (arm64) | Apple Silicon; bundles `salfa-macos-arm64`; ad-hoc signed (`mac.identity: "-"`) so it launches without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -dr com.apple.quarantine /Applications/Salfa.app`) |
+  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | **temporarily disabled** — Electron desktop app on macOS arm64 | Paused with the macOS runner (use the wheel or source) |
   | `Salfa-<version>-x86_64.AppImage`, `Salfa-<version>-amd64.deb` | Electron desktop app on `ubuntu-22.04` | AppImage is portable; the `.deb` adds an applications-menu entry and bundles `salfa-linux-x86_64` |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
@@ -61,13 +61,12 @@ flowchart LR
      renames the executable to its asset name and **smoke tests it**: `--version`, `doctor`,
      boots `serve --no-open`, polls `/api/health`, checks the bundled UI answers `GET /`.
      Uploads one artifact per platform.
-  3. `macos` (single `macos-15` arm64 job) — builds both macOS artifacts in one job so only
-     **one** arm64 runner is needed per release (GitHub's macOS arm64 hosted pool is small and
-     jobs can be cancelled after ~15 min in the queue): builds the CLI binary, ad-hoc signs it
-     (`codesign --force --sign -`), smoke tests it, uploads `salfa-macos-arm64`, then copies the
-     binary into `desktop/bin/salfa`, runs electron-builder (`--mac dmg zip`, `mac.identity:
-     "-"` ad-hoc signing, `hardenedRuntime: false`), verifies the zipped `Salfa.app` with
-     `codesign --verify --deep --strict` and uploads `desktop-macos-arm64`.
+  3. `macos` — **temporarily disabled** (removed from `release.needs`). It used to build both
+     macOS artifacts in one arm64 job (CLI binary, ad-hoc codesign, smoke test, desktop
+     dmg/zip), but GitHub's arm64 hosted pool kept failing to acquire a runner after ~15 min.
+     Restore the job from git history (pre-v0.4.0 `release.yml`) and add `macos` back to
+     `release.needs` when the pool is reliable; macOS users install the wheel or source in the
+     meantime.
   4. `desktop` (matrix: Linux + Windows, needs `check` + `binaries`) — downloads each
      platform's backend binary artifact into `desktop/bin/`, runs `npm ci` +
      `node_modules/electron-builder` in `desktop/` (`CSC_IDENTITY_AUTO_DISCOVERY=false`) and
@@ -76,7 +75,7 @@ flowchart LR
      bundled binary on a free local port and opens the web UI in its own window;
      `scripts/smoke-desktop.mjs` validates a packaged AppImage under Xvfb through Playwright's
      `_electron` (that smoke also runs in CI's `desktop-linux` job on `main`).
-  5. `release` — needs `check`, `binaries`, `desktop` and `macos`; downloads all artifacts, adds
+  5. `release` — needs `check`, `binaries` and `desktop` (macOS disabled); downloads all artifacts, adds
      `install.sh` / `install.ps1` / `install.cmd`, writes `SHA256SUMS.txt`, extracts the
      `## [<version>]` section from `CHANGELOG.md` via `scripts/changelog_section.py` into
      `release-notes.md`, and runs `gh release create v<version> … --notes-file release-notes.md`
@@ -156,11 +155,11 @@ everything.
 5. **Verify the release page** — <https://github.com/fm94/Salfa/releases>: title
    `Salfa v0.2.0`, release notes copied from `CHANGELOG.md` (curated section, not auto-generated
    commit list), and the assets:
-   `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-windows-x86_64.exe`,
-   `Salfa-Setup-0.2.0.exe`, `Salfa-0.2.0-arm64.dmg`, `Salfa-0.2.0-arm64.zip`,
-   `Salfa-0.2.0-x86_64.AppImage`, `Salfa-0.2.0-amd64.deb`,
-   `salfa-0.2.0-py3-none-any.whl`, `salfa-0.2.0.tar.gz`, `install.sh`, `install.ps1`,
-   `install.cmd`, `SHA256SUMS.txt` (14 assets).
+   `salfa-linux-x86_64`, `salfa-windows-x86_64.exe`,
+   `Salfa-Setup-<version>.exe`, `Salfa-<version>-x86_64.AppImage`, `Salfa-<version>-amd64.deb`,
+   `salfa-<version>-py3-none-any.whl`, `salfa-<version>.tar.gz`, `install.sh`, `install.ps1`,
+   `install.cmd`, `SHA256SUMS.txt` (11 assets while the macOS job is disabled; the macOS
+   `salfa-macos-arm64`, `.dmg` and `.zip` were the other three).
 
 6. **Smoke test the install paths**
 
@@ -240,7 +239,7 @@ everything.
 | PyInstaller `objdump is required` | Linux runner missing binutils — the workflow uses `ubuntu-22.04` which has it; if you switch images, add `apt-get install -y binutils`. |
 | Binary job smoke test fails at `/api/health` | Look at the printed `serve.log`; usually a missing hidden import (add it to `packaging/salfa.spec`) or a frozen-mode bug — reproduce locally with `./scripts/build-release.sh --binary` and run `dist-bin/salfa-* serve --no-open`. |
 | `gh release create` fails with 403/404 | `permissions: contents: write` must stay in `release.yml`; for private forks check Actions → General → Workflow permissions. |
-| macOS arm64 runner unavailable | The combined `macos` job uses `macos-26` (arm64) and builds both the CLI binary and the desktop app so only one arm64 runner is needed per release. GitHub's arm64 macOS pools are capacity-constrained: a job can sit in the queue ~15–25 min and then be cancelled with `The job was not acquired by Runner of type hosted even after multiple attempts` (seen on `macos-15`; the job was acquired on `macos-26`). Swap the label between `macos-26` / `macos-15` / `macos-latest` / `xcode-27` and delete + re-push the tag when the pool is congested — the publish job is idempotent and updates the notes on re-runs. `macos-14` arm64 was rejected (`configuration 'macos-14-arm64-us-default' is not supported`). Intel macOS (x86_64) is not in the matrix — add it as `macos-15-intel` / `macos-26-intel` if needed. |
+| macOS arm64 runner unavailable | **Disabled since v0.4.0**: the `macos` job was removed from `release.yml`/`release.needs` because GitHub's hosted arm64 runners repeatedly failed to acquire a machine (15 min queue, `The job was not acquired by Runner of type hosted`, seen on both `macos-26` and `macos-15`). To re-enable, restore the job from git history and add `macos` back to `release.needs`; when keeping it enabled, swap between `macos-15` / `macos-26` / `macos-latest` / `xcode-27` and re-push the tag when the pool is congested (the publish job is idempotent). `macos-14` arm64 was rejected (`configuration 'macos-14-arm64-us-default' is not supported`). Intel macOS (x86_64) is not in the matrix — add `macos-15-intel` / `macos-26-intel` if needed. |
 | Windows checkout fails / binary missing `salfa.aux`-style module | A tracked file used a Windows-reserved device name (`aux.py`); Windows can't check it out. Renamed to `auxiliary.py`; `test_no_windows_reserved_file_names_in_repo` guards against regressions. |
 | macOS arm64 job: `The job was not acquired by Runner of type hosted even after multiple attempts` | GitHub hosted-runner capacity hiccup (not a repo problem) — re-run failed jobs in the UI or re-push the tag (`git tag -f vX.Y.Z && git push -f origin vX.Y.Z`); the concurrency group's `cancel-in-progress` replaces the stale run. macOS arm64 queues can also be slow (“Due to capacity constraints…” notice). |
 | Windows binary crashes printing the banner (`UnicodeEncodeError: 'charmap'`) | Redirected Windows stdout defaults to cp1252; `cli.reconfigure_stdio()` forces UTF-8 with `errors="replace"` at startup. |

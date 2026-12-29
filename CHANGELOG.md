@@ -101,6 +101,13 @@ for prereleases. The version has a single source of truth — `__version__` in
   (`tar` added to the lockfile by `npm audit fix`); they are not shipped in the app and require
   an upstream electron-builder release.
 
+- **macOS prebuilt artifacts temporarily paused** — GitHub's hosted arm64 runners repeatedly
+  failed to acquire a machine for the macOS job (15-minute queue, then `The job was not
+  acquired by Runner of type hosted`), blocking the 0.4.0 release. The macOS job was removed
+  from the Release workflow (`release.needs` is `check`, `binaries`, `desktop`); macOS users
+  install the Python wheel or build from source. Re-enable from the pre-v0.4.0 workflow when
+  the runner pool is reliable.
+
 ### Fixed
 
 - **Windows/work-PC TLS error when adding or testing providers** (`Could not reach Command

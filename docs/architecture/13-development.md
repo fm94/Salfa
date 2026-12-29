@@ -305,12 +305,14 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   `salfa/web_dist`; hidden imports collect `salfa`, `uvicorn`, `ddgs` (tolerating import
   failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
   `mcp.client.streamable_http`. Built by a `binaries` matrix (`ubuntu-22.04` →
-  `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`) plus a single `macos`
-  job on `macos-15` (arm64) that also builds the macOS desktop app (`salfa-macos-arm64` +
-  `Salfa-<version>-arm64.dmg`/`.zip`; add `macos-15-intel`/`macos-26-intel` → `salfa-macos-x86_64` if Intel Macs
-  should get a prebuilt binary). Each job smoke tests `--version`, `doctor`, boots
-  `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`). The macOS binary is
-  ad-hoc signed (`codesign --force --sign -`) and the app uses `mac.identity: "-"`.
+  `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`). The `macos` job that
+  built the two Apple Silicon artifacts (`salfa-macos-arm64`, `Salfa-<version>-arm64.dmg`/`.zip`,
+  ad-hoc signed via `codesign --force --sign -` and `mac.identity: "-"`) is **temporarily
+  disabled since v0.4.0**: GitHub's hosted arm64 runners repeatedly failed to acquire a
+  machine (`The job was not acquired by Runner of type hosted`). macOS users install the wheel
+  or build from source; restore the job from pre-v0.4.0 git history and re-add `macos` to
+  `release.needs` when the pool is reliable. Each binary job smoke tests `--version`,
+  `doctor`, boots `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`).
 - **Frozen-mode code paths** (`sys.frozen`):
   - `cli.ensure_cli_shim` writes `<home>/bin/salfa` + `salfa.cmd` pointing at the executable
     itself (`.cmd` written with explicit `\r\n` via `write_text(..., newline="")`).
@@ -342,9 +344,10 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     kills the whole backend process tree (`taskkill /T /F` on Windows, process-group SIGTERM on
     POSIX).
   - `package.json` + `build/` icons drive electron-builder: Windows NSIS (`Salfa-Setup-<v>.exe`,
-    Start menu + desktop shortcut, per-user), macOS arm64 dmg/zip (`Salfa-<v>-arm64.dmg`),
-    Linux AppImage + deb (`Salfa-<v>-x86_64.AppImage`, `Salfa-<v>-amd64.deb` with a desktop
-    entry). `extraResources` copies `desktop/bin/` → `resources/bin/`; the release workflow's
+    Start menu + desktop shortcut, per-user), Linux AppImage + deb (`Salfa-<v>-x86_64.AppImage`,
+    `Salfa-<v>-amd64.deb` with a desktop entry); macOS arm64 dmg/zip
+    (`Salfa-<v>-arm64.dmg`) is configured but not built while the macOS release job is
+    disabled. `extraResources` copies `desktop/bin/` → `resources/bin/`; the release workflow's
     `desktop` job downloads each platform's backend binary artifact into `desktop/bin/` and
     builds unsigned installers (`CSC_IDENTITY_AUTO_DISCOVERY=false`).
   - Local: `./scripts/build-desktop.sh [--linux AppImage deb]` (uses `dist-bin/` or

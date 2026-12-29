@@ -182,136 +182,11 @@ jobs:
           path: dist-bin/${{ matrix.asset }}
           if-no-files-found: error
 
-  # macOS arm64 builds the CLI binary AND the desktop app in one job: GitHub's macOS arm64
-  # hosted runners have tight capacity (the queue can expire after ~15 min), so acquiring a
-  # single arm64 runner per release instead of two makes the pipeline far more reliable.
-  # Intel Macs use the Python wheel or the source install.
-  macos:
-    name: macOS (binary + desktop app)
-    needs: check
-    runs-on: macos-15
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            desktop/package-lock.json
-
-      - name: Build web UI and copy it into the package
-        shell: bash
-        run: |
-          (cd frontend && npm ci --no-fund --no-audit && npm run build)
-          rm -rf backend/salfa/web_dist
-          cp -r frontend/dist backend/salfa/web_dist
-
-      - name: Install backend + PyInstaller
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e backend pyinstaller
-
-      - name: Build standalone binary
-        shell: bash
-        run: python -m PyInstaller packaging/salfa.spec --noconfirm --distpath dist-bin --workpath build/pyinstaller
-
-      - name: Ad-hoc sign the macOS binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          # No Apple Developer ID certificate in CI: an ad-hoc signature keeps Apple Silicon
-          # happy (no "damaged" error). Gatekeeper still prompts on first launch until the
-          # quarantine flag is cleared (install.sh does that automatically).
-          codesign --force --sign - dist-bin/salfa
-          codesign --verify --strict --verbose=2 dist-bin/salfa
-
-      - name: Rename + smoke test the binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          emit_error() {
-            echo "--- $1 ---"
-            [ -f "$2" ] && cat "$2"
-            local msg
-            msg=$(tail -n 40 "$2" 2>/dev/null | sed 's/%/%25/g; s/\r/%0D/g' | awk 'NR>1 {printf "%%0A"} {printf "%s", $0}')
-            echo "::error title=$1::$msg"
-          }
-          mv dist-bin/salfa dist-bin/salfa-macos-arm64
-          BIN="$PWD/dist-bin/salfa-macos-arm64"
-          "$BIN" --version > "$RUNNER_TEMP/version.log" 2>&1 || { emit_error "binary --version failed" "$RUNNER_TEMP/version.log"; exit 1; }
-          cat "$RUNNER_TEMP/version.log"
-          "$BIN" doctor > "$RUNNER_TEMP/doctor.log" 2>&1 || { emit_error "binary doctor failed" "$RUNNER_TEMP/doctor.log"; exit 1; }
-          cat "$RUNNER_TEMP/doctor.log"
-          HOMEDIR="$RUNNER_TEMP/salfa-smoke"
-          SALFA_HOME="$HOMEDIR" "$BIN" serve --port 8798 --no-open --home "$HOMEDIR" > "$RUNNER_TEMP/serve.log" 2>&1 &
-          SERVER_PID=$!
-          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
-          OK=0
-          for i in $(seq 1 60); do
-            if curl -fsS -o /dev/null http://127.0.0.1:8798/api/health 2>/dev/null; then OK=1; break; fi
-            if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
-            sleep 0.5
-          done
-          if [ "$OK" != 1 ]; then emit_error "binary serve failed on salfa-macos-arm64" "$RUNNER_TEMP/serve.log"; exit 1; fi
-          curl -fsS http://127.0.0.1:8798/api/health; echo
-          curl -fsS http://127.0.0.1:8798/ -o "$RUNNER_TEMP/index.html" || { emit_error "GET / failed" "$RUNNER_TEMP/serve.log"; exit 1; }
-          grep -q 'id="root"' "$RUNNER_TEMP/index.html" || { emit_error "bundled UI not served" "$RUNNER_TEMP/index.html"; exit 1; }
-          echo "bundled web UI served"
-          kill "$SERVER_PID" 2>/dev/null || true
-          sleep 1
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: salfa-macos-arm64
-          path: dist-bin/salfa-macos-arm64
-          if-no-files-found: error
-
-      - name: Prepare desktop backend binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p desktop/bin
-          cp dist-bin/salfa-macos-arm64 desktop/bin/salfa
-          chmod +x desktop/bin/salfa
-
-      - name: Install Electron tooling
-        working-directory: desktop
-        run: npm ci --no-fund --no-audit
-
-      - name: Build desktop installer
-        working-directory: desktop
-        shell: bash
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"  # ad-hoc signing via mac.identity "-"
-        run: npm run dist -- --mac dmg zip
-
-      - name: Verify macOS app signature (ad-hoc)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/macapp"
-          unzip -q desktop/dist/Salfa-*-arm64.zip -d "$RUNNER_TEMP/macapp"
-          APP="$(find "$RUNNER_TEMP/macapp" -maxdepth 3 -name 'Salfa.app' -type d | head -1)"
-          test -n "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv "$APP" 2>&1 | grep -E "Signature|TeamIdentifier"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-macos-arm64
-          path: |
-            desktop/dist/*.dmg
-            desktop/dist/*.zip
-          if-no-files-found: error
+  # macOS arm64 artifacts are temporarily disabled: GitHub's hosted arm64 runners kept
+  # failing to acquire a machine (15 min queue, "job was not acquired by Runner of type
+  # hosted"). macOS users install the Python wheel or build from source; re-enable this
+  # job (see git history before v0.4.0) and add `macos` back to `release.needs` when the
+  # runner pool is reliable again.
 
   desktop:
     name: Desktop installer (${{ matrix.label }})
@@ -384,7 +259,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [check, binaries, desktop, macos]
+    needs: [check, binaries, desktop]
     runs-on: ubuntu-22.04
     # Only the publishing job gets a write token; build jobs run untrusted dependency code with read-only access.
     permissions:
