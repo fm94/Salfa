@@ -306,7 +306,7 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
   `mcp.client.streamable_http`. Built by a `binaries` matrix (`ubuntu-22.04` →
   `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`) plus a single `macos`
-  job on `macos-26` (arm64) that also builds the macOS desktop app (`salfa-macos-arm64` +
+  job on `macos-15` (arm64) that also builds the macOS desktop app (`salfa-macos-arm64` +
   `Salfa-<version>-arm64.dmg`/`.zip`; add `macos-15-intel`/`macos-26-intel` → `salfa-macos-x86_64` if Intel Macs
   should get a prebuilt binary). Each job smoke tests `--version`, `doctor`, boots
   `serve --no-open` and checks `/api/health` + the bundled UI (`id="root"`). The macOS binary is

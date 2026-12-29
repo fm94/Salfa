@@ -38,10 +38,10 @@ flowchart LR
   | Asset | How | Notes |
   | --- | --- | --- |
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
-  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-26` | Apple Silicon; ad-hoc signed (`codesign --force --sign -`) so it runs without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -d com.apple.quarantine`). Intel Macs use the wheel or source install |
+  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-15` (arm64) | Apple Silicon; ad-hoc signed (`codesign --force --sign -`) so it runs without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -d com.apple.quarantine`). Intel Macs use the wheel or source install |
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `Salfa-Setup-<version>.exe` | Electron desktop app, NSIS installer on `windows-2022` | Start menu + desktop shortcut, per-user; bundles `salfa-windows-x86_64.exe`; unsigned (SmartScreen) |
-  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | Electron desktop app on `macos-26` | Apple Silicon; bundles `salfa-macos-arm64`; ad-hoc signed (`mac.identity: "-"`) so it launches without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -dr com.apple.quarantine /Applications/Salfa.app`) |
+  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | Electron desktop app on `macos-15` (arm64) | Apple Silicon; bundles `salfa-macos-arm64`; ad-hoc signed (`mac.identity: "-"`) so it launches without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -dr com.apple.quarantine /Applications/Salfa.app`) |
   | `Salfa-<version>-x86_64.AppImage`, `Salfa-<version>-amd64.deb` | Electron desktop app on `ubuntu-22.04` | AppImage is portable; the `.deb` adds an applications-menu entry and bundles `salfa-linux-x86_64` |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
@@ -61,7 +61,7 @@ flowchart LR
      renames the executable to its asset name and **smoke tests it**: `--version`, `doctor`,
      boots `serve --no-open`, polls `/api/health`, checks the bundled UI answers `GET /`.
      Uploads one artifact per platform.
-  3. `macos` (single `macos-26` arm64 job) — builds both macOS artifacts in one job so only
+  3. `macos` (single `macos-15` arm64 job) — builds both macOS artifacts in one job so only
      **one** arm64 runner is needed per release (GitHub's macOS arm64 hosted pool is small and
      jobs can be cancelled after ~15 min in the queue): builds the CLI binary, ad-hoc signs it
      (`codesign --force --sign -`), smoke tests it, uploads `salfa-macos-arm64`, then copies the
