@@ -104,7 +104,7 @@ interface Store {
   openTask: (id: string) => void;
   openPage: (page: PageId, param?: string) => void;
   refreshDetail: (id: string) => Promise<void>;
-  fetchChanges: (id: string) => Promise<void>;
+  fetchChanges: (id: string, force?: boolean) => Promise<void>;
   patchDetail: (id: string, patch: Partial<DetailState>) => void;
   toast: (kind: Toast['kind'], title: string, detail?: string) => void;
   dismissToast: (id: string) => void;
@@ -715,9 +715,9 @@ export const useStore = create<Store>((set, get) => ({
     }
   },
 
-  fetchChanges: async (id) => {
+  fetchChanges: async (id, force = false) => {
     try {
-      const changes = await api.changes(id);
+      const changes = await api.changes(id, force);
       set((s) => {
         const cur = s.details[id] || emptyDetail();
         return { details: { ...s.details, [id]: { ...cur, changes } } };

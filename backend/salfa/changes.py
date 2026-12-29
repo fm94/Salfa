@@ -14,6 +14,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +44,19 @@ MAX_CHANGE_CONTENT_BYTES = 600_000
 
 
 class ChangeTracker:
+    # Short TTL for API-level change/path caches. Mutations through Salfa invalidate
+    # explicitly; the TTL only bounds staleness for edits made outside the app.
+    CACHE_TTL_S = 10.0
+    GIT_ROOT_TTL_S = 30.0
+
     def __init__(self, paths: Paths, db: Any = None):
         self.paths = paths
         self.db = db
+        self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._cache_lock = threading.RLock()
+        self._git_root_cache: dict[str, tuple[float, str | None]] = {}
+        # Deferred (background) baseline init: waiters block on the event until ready.
+        self._baseline_events: dict[str, threading.Event] = {}
 
     # --- process helpers -------------------------------------------------
     @staticmethod
@@ -78,10 +90,45 @@ class ChangeTracker:
         wd = Path(workdir)
         if not wd.is_dir():
             return None
+        key = os.path.normcase(os.path.abspath(str(wd)))
+        now = time.monotonic()
+        with self._cache_lock:
+            hit = self._git_root_cache.get(key)
+        if hit and now - hit[0] < self.GIT_ROOT_TTL_S:
+            return hit[1]
         rc, out, _ = self._run(["git", "-C", str(wd), "rev-parse", "--show-toplevel"])
-        if rc == 0 and out.strip():
-            return out.strip()
-        return None
+        root = out.strip() if rc == 0 and out.strip() else None
+        with self._cache_lock:
+            self._git_root_cache[key] = (now, root)
+        return root
+
+    # --- cache / deferred baseline helpers -------------------------------
+    def begin_baseline(self, task_id: str) -> None:
+        """Mark a background baseline init as running for ``task_id``."""
+        with self._cache_lock:
+            self._baseline_events[task_id] = threading.Event()
+
+    def finish_baseline(self, task_id: str, *, prime_empty: bool = False) -> None:
+        """Release waiters; optionally seed the change cache with "no changes"."""
+        with self._cache_lock:
+            if prime_empty:
+                self._cache[task_id] = (time.monotonic(), [])
+            ev = self._baseline_events.pop(task_id, None)
+        if ev is not None:
+            ev.set()
+
+    def wait_baseline(self, task_id: str, timeout: float = 180.0) -> None:
+        with self._cache_lock:
+            ev = self._baseline_events.get(task_id)
+        if ev is not None:
+            ev.wait(timeout)
+
+    def invalidate(self, task_id: str | None = None) -> None:
+        with self._cache_lock:
+            if task_id is None:
+                self._cache.clear()
+            else:
+                self._cache.pop(task_id, None)
 
     # --- baseline --------------------------------------------------------
     def init_baseline(self, task_id: str, workdir: str) -> dict[str, Any]:
@@ -112,8 +159,9 @@ class ChangeTracker:
 
     def _walk_files(self, root: Path) -> list[Path]:
         out: list[Path] = []
+        skip = SNAPSHOT_SKIP_DIRS
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(d for d in dirnames if d not in SNAPSHOT_SKIP_DIRS)
+            dirnames[:] = sorted(d for d in dirnames if d.lower() not in skip)
             for fn in sorted(filenames):
                 out.append(Path(dirpath) / fn)
                 if len(out) >= SNAPSHOT_MAX_FILES:
@@ -129,31 +177,66 @@ class ChangeTracker:
         if snap_dir.exists():
             shutil.rmtree(snap_dir, ignore_errors=True)
         snap_dir.mkdir(parents=True, exist_ok=True)
-        manifest: dict[str, str] = {}
+        manifest: dict[str, dict[str, Any]] = {}
+        made_dirs: set[Path] = set()
         for p in self._walk_files(wd):
             try:
+                st = p.stat()
+                if st.st_size > SNAPSHOT_MAX_FILE_BYTES:
+                    continue
                 raw = p.read_bytes()
             except OSError:
                 continue
             if len(raw) > SNAPSHOT_MAX_FILE_BYTES or self._is_binary_bytes(raw):
                 continue
             rel = str(p.relative_to(wd))
-            manifest[rel] = hashlib.sha256(raw).hexdigest()
+            manifest[rel] = {
+                "hash": hashlib.sha256(raw).hexdigest(),
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "ctime_ns": st.st_ctime_ns,
+            }
             dest = snap_dir / "files" / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            parent = dest.parent
+            if parent not in made_dirs:
+                parent.mkdir(parents=True, exist_ok=True)
+                made_dirs.add(parent)
             dest.write_bytes(raw)
         (snap_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         return {"kind": "snapshot", "root": str(wd), "snapshot_dir": str(snap_dir), "files": len(manifest)}
 
     # --- changes ---------------------------------------------------------
-    def _raw_files(self, task: dict[str, Any]) -> list[dict[str, Any]]:
+    def _raw_files(
+        self, task: dict[str, Any], *, use_cache: bool = False, refresh: bool = False, wait: bool = True,
+    ) -> list[dict[str, Any]]:
         """All changed files vs the task baseline (no accepted-hunk filtering)."""
         baseline = task.get("baseline") or {}
+        if baseline.get("kind") == "pending":
+            if not wait:
+                return []
+            self.wait_baseline(task["id"])
+            if self.db is not None:
+                fresh = self.db.get_task(task["id"])
+                if fresh:
+                    task = fresh
+                    baseline = fresh.get("baseline") or {}
+            if baseline.get("kind") == "pending":
+                return []
+        if use_cache and not refresh:
+            with self._cache_lock:
+                hit = self._cache.get(task["id"])
+            if hit and time.monotonic() - hit[0] < self.CACHE_TTL_S:
+                return hit[1]
         if baseline.get("kind") == "git":
-            return self._git_changes(baseline)
-        if baseline.get("kind") == "snapshot":
-            return self._snapshot_changes(baseline)
-        return []
+            data = self._git_changes(baseline)
+        elif baseline.get("kind") == "snapshot":
+            data = self._snapshot_changes(baseline)
+        else:
+            data = []
+        if use_cache:
+            with self._cache_lock:
+                self._cache[task["id"]] = (time.monotonic(), data)
+        return data
 
     def _git_changes(self, baseline: dict[str, Any]) -> list[dict[str, Any]]:
         root, tree = baseline["root"], baseline["tree"]
@@ -212,25 +295,45 @@ class ChangeTracker:
         root = Path(baseline["root"])
         snap_dir = Path(baseline["snapshot_dir"])
         try:
-            manifest: dict[str, str] = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
+            manifest_raw: dict[str, Any] = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            manifest = {}
-        # Hash while scanning so each file is read once here (previously hashes were recomputed
-        # in a second pass over the whole tree).
-        current: dict[str, tuple[Path, str]] = {}
+            manifest_raw = {}
+        # Old snapshots stored plain sha256 strings; new ones also carry stat metadata so
+        # unchanged files are skipped without reading them (a stat-only pass is an order of
+        # magnitude faster on Windows, where Defender scans every open/read).
+        manifest: dict[str, str] = {}
+        for rel, ent in manifest_raw.items():
+            manifest[rel] = ent if isinstance(ent, str) else str((ent or {}).get("hash") or "")
+        current: dict[str, tuple[Path, str, str | None]] = {}
         for p in self._walk_files(root):
+            rel = str(p.relative_to(root))
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            old_entry = manifest_raw.get(rel)
+            if (
+                isinstance(old_entry, dict)
+                and old_entry.get("size") == st.st_size
+                and old_entry.get("mtime_ns") == st.st_mtime_ns
+                and old_entry.get("ctime_ns") == st.st_ctime_ns
+            ):
+                current[rel] = (p, str(old_entry.get("hash") or ""), None)
+                continue
+            if st.st_size > SNAPSHOT_MAX_FILE_BYTES:
+                continue
             try:
                 raw = p.read_bytes()
             except OSError:
                 continue
             if len(raw) > SNAPSHOT_MAX_FILE_BYTES or self._is_binary_bytes(raw):
                 continue
-            current[str(p.relative_to(root))] = (p, hashlib.sha256(raw).hexdigest())
+            current[rel] = (p, hashlib.sha256(raw).hexdigest(), raw.decode("utf-8", errors="replace"))
         files: list[dict[str, Any]] = []
         for rel in sorted(set(manifest) | set(current)):
             old_hash = manifest.get(rel)
             cur = current.get(rel)
-            p, new_hash = (cur if cur is not None else (None, None))
+            p, new_hash, cached_text = (cur if cur is not None else (None, None, None))
             if old_hash == new_hash:
                 continue
             status = "A" if old_hash is None else ("D" if new_hash is None else "M")
@@ -239,10 +342,15 @@ class ChangeTracker:
                 old_text = old_path.read_text(encoding="utf-8", errors="replace") if old_path.exists() else ""
             except OSError:
                 old_text = ""
-            try:
-                new_text = p.read_text(encoding="utf-8", errors="replace") if p else ""
-            except OSError:
+            if p is None:
                 new_text = ""
+            elif cached_text is not None:
+                new_text = cached_text
+            else:
+                try:
+                    new_text = p.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    new_text = ""
             diff_text = unified_diff_text(old_text, new_text, rel)
             parsed = parse_unified_diff(diff_text)
             entry = parsed[0] if parsed else {"path": rel, "old_path": None, "status": status, "binary": False, "hunks": []}
@@ -267,6 +375,7 @@ class ChangeTracker:
 
     def changes(
         self, task: dict[str, Any], *, include_accepted: bool = False, include_content: bool = False,
+        use_cache: bool = False, refresh: bool = False, wait: bool = True,
     ) -> dict[str, Any]:
         """Pending changes for the task (accepted hunks filtered out by default).
 
@@ -278,7 +387,7 @@ class ChangeTracker:
         accepted = set()
         if self.db is not None and not include_accepted:
             accepted = self.db.accepted_hunks(task["id"])
-        raw = self._raw_files(task)
+        raw = self._raw_files(task, use_cache=use_cache, refresh=refresh, wait=wait)
         out_files: list[dict[str, Any]] = []
         total_adds = total_dels = 0
         for f in raw:
@@ -305,8 +414,13 @@ class ChangeTracker:
             "baseline_kind": (task.get("baseline") or {}).get("kind"),
         }
 
-    def changed_paths(self, task: dict[str, Any]) -> set[str]:
-        return {f["path"] for f in self.changes(task, include_accepted=True)["files"]}
+    def changed_paths(
+        self, task: dict[str, Any], *, use_cache: bool = False, refresh: bool = False, wait: bool = True,
+    ) -> set[str]:
+        return {
+            f["path"]
+            for f in self._raw_files(task, use_cache=use_cache, refresh=refresh, wait=wait)
+        }
 
     # --- accept / reject -------------------------------------------------
     def _target_path(self, task: dict[str, Any], path: str) -> Path:
@@ -371,6 +485,7 @@ class ChangeTracker:
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
+            self.invalidate(task["id"])
         return {"ok": not errors, "reverted": reverted, "errors": errors}
 
     def reject_file(self, task: dict[str, Any], path: str) -> dict[str, Any]:
@@ -410,6 +525,7 @@ class ChangeTracker:
                 pass
             except OSError as exc:
                 return {"ok": False, "error": str(exc)}
+        self.invalidate(task["id"])
         return {"ok": True}
 
     def _find_raw(self, task: dict[str, Any], path: str) -> dict[str, Any] | None:

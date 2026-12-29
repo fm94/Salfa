@@ -13,6 +13,8 @@ export interface ModelSpec {
   context_window: number;
   max_tokens: number;
   reasoning: 'auto' | 'deepseek' | 'openai' | 'none';
+  /** Copilot endpoint route ("chat" | "responses" | "messages"), stored by discovery. */
+  api?: string;
   pricing?: Pricing | null;
 }
 
@@ -250,6 +252,7 @@ export interface DiscoveredModel {
   context_window: number;
   max_tokens: number;
   known?: boolean;
+  api?: string;
 }
 
 export interface ToolCall { id: string; name: string; arguments: string }
@@ -388,6 +391,8 @@ export interface ChangesData {
   files: DiffFile[];
   summary: { files: number; adds: number; dels: number };
   baseline_kind: string | null;
+  /** True while the task's baseline snapshot is still being built in the background. */
+  baseline_pending?: boolean;
 }
 
 export interface TaskDetail {

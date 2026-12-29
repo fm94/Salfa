@@ -272,6 +272,49 @@ async def test_mcp_endpoints(home: Path):
         assert (await c.get("/api/mcp", headers=H)).json()["servers"] == []
 
 
+async def test_task_creation_defers_baseline_snapshot(home: Path, tmp_path: Path):
+    """POST /api/tasks must return immediately; the baseline is captured in a background thread."""
+    import asyncio
+    import threading
+
+    rt = mock_runtime(home)
+    proj = tmp_path / "big"
+    proj.mkdir()
+    (proj / "a.txt").write_text("a\n")
+    gate = threading.Event()
+    original = rt.tracker.init_baseline
+
+    def slow_baseline(task_id: str, workdir: str):
+        assert gate.wait(5), "test never released the baseline gate"
+        return original(task_id, workdir)
+
+    rt.tracker.init_baseline = slow_baseline  # type: ignore[method-assign]
+    async with make_client(rt) as c:
+        r = await asyncio.wait_for(
+            c.post("/api/tasks", headers=H, json={"workdir": str(proj), "provider_id": "mock", "model": "mock-1"}),
+            timeout=2.0,
+        )
+        assert r.status_code == 200, r.text
+        tid = r.json()["task"]["id"]
+        assert rt.db.get_task(tid)["baseline"]["kind"] == "pending"
+        ch = await asyncio.wait_for(c.get(f"/api/tasks/{tid}/changes", headers=H), timeout=2.0)
+        assert ch.status_code == 200 and ch.json()["baseline_pending"] is True
+        gate.set()
+        for _ in range(200):
+            task = rt.db.get_task(tid)
+            if (task.get("baseline") or {}).get("kind") == "snapshot":
+                break
+            await asyncio.sleep(0.01)
+        assert rt.db.get_task(tid)["baseline"]["kind"] == "snapshot"
+        # once the baseline is ready the cache is primed and edits are detected after invalidation
+        ch = await c.get(f"/api/tasks/{tid}/changes", headers=H)
+        assert ch.json()["files"] == []
+        (proj / "b.txt").write_text("b\n")
+        rt.emit_files_changed(tid)
+        ch = await c.get(f"/api/tasks/{tid}/changes", headers=H)
+        assert [f["path"] for f in ch.json()["files"]] == ["b.txt"]
+
+
 def test_spa_serves_index_with_local_token_injection(home: Path, tmp_path: Path):
     rt = mock_runtime(home)
     dist = tmp_path / "dist"

@@ -168,7 +168,7 @@ function buildApi(getTarget: () => ApiTarget) {
   resolveQuestion: (id: string, answer: string) => post<{ ok: boolean }>(`/api/questions/${id}`, { answer }),
 
   // changes
-  changes: (taskId: string) => get<ChangesData>(`/api/tasks/${taskId}/changes`),
+  changes: (taskId: string, refresh = false) => get<ChangesData>(`/api/tasks/${taskId}/changes${refresh ? '?refresh=1' : ''}`),
   hunkAction: (taskId: string, path: string, hunk_hash: string, action: 'accept' | 'reject') =>
     post<{ result: { ok: boolean; error?: string; reverted?: number; accepted?: number }; changes: ChangesData }>(`/api/tasks/${taskId}/changes/hunk`, { path, hunk_hash, action }),
   fileAction: (taskId: string, path: string, action: 'accept' | 'reject') =>
@@ -196,9 +196,9 @@ function buildApi(getTarget: () => ApiTarget) {
   updateApply: (restart = true) => post<UpdateApplyResult>('/api/update/apply', { restart }),
 
   // review
-  reviewStatus: (path: string) => get<ReviewStatus>(`/api/review/status${qs({ path })}`),
-  reviewDiff: (path: string, mode: string, opts: { base?: string; head?: string; ref?: string } = {}) =>
-    get<ReviewDiff>(`/api/review/diff${qs({ path, mode, ...opts })}`),
+  reviewStatus: (path: string, refresh = false) => get<ReviewStatus>(`/api/review/status${qs({ path, refresh: refresh || undefined })}`),
+  reviewDiff: (path: string, mode: string, opts: { base?: string; head?: string; ref?: string; refresh?: boolean } = {}) =>
+    get<ReviewDiff>(`/api/review/diff${qs({ path, mode, ...opts, refresh: opts.refresh || undefined })}`),
 
   // debug (captured model requests/responses)
   debugEntries: (taskId: string) => get<{ enabled: boolean; entries: DebugEntryMeta[] }>(`/api/tasks/${taskId}/debug`),

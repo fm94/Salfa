@@ -678,6 +678,7 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             kind=str(body.get("kind") or "task"),
             extra_dirs=body.get("extra_dirs") if isinstance(body.get("extra_dirs"), list) else None,
             workflow_id=body.get("workflow_id") or None,
+            defer_baseline=True,
         )
     except ValueError as exc:
         raise _bad(str(exc)) from exc
@@ -861,12 +862,23 @@ async def resolve_question(request: Request, qid: str, body: dict = Body(...)) -
 # ---------------------------------------------------------------------------
 
 @router.get("/tasks/{tid}/changes", dependencies=[Depends(require_auth)])
-async def task_changes(request: Request, tid: str) -> dict[str, Any]:
+async def task_changes(request: Request, tid: str, refresh: bool = False) -> dict[str, Any]:
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
+    if (task.get("baseline") or {}).get("kind") == "pending":
+        # Baseline snapshot still building in the background; the GUI refreshes on files.changed.
+        return {
+            "task_id": tid,
+            "files": [],
+            "summary": {"files": 0, "adds": 0, "dels": 0},
+            "baseline_kind": "pending",
+            "baseline_pending": True,
+        }
     try:
         # include_content: the Changes tab renders the full file with hunks inline
-        return rt.tracker.changes(task, include_content=True)
+        return await asyncio.to_thread(
+            rt.tracker.changes, task, include_content=True, use_cache=True, refresh=refresh,
+        )
     except Exception as exc:  # noqa: BLE001
         raise _bad(f"could not compute changes: {exc}") from exc
 
@@ -882,13 +894,13 @@ async def change_hunk_action(request: Request, tid: str, body: dict = Body(...))
         raise _bad("path, hunk_hash and action (accept|reject) are required")
     try:
         if action == "accept":
-            result = rt.tracker.accept(task, path, [hunk_hash])
+            result = await asyncio.to_thread(rt.tracker.accept, task, path, [hunk_hash])
         else:
             result = await asyncio.to_thread(rt.tracker.reject, task, path, [hunk_hash])
     except Exception as exc:  # noqa: BLE001
         raise _bad(str(exc)) from exc
     await asyncio.to_thread(rt.emit_files_changed, tid)
-    return {"result": result, "changes": rt.tracker.changes(task, include_content=True)}
+    return {"result": result, "changes": await asyncio.to_thread(rt.tracker.changes, task, include_content=True, use_cache=True)}
 
 
 @router.post("/tasks/{tid}/changes/file", dependencies=[Depends(require_auth)])
@@ -901,13 +913,13 @@ async def change_file_action(request: Request, tid: str, body: dict = Body(...))
         raise _bad("path and action (accept|reject) are required")
     try:
         if action == "accept":
-            result = rt.tracker.accept_file(task, path)
+            result = await asyncio.to_thread(rt.tracker.accept_file, task, path)
         else:
             result = await asyncio.to_thread(rt.tracker.reject_file, task, path)
     except Exception as exc:  # noqa: BLE001
         raise _bad(str(exc)) from exc
     await asyncio.to_thread(rt.emit_files_changed, tid)
-    return {"result": result, "changes": rt.tracker.changes(task, include_content=True)}
+    return {"result": result, "changes": await asyncio.to_thread(rt.tracker.changes, task, include_content=True, use_cache=True)}
 
 
 # ---------------------------------------------------------------------------
@@ -919,7 +931,7 @@ async def task_files(request: Request, tid: str, path: str = "", root: str = "")
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     try:
-        return rt.list_dir(task, path, root=root)
+        return await asyncio.to_thread(rt.list_dir, task, path, root=root)
     except ValueError as exc:
         raise _bad(str(exc)) from exc
 
@@ -929,7 +941,7 @@ async def task_file(request: Request, tid: str, path: str, root: str = "") -> di
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     try:
-        return rt.read_workfile(task, path, root=root)
+        return await asyncio.to_thread(rt.read_workfile, task, path, root=root)
     except ValueError as exc:
         raise _bad(str(exc)) from exc
 
@@ -990,18 +1002,21 @@ async def task_symbols(request: Request, tid: str, q: str = "", file: str = "", 
 # ---------------------------------------------------------------------------
 
 @router.get("/review/status", dependencies=[Depends(require_auth)])
-async def review_status(request: Request, path: str) -> dict[str, Any]:
+async def review_status(request: Request, path: str, refresh: bool = False) -> dict[str, Any]:
     rt = rt_of(request)
-    data = await asyncio.to_thread(rt.review_status, path)
+    data = await asyncio.to_thread(rt.review_status, path, refresh=refresh)
     if data.get("is_git"):
         rt.touch_recent_dir(data["repo_root"])
     return data
 
 
 @router.get("/review/diff", dependencies=[Depends(require_auth)])
-async def review_diff(request: Request, path: str, mode: str = "working", base: str | None = None, head: str | None = None, ref: str | None = None) -> dict[str, Any]:
+async def review_diff(
+    request: Request, path: str, mode: str = "working", base: str | None = None,
+    head: str | None = None, ref: str | None = None, refresh: bool = False,
+) -> dict[str, Any]:
     rt = rt_of(request)
-    return await asyncio.to_thread(rt.review_diff, path, mode, base=base, head=head, ref=ref)
+    return await asyncio.to_thread(rt.review_diff, path, mode, base=base, head=head, ref=ref, refresh=refresh)
 
 
 # ---------------------------------------------------------------------------

@@ -1071,6 +1071,7 @@ class Runtime:
         kind: str = "task",
         extra_dirs: list[Any] | None = None,
         workflow_id: str | None = None,
+        defer_baseline: bool = False,
     ) -> dict[str, Any]:
         settings = self.settings
         kind = "quick" if kind == "quick" else "task"
@@ -1127,15 +1128,70 @@ class Runtime:
             context_window=int(mspec.get("context_window") or 128_000),
         )
         if kind == "task" and wd is not None:
-            try:
-                baseline = self.tracker.init_baseline(task["id"], str(wd))
-                self.db.update_task(task["id"], baseline=baseline)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("baseline snapshot failed for %s: %s", task["id"], exc)
+            can_defer = False
+            if defer_baseline:
+                try:
+                    asyncio.get_running_loop()
+                    can_defer = True
+                except RuntimeError:
+                    can_defer = False
+            if can_defer:
+                # Task creation returns instantly; the git/snapshot baseline is built in a
+                # background thread and the GUI refreshes when it finishes (large folders with
+                # Windows Defender scanning used to block task creation for ~10 seconds).
+                self.tracker.begin_baseline(task["id"])
+                self.db.update_task(task["id"], baseline={"kind": "pending", "root": str(wd)})
+                self._start_baseline_thread(task["id"], str(wd))
+            else:
+                try:
+                    baseline = self.tracker.init_baseline(task["id"], str(wd))
+                    self.db.update_task(task["id"], baseline=baseline)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("baseline snapshot failed for %s: %s", task["id"], exc)
         self.build_epoch(task["id"], bump=False)
         task = self.db.get_task(task["id"])  # type: ignore[assignment]
         self.emit(task["id"], "task.created", {"task": task})
         return task
+
+    def _start_baseline_thread(self, task_id: str, workdir: str) -> None:
+        """Build the change-tracking baseline off the event loop."""
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        def _work() -> None:
+            try:
+                baseline = self.tracker.init_baseline(task_id, workdir)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("baseline snapshot failed for %s: %s", task_id, exc)
+                baseline = {"kind": "none", "root": workdir}
+            if self.db.get_task(task_id) is None:
+                self.tracker.finish_baseline(task_id)
+                return
+            # Persist and release waiters from this thread: a request/tool waiting on the
+            # baseline must not depend on the event loop running a callback (that would
+            # deadlock when the waiter itself is on the event loop).
+            self.db.update_task(task_id, baseline=baseline)
+            self.tracker.finish_baseline(task_id, prime_empty=True)
+
+            def _done() -> None:
+                updated = self.db.get_task(task_id)
+                if updated:
+                    self.emit(task_id, "task.updated", {"task": updated})
+                self.emit_files_changed(task_id)
+
+            if loop is not None and loop.is_running():
+                try:
+                    loop.call_soon_threadsafe(_done)
+                except RuntimeError:
+                    pass
+            else:
+                _done()
+
+        import threading
+
+        threading.Thread(target=_work, name=f"salfa-baseline-{task_id[:8]}", daemon=True).start()
 
     def build_epoch(self, task_id: str, *, bump: bool = True) -> dict[str, Any] | None:
         task = self.db.get_task(task_id)
@@ -1658,8 +1714,10 @@ class Runtime:
         task = self.db.get_task(task_id)
         if task is None:
             return
+        self.tracker.invalidate(task_id)
+        self.review.invalidate()
         try:
-            data = self.tracker.changes(task, include_accepted=False)
+            data = self.tracker.changes(task, include_accepted=False, use_cache=True)
         except Exception as exc:  # noqa: BLE001
             logger.warning("changes computation failed: %s", exc)
             return
@@ -1889,9 +1947,10 @@ class Runtime:
         if not target.is_dir():
             raise ValueError("not a directory")
         changed: set[str] = set()
-        if is_primary:
+        pending = (task.get("baseline") or {}).get("kind") == "pending"
+        if is_primary and not pending:
             try:
-                changed = self.tracker.changed_paths(task)
+                changed = self.tracker.changed_paths(task, use_cache=True, wait=False)
             except Exception:  # noqa: BLE001
                 pass
         repo_root = self.tracker.git_root(wd) if is_primary else None
@@ -2190,8 +2249,8 @@ class Runtime:
         return text + "\n\n<referenced-context>\n" + "\n\n".join(blocks) + "\n</referenced-context>", metas
 
     # --- review helpers --------------------------------------------------
-    def review_status(self, path: str) -> dict[str, Any]:
-        return self.review.status(path)
+    def review_status(self, path: str, *, refresh: bool = False) -> dict[str, Any]:
+        return self.review.status(path, refresh=refresh)
 
     def review_diff(self, path: str, mode: str, **kw: Any) -> dict[str, Any]:
         return self.review.diff(path, mode, **kw)

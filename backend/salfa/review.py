@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +33,16 @@ def _git(root: str, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
         return 124, "", "timed out"
 
 
+def _git_many(root: str, commands: list[tuple[str, ...]]) -> list[tuple[int, str, str]]:
+    """Run independent read-only git commands concurrently (one process-spawn wave)."""
+    if not commands:
+        return []
+    workers = max(1, min(len(commands), 8))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="salfa-review") as pool:
+        futures = [pool.submit(_git, root, *args) for args in commands]
+        return [f.result() for f in futures]
+
+
 def _ref_ok(root: str, ref: str) -> bool:
     if not ref or ref.startswith("-"):
         return False
@@ -36,12 +50,97 @@ def _ref_ok(root: str, ref: str) -> bool:
     return rc == 0
 
 
+def _parse_working_copy(out: str) -> tuple[list[dict[str, Any]], bool]:
+    if not out:
+        return [], False
+    parts = out.split("\0")
+    entries: list[dict[str, Any]] = []
+    i = 0
+    while i < len(parts):
+        item = parts[i]
+        i += 1
+        if len(item) < 4:
+            continue
+        x, y, path = item[0], item[1], item[3:]
+        old_path = None
+        if x in ("R", "C") or y in ("R", "C"):
+            if i < len(parts):
+                old_path = parts[i]
+                i += 1
+        untracked = x == "?" and y == "?"
+        ignored = x == "!" and y == "!"
+        if ignored:
+            continue
+        if untracked:
+            status = "A"
+        elif "D" in (x, y):
+            status = "D"
+        elif "R" in (x, y):
+            status = "R"
+        elif "A" in (x, y) or "C" in (x, y):
+            status = "A"
+        else:
+            status = "M"
+        staged = (not untracked) and x not in (" ", "?")
+        entries.append(
+            {
+                "path": path,
+                "old_path": old_path,
+                "status": status,
+                "xy": x + y,
+                "staged": bool(staged),
+                "untracked": untracked,
+                "has_worktree_changes": y not in (" ", "?"),
+            }
+        )
+    return entries, bool(entries)
+
+
 class ReviewService:
+    CACHE_TTL_S = 6.0
+    ROOT_TTL_S = 15.0
+
     def __init__(self) -> None:
-        pass
+        self._lock = threading.RLock()
+        self._cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+        self._roots: dict[str, tuple[float, tuple[str | None, str | None]]] = {}
+
+    # --- cache -----------------------------------------------------------
+    def invalidate(self) -> None:
+        with self._lock:
+            self._cache.clear()
+            self._roots.clear()
+
+    def _cached(self, key: tuple[Any, ...], refresh: bool) -> dict[str, Any] | None:
+        if refresh:
+            return None
+        with self._lock:
+            hit = self._cache.get(key)
+        if hit and time.monotonic() - hit[0] < self.CACHE_TTL_S:
+            return hit[1]
+        return None
+
+    def _store(self, key: tuple[Any, ...], value: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._cache[key] = (time.monotonic(), value)
+        return value
 
     def _repo_root(self, path: str) -> tuple[str | None, str | None]:
-        """Return (repo_root, error)."""
+        """Return (repo_root, error). Cached briefly: tabs ask for status and diff separately."""
+        raw = path or ""
+        key = os.path.normcase(os.path.abspath(os.path.expanduser(raw))) if raw else ""
+        if key:
+            with self._lock:
+                hit = self._roots.get(key)
+            if hit and time.monotonic() - hit[0] < self.ROOT_TTL_S:
+                return hit[1]
+        result = self._repo_root_uncached(raw)
+        if key:
+            with self._lock:
+                self._roots[key] = (time.monotonic(), result)
+        return result
+
+    def _repo_root_uncached(self, path: str) -> tuple[str | None, str | None]:
         if shutil.which("git") is None:
             return None, "git is not installed on the backend host"
         p = Path(path or "").expanduser()
@@ -55,7 +154,11 @@ class ReviewService:
         return out.strip(), None
 
     # --- status ----------------------------------------------------------
-    def status(self, path: str) -> dict[str, Any]:
+    def status(self, path: str, *, refresh: bool = False) -> dict[str, Any]:
+        key = ("status", str(Path(path).expanduser()) if path else "")
+        cached = self._cached(key, refresh)
+        if cached is not None:
+            return cached
         root, err = self._repo_root(path)
         base: dict[str, Any] = {
             "path": str(Path(path).expanduser()) if path else "",
@@ -73,33 +176,52 @@ class ReviewService:
             "commits": [],
         }
         if not root:
-            return base
+            return self._store(key, base)
         base["is_git"] = True
         base["repo_root"] = root
         base["error"] = None
 
-        rc, out, _ = _git(root, "symbolic-ref", "--short", "-q", "HEAD")
+        # One parallel wave instead of 7 sequential git processes (on Windows each spawn costs
+        # a few hundred ms with Defender scanning).
+        results = _git_many(
+            root,
+            [
+                ("symbolic-ref", "--short", "-q", "HEAD"),
+                ("rev-parse", "--short", "HEAD"),
+                ("log", "-1", "--format=%s"),
+                ("status", "--porcelain=v1", "-z", "--untracked-files=all"),
+                (
+                    "for-each-ref",
+                    "refs/heads",
+                    "--format=%(refname:short)	%(objectname:short)	%(committerdate:unix)	%(subject)	%(HEAD)",
+                    "--sort=-committerdate",
+                ),
+                ("stash", "list", "--format=%gd	%ct	%gs"),
+                ("log", "-n", "60", "--format=%H	%h	%ct	%an	%s	%D"),
+            ],
+        )
+        (rc, out, _), (rc_h, out_h, _), (rc_s, out_s, _), (rc_w, out_w, _), \
+            (rc_b, out_b, _), (rc_st, out_st, _), (rc_c, out_c, _) = results
+
         if rc == 0 and out.strip():
             base["branch"] = out.strip()
         else:
             base["detached"] = True
+        if rc_h == 0 and out_h.strip():
+            base["head"] = out_h.strip()
+            if rc_s == 0:
+                base["head_subject"] = out_s.strip()
 
-        rc, out, _ = _git(root, "rev-parse", "--short", "HEAD")
-        if rc == 0 and out.strip():
-            base["head"] = out.strip()
-            rc2, subj, _ = _git(root, "log", "-1", "--format=%s")
-            if rc2 == 0:
-                base["head_subject"] = subj.strip()
-
-        working, dirty = self._working_copy(root)
+        working: list[dict[str, Any]] = []
+        dirty = False
+        if rc_w == 0:
+            working, dirty = _parse_working_copy(out_w)
         base["working_copy"] = working
         base["dirty"] = dirty
 
-        # branches
-        rc, out, _ = _git(root, "for-each-ref", "refs/heads", "--format=%(refname:short)	%(objectname:short)	%(committerdate:unix)	%(subject)	%(HEAD)", "--sort=-committerdate")
-        if rc == 0:
-            for line in out.splitlines():
-                parts = line.split("\t")
+        if rc_b == 0:
+            for line in out_b.splitlines():
+                parts = line.split("	")
                 if len(parts) < 5:
                     continue
                 base["branches"].append(
@@ -111,21 +233,15 @@ class ReviewService:
                         "current": parts[4].strip() == "*",
                     }
                 )
-
-        # stashes
-        rc, out, _ = _git(root, "stash", "list", "--format=%gd	%ct	%gs")
-        if rc == 0:
-            for line in out.splitlines():
-                parts = line.split("\t")
+        if rc_st == 0:
+            for line in out_st.splitlines():
+                parts = line.split("	")
                 if len(parts) < 3:
                     continue
                 base["stashes"].append({"ref": parts[0], "date": float(parts[1] or 0), "message": parts[2]})
-
-        # recent commits
-        rc, out, _ = _git(root, "log", "-n", "60", "--format=%H	%h	%ct	%an	%s	%D")
-        if rc == 0:
-            for line in out.splitlines():
-                parts = line.split("\t")
+        if rc_c == 0:
+            for line in out_c.splitlines():
+                parts = line.split("	")
                 if len(parts) < 6:
                     continue
                 base["commits"].append(
@@ -138,78 +254,58 @@ class ReviewService:
                         "refs": [r.strip() for r in parts[5].split(",") if r.strip()],
                     }
                 )
-        return base
+        return self._store(key, base)
 
     def _working_copy(self, root: str) -> tuple[list[dict[str, Any]], bool]:
         rc, out, _ = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
         if rc != 0 or not out:
             return [], False
-        parts = out.split("\0")
-        entries: list[dict[str, Any]] = []
-        i = 0
-        while i < len(parts):
-            item = parts[i]
-            i += 1
-            if len(item) < 4:
-                continue
-            x, y, path = item[0], item[1], item[3:]
-            old_path = None
-            if x in ("R", "C") or y in ("R", "C"):
-                if i < len(parts):
-                    old_path = parts[i]
-                    i += 1
-            untracked = x == "?" and y == "?"
-            ignored = x == "!" and y == "!"
-            if ignored:
-                continue
-            if untracked:
-                status = "A"
-            elif "D" in (x, y):
-                status = "D"
-            elif "R" in (x, y):
-                status = "R"
-            elif "A" in (x, y) or "C" in (x, y):
-                status = "A"
-            else:
-                status = "M"
-            staged = (not untracked) and x not in (" ", "?")
-            entries.append(
-                {
-                    "path": path,
-                    "old_path": old_path,
-                    "status": status,
-                    "xy": x + y,
-                    "staged": bool(staged),
-                    "untracked": untracked,
-                    "has_worktree_changes": y not in (" ", "?"),
-                }
-            )
-        return entries, bool(entries)
+        return _parse_working_copy(out)
 
     # --- diffs -----------------------------------------------------------
-    def diff(self, path: str, mode: str, *, base: str | None = None, head: str | None = None, ref: str | None = None) -> dict[str, Any]:
+    def diff(
+        self, path: str, mode: str, *, base: str | None = None, head: str | None = None, ref: str | None = None,
+        refresh: bool = False,
+    ) -> dict[str, Any]:
+        mode = (mode or "working").lower()
+        key = ("diff", str(Path(path).expanduser()) if path else "", mode, base or "", head or "", ref or "")
+        cached = self._cached(key, refresh)
+        if cached is not None:
+            return cached
         root, err = self._repo_root(path)
         if not root:
-            return {"ok": False, "error": err or "not a git repository", "files": [], "label": "", "mode": mode}
-        mode = (mode or "working").lower()
+            return self._store(key, {"ok": False, "error": err or "not a git repository", "files": [], "label": "", "mode": mode})
         if mode == "working":
-            return self._diff_working(root)
+            return self._store(key, self._diff_working(root))
         if mode == "branch":
-            return self._diff_branch(root, base or "", head or "")
+            return self._store(key, self._diff_branch(root, base or "", head or ""))
         if mode == "stash":
-            return self._diff_stash(root, ref or "stash@{0}")
+            return self._store(key, self._diff_stash(root, ref or "stash@{0}"))
         if mode == "commit":
-            return self._diff_commit(root, ref or "")
-        return {"ok": False, "error": f"unknown diff mode: {mode}", "files": [], "label": "", "mode": mode}
+            return self._store(key, self._diff_commit(root, ref or ""))
+        return self._store(key, {"ok": False, "error": f"unknown diff mode: {mode}", "files": [], "label": "", "mode": mode})
 
     def _diff_working(self, root: str) -> dict[str, Any]:
-        base_ref = "HEAD" if _ref_ok(root, "HEAD") else EMPTY_TREE
-        rc, out, err = _git(root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M", base_ref, "--", timeout=120)
+        diff_args = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M", "HEAD", "--")
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="salfa-review") as pool:
+            fut_diff = pool.submit(_git, root, *diff_args, timeout=120)
+            fut_status = pool.submit(_git, root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+            rc, out, err = fut_diff.result()
+            rc_w, out_w, _ = fut_status.result()
+        base_ref = "HEAD"
         if rc != 0:
-            return {"ok": False, "error": err.strip() or "git diff failed", "files": [], "label": "Working copy", "mode": "working"}
+            # Unborn HEAD (no commits yet): diff against Git's empty tree.
+            rc_e, out_e, err_e = _git(
+                root, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-M", EMPTY_TREE, "--", timeout=120,
+            )
+            if rc_e == 0:
+                rc, out, err = rc_e, out_e, err_e
+                base_ref = EMPTY_TREE
+            else:
+                return {"ok": False, "error": err.strip() or "git diff failed", "files": [], "label": "Working copy", "mode": "working"}
         files = parse_unified_diff(truncate_text(out, MAX_DIFF_CHARS)[0])
         # untracked files → new-file diffs
-        working, _ = self._working_copy(root)
+        working, _ = _parse_working_copy(out_w) if rc_w == 0 else ([], False)
         known = {f["path"] for f in files}
         for entry in working:
             if not entry["untracked"] or entry["path"] in known:

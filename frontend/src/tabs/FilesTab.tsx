@@ -434,7 +434,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     setDiskChanged({});
     setChildren({});
     void loadDir('');
-    void fetchChanges(task.id);
+    void fetchChanges(task.id, true);
     setReloadTick((t) => t + 1);
   };
 

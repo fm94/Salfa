@@ -158,7 +158,7 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
           </span>
         </div>
         <span className="grow" />
-        <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => fetchChanges(task.id)}>Refresh</Button>
+        <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => fetchChanges(task.id, true)}>Refresh</Button>
         {files.length > 0 && (
           <Button size="sm" variant="secondary" loading={acceptingAll} onClick={acceptAll} data-testid="accept-all">
             Accept all files
@@ -166,7 +166,16 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
         )}
       </div>
 
-      {files.length === 0 ? (
+      {changes?.baseline_pending && (
+        <div className="changes__scroll scroll-y">
+          <EmptyState
+            icon={RefreshCw}
+            title="Preparing change tracking…"
+            hint="The baseline for this workspace is still being captured in the background. This tab refreshes automatically as soon as it is ready."
+          />
+        </div>
+      )}
+      {!changes?.baseline_pending && (files.length === 0 ? (
         <div className="changes__scroll scroll-y">
           <EmptyState
             icon={CheckCircle2}
@@ -249,7 +258,7 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
             )}
           </section>
         </div>
-      )}
+      ))}
     </div>
   );
 }

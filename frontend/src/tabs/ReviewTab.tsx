@@ -43,16 +43,16 @@ export function ReviewTab({ task }: { task: Task }) {
   const pickerRef = useDismissable<HTMLDivElement>(pickerOpen, () => setPickerOpen(false));
   const initialised = useRef(false);
 
-  const loadDiff = useCallback(async (repo: string, sel: Selection) => {
+  const loadDiff = useCallback(async (repo: string, sel: Selection, force = false) => {
     setSelection(sel);
     setDiffLoading(true);
     setDiffError('');
     try {
       let res: ReviewDiff;
-      if (sel.kind === 'working') res = await api.reviewDiff(repo, 'working');
-      else if (sel.kind === 'branch') res = await api.reviewDiff(repo, 'branch', { base: sel.base, head: sel.head });
-      else if (sel.kind === 'stash') res = await api.reviewDiff(repo, 'stash', { ref: sel.ref });
-      else res = await api.reviewDiff(repo, 'commit', { ref: sel.sha });
+      if (sel.kind === 'working') res = await api.reviewDiff(repo, 'working', { refresh: force });
+      else if (sel.kind === 'branch') res = await api.reviewDiff(repo, 'branch', { base: sel.base, head: sel.head, refresh: force });
+      else if (sel.kind === 'stash') res = await api.reviewDiff(repo, 'stash', { ref: sel.ref, refresh: force });
+      else res = await api.reviewDiff(repo, 'commit', { ref: sel.sha, refresh: force });
       setDiff(res);
       setSelectedFile(res.files?.[0]?.path || null);
       if (!res.ok) setDiffError(res.error || 'Could not load the diff');
@@ -64,11 +64,11 @@ export function ReviewTab({ task }: { task: Task }) {
     }
   }, []);
 
-  const loadStatus = useCallback(async (path: string, keepSelection = false) => {
+  const loadStatus = useCallback(async (path: string, keepSelection = false, force = false) => {
     setLoadingStatus(true);
     setStatusError('');
     try {
-      const st = await api.reviewStatus(path);
+      const st = await api.reviewStatus(path, force);
       setStatus(st);
       if (st.is_git) {
         setRepoPath(st.repo_root || path);
@@ -110,8 +110,8 @@ export function ReviewTab({ task }: { task: Task }) {
   }, [task.updated_at]);
 
   const refresh = () => {
-    if (repoPath) void loadStatus(repoPath, true);
-    if (repoPath && selection) void loadDiff(repoPath, selection);
+    if (repoPath) void loadStatus(repoPath, true, true);
+    if (repoPath && selection) void loadDiff(repoPath, selection, true);
   };
 
   const selectWorkingFile = (path: string) => {

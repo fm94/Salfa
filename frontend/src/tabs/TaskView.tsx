@@ -18,11 +18,28 @@ import type { FilesIntent } from './FilesTab';
 
 // Non-chat tabs are code-split: CodeMirror (Files), diff tooling (Changes/Review), the workflow
 // canvas and the debug viewer only load when the tab is opened. Chat stays in the main chunk.
-const FilesTab = lazy(() => import('./FilesTab').then((m) => ({ default: m.FilesTab })));
-const ChangesTab = lazy(() => import('./ChangesTab').then((m) => ({ default: m.ChangesTab })));
-const ReviewTab = lazy(() => import('./ReviewTab').then((m) => ({ default: m.ReviewTab })));
-const WorkflowTab = lazy(() => import('./WorkflowTab').then((m) => ({ default: m.WorkflowTab })));
-const DebugTab = lazy(() => import('./DebugTab').then((m) => ({ default: m.DebugTab })));
+// Hover/focus preloads the tab's chunk and idle time preloads the small ones so switching tabs
+// does not pay the dynamic-import cost on Windows.
+const loadFilesTab = () => import('./FilesTab');
+const loadChangesTab = () => import('./ChangesTab');
+const loadReviewTab = () => import('./ReviewTab');
+const loadWorkflowTab = () => import('./WorkflowTab');
+const loadDebugTab = () => import('./DebugTab');
+const TAB_LOADERS: Record<string, () => Promise<unknown>> = {
+  files: loadFilesTab,
+  changes: loadChangesTab,
+  review: loadReviewTab,
+  workflow: loadWorkflowTab,
+  debug: loadDebugTab,
+};
+function preloadTab(id: string) {
+  void TAB_LOADERS[id]?.().catch(() => undefined);
+}
+const FilesTab = lazy(() => loadFilesTab().then((m) => ({ default: m.FilesTab })));
+const ChangesTab = lazy(() => loadChangesTab().then((m) => ({ default: m.ChangesTab })));
+const ReviewTab = lazy(() => loadReviewTab().then((m) => ({ default: m.ReviewTab })));
+const WorkflowTab = lazy(() => loadWorkflowTab().then((m) => ({ default: m.WorkflowTab })));
+const DebugTab = lazy(() => loadDebugTab().then((m) => ({ default: m.DebugTab })));
 
 const APPROVAL_INFO: Record<ApprovalMode, { label: string; desc: string; icon: typeof Shield }> = {
   ask: { label: 'Manual approval', desc: 'Every shell command, file write and mutating tool asks first.', icon: ShieldAlert },
@@ -55,6 +72,23 @@ export function TaskView({ taskId }: { taskId: string }) {
       });
     }
   }, [editingTitle]);
+
+  // Warm the lazy tab chunks in the background once a task is open (small tabs first; the
+  // CodeMirror-heavy Files tab a little later) so tab switches are instant.
+  const taskKind = task?.kind;
+  useEffect(() => {
+    if (!taskKind || taskKind === 'quick') return;
+    const t1 = window.setTimeout(() => {
+      preloadTab('changes');
+      preloadTab('review');
+      preloadTab('workflow');
+    }, 700);
+    const t2 = window.setTimeout(() => preloadTab('files'), 2200);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [taskId, taskKind]);
 
   // VS Code–style global shortcuts: Ctrl+Shift+F (project search), Ctrl+Shift+P (quick open),
   // Ctrl+F (find in file — forwarded to the editor when it isn't focused itself).
@@ -263,17 +297,17 @@ export function TaskView({ taskId }: { taskId: string }) {
               <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
                 <MessageSquare size={14} /><span>Chat</span>
               </button>
-              <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} data-testid="tab-files">
+              <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} onPointerEnter={() => preloadTab('files')} onFocus={() => preloadTab('files')} data-testid="tab-files">
                 <FolderTree size={14} /><span>Files</span>
               </button>
-              <button role="tab" aria-selected={effTab === 'changes'} className={cls('tv__tab', effTab === 'changes' && 'is-active')} onClick={() => setTab('changes')} data-testid="tab-changes">
+              <button role="tab" aria-selected={effTab === 'changes'} className={cls('tv__tab', effTab === 'changes' && 'is-active')} onClick={() => setTab('changes')} onPointerEnter={() => preloadTab('changes')} onFocus={() => preloadTab('changes')} data-testid="tab-changes">
                 <FileDiff size={14} /><span>Changes</span>
                 {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
               </button>
-              <button role="tab" aria-selected={effTab === 'review'} className={cls('tv__tab', effTab === 'review' && 'is-active')} onClick={() => setTab('review')} data-testid="tab-review">
+              <button role="tab" aria-selected={effTab === 'review'} className={cls('tv__tab', effTab === 'review' && 'is-active')} onClick={() => setTab('review')} onPointerEnter={() => preloadTab('review')} onFocus={() => preloadTab('review')} data-testid="tab-review">
                 <GitCompareArrows size={14} /><span>Review</span>
               </button>
-              <button role="tab" aria-selected={effTab === 'workflow'} className={cls('tv__tab', effTab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} data-testid="tab-workflow">
+              <button role="tab" aria-selected={effTab === 'workflow'} className={cls('tv__tab', effTab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} onPointerEnter={() => preloadTab('workflow')} onFocus={() => preloadTab('workflow')} data-testid="tab-workflow">
                 <WorkflowIcon size={14} /><span>Workflow</span>
                 {task.workflow_id && (task.workflow_state?.completed || []).length > 0 && <span className="tv__tab-badge" data-testid="workflow-badge" title="Completed workflow stages">{task.workflow_state!.completed!.length}</span>}
               </button>

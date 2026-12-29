@@ -198,3 +198,7 @@ def test_snapshot_fallback_for_non_git_dir(home: Path):
     assert res["ok"] and not (proj / "b.txt").exists()
     res = rt.tracker.reject_file(task, "a.txt")
     assert res["ok"] and (proj / "a.txt").read_text() == "alpha\n"
+    # Same-size rewrite must still be detected by the stat fast path (mtime/ctime change).
+    (proj / "a.txt").write_text("omega\n")
+    again = _files(rt.tracker.changes(task))
+    assert again["a.txt"]["status"] == "M"
