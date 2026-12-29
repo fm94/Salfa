@@ -139,6 +139,17 @@ jobs:
         shell: bash
         run: python -m PyInstaller packaging/salfa.spec --noconfirm --distpath dist-bin --workpath build/pyinstaller
 
+      - name: Ad-hoc sign the macOS binary
+        if: matrix.asset == 'salfa-macos-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No Apple Developer ID certificate in CI: an ad-hoc signature keeps Apple Silicon
+          # happy (no "damaged" error). Gatekeeper still prompts on first launch until the
+          # quarantine flag is cleared (install.sh does that automatically).
+          codesign --force --sign - dist-bin/salfa
+          codesign --verify --strict --verbose=2 dist-bin/salfa
+
       - name: Rename + smoke test the binary
         shell: bash
         run: |
@@ -250,6 +261,18 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"  # unsigned builds; don't look for signing certs
         run: npm run dist -- ${{ matrix.dist_args }}
+
+      - name: Verify macOS app signature (ad-hoc)
+        if: matrix.label == 'macos-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/macapp"
+          unzip -q desktop/dist/Salfa-*-arm64.zip -d "$RUNNER_TEMP/macapp"
+          APP="$(find "$RUNNER_TEMP/macapp" -maxdepth 3 -name 'Salfa.app' -type d | head -1)"
+          test -n "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E "Signature|TeamIdentifier"
 
       - uses: actions/upload-artifact@v4
         with:

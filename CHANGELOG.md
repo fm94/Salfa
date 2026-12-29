@@ -31,6 +31,26 @@ for prereleases. The version has a single source of truth — `__version__` in
   release assets; `install.ps1` documents the bypass command and forces TLS 1.2 on Windows
   PowerShell 5.1.
 
+### Changed
+
+- **Changes tab redesigned** — like the Files tab, a changed-file list sits on the left (status,
+  `+/-` counts, pending-hunk badge) and selecting a file shows the **whole current file** on the
+  right with every pending hunk embedded inline (VS Code style, sticky hunk headers, accept or
+  reject per hunk) plus per-file *Accept file* / *Reject file* in the header. The backend now
+  returns the current file text (`content`, capped at 600 KB, only when requested via
+  `include_content=True`) alongside the hunks.
+- **README trimmed** to a short overview with screenshots, per-platform install (desktop app,
+  CLI one-liner, Python wheel, source), development commands and links; the detailed feature,
+  settings, self-update, data-layout and troubleshooting material moved into the user guide and
+  architecture docs.
+- **macOS signing** — the CLI binary is ad-hoc signed (`codesign --force --sign -`) after
+  PyInstaller and the desktop app uses `mac.identity: "-"` with `hardenedRuntime: false`; the
+  release workflow verifies the signature of the zipped `Salfa.app`. Builds no longer fail with
+  “app is damaged” on Apple Silicon; Gatekeeper still asks once for browser downloads (cleared by
+  `install.sh`, `xattr -dr com.apple.quarantine /Applications/Salfa.app`, or System Settings →
+  Privacy & Security → *Open Anyway*). Notarization steps for an Apple Developer ID are documented
+  in `docs/RELEASING.md`.
+
 ### Fixed
 
 - Settings → Update on Windows binaries no longer shows “not a git checkout” — it reports the

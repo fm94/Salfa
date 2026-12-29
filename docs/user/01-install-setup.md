@@ -28,7 +28,7 @@ Download the installer for your platform from the
 | Platform | Installer | Notes |
 | --- | --- | --- |
 | Windows x86_64 | `Salfa-Setup-<version>.exe` | NSIS installer: Start menu + desktop shortcut, uninstaller. Per-user install; unsigned → SmartScreen *More info → Run anyway* |
-| macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` into Applications. Unsigned: right-click → Open the first time, or `xattr -dr com.apple.quarantine /Applications/Salfa.app` |
+| macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` into Applications, clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
 | Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds Salfa to the applications menu; the AppImage is portable |
 
 The app starts the bundled backend on a free local port, opens the Salfa UI in its own window
@@ -70,8 +70,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Manual download: `chmod +x salfa-<platform>` and run `./salfa-<platform> serve`. On macOS,
-if Gatekeeper says the unsigned binary “cannot be opened”, clear the quarantine flag once:
-`xattr -d com.apple.quarantine salfa-macos-arm64` (the installer does this for you). Windows
+if Gatekeeper says the binary “cannot be opened” or “could not be verified … free of malware”
+(the binaries are ad-hoc signed but not Apple-notarized), clear the quarantine flag once:
+`xattr -d com.apple.quarantine salfa-macos-arm64` (the `install.sh` one-liner does this for you),
+or approve it under **System Settings → Privacy & Security → Open Anyway**. Windows
 SmartScreen may ask you to confirm *More info → Run anyway* (the binary is unsigned).
 
 The binary needs no Python, Node or npm; it stores its data in `~/.salfa` like every other

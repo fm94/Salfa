@@ -19,18 +19,29 @@ database, config, frontend build, token and reports readable answers.
 - **Editable install errors on pip** — upgrade pip inside the venv
   (`backend/.venv/bin/python -m pip install -U pip`) and re-run
   `pip install -e backend`.
-- **Binary won’t start / “cannot be opened” on macOS** — the binaries are unsigned. Clear the
-  quarantine flag: `xattr -d com.apple.quarantine ~/.local/bin/salfa` (the `install.sh`
-  one-liner does this). On Windows, SmartScreen’s *“Windows protected your PC”* →
-  **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not found`, your distro is older
-  than Ubuntu 22.04 / Debian 12 — use the wheel or build from source.
-- **Desktop app won’t open / shows the wrong app name** — the installers are unsigned:
-  Windows SmartScreen → *More info → Run anyway*; macOS right-click `Salfa.app` → **Open** (or
-  `xattr -dr com.apple.quarantine /Applications/Salfa.app`). Logs live in
+- **macOS says “Apple could not verify this is free of malware” / “cannot be opened”** — the
+  builds are ad-hoc signed but not Apple-notarized (notarization needs a paid Apple Developer
+  ID certificate), so Gatekeeper asks for confirmation on files downloaded through a browser.
+  Fix it once for the CLI binary:
+  `xattr -d com.apple.quarantine ~/.local/bin/salfa` (or `./salfa-macos-arm64` before running
+  it) — the `curl … install.sh | sh` one-liner does this automatically. On macOS 15+ you can
+  also approve it under **System Settings → Privacy & Security → Open Anyway**. For the desktop
+  app: drag `Salfa.app` to Applications, run
+  `xattr -dr com.apple.quarantine /Applications/Salfa.app`, then open it (or approve it under
+  System Settings → Privacy & Security). On Windows, SmartScreen’s *“Windows protected your
+  PC”* → **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not found`, your distro
+  is older than Ubuntu 22.04 / Debian 12 — use the wheel or build from source.
+- **Desktop app won’t open / shows the wrong app name** — Windows SmartScreen → *More info →
+  Run anyway*; macOS: clear quarantine once as above (`xattr -dr com.apple.quarantine
+  /Applications/Salfa.app`) or approve under System Settings → Privacy & Security. Logs live in
   `<userData>/logs/server.log` (`%APPDATA%\Salfa\logs`, `~/Library/Application Support/Salfa/logs`,
   `~/.config/Salfa/logs`); File → *Open logs folder* in the app menu opens it. If the window
   stays blank, start `salfa serve` in a terminal to see the backend error. Closing the window
   quits the app (macOS: ⌘Q) and stops its backend; a second launch focuses the existing window.
+- **Update says “No such git remote” / “not a git checkout”** — git self-update needs a checkout
+  with a configured remote (`git remote add origin <url>`); local-only checkouts have nothing
+  to pull. Binaries and wheels update from GitHub Releases instead (custom `update.repository`
+  for forks).
 - **Settings → Update can’t reach GitHub Releases** — check that the machine can reach
   `api.github.com` and `github.com` (proxy/VPN); the panel shows the exact HTTP error. The
   repository can be changed in Settings → Update (`update.repository`) for forks. A binary in
@@ -68,8 +79,10 @@ database, config, frontend build, token and reports readable answers.
 
 ## Providers and models
 
-- **“No model configured”** — set a default model (Settings → Models & auxiliary) or give the
-  agent/task a provider+model; first add a provider with at least one model.
+- **“No model configured” / empty model list** — set a default model (or give the agent/task a
+  provider+model); first add a provider with at least one model. *Discover models* fills the
+  list when the endpoint supports `/models`; the model's context window drives the context
+  meter and compaction.
 - **Authentication failed (401/403)** — wrong or missing API key; re-enter it under Settings →
   Providers (keys are write-only — paste it again). For `${VAR}` references make sure the
   variable is set in the environment of the `salfa serve` process.
@@ -100,6 +113,9 @@ database, config, frontend build, token and reports readable answers.
 
 ## Tasks
 
+- **A task interrupted or stopped with an error** — the chat shows the error card; fix the
+  provider/model first, then press **Resume** (retryable rate-limit/5xx/network failures are
+  retried automatically up to 3 times before the error appears).
 - **Task stuck at “awaiting approval/input” after a restart** — pending approvals/questions
   are cancelled on shutdown; the task is marked interrupted. Press **Resume** (it repairs
   dangling tool calls and continues), or send a new message.
@@ -168,6 +184,9 @@ database, config, frontend build, token and reports readable answers.
   unsaved edits (the orange *Unsaved* badge warns you).
 - **Two people editing the same file** — if the file changed on disk after you opened it, a
   banner warns you; *Reload* re-reads it before you save over the change.
+- **`@ref` isn’t expanded** — the path must exist relative to a workspace folder (or start with
+  an extra folder’s name) and the file must be UTF-8 text; unknown symbols are skipped and
+  flagged with a struck-through chip.
 - **Changes tab looks empty although files changed** — the baseline was taken when the task
   was created in the *main* working directory only (the other workspace folders are not
   tracked here); accepted hunks are hidden from the pending list by design.
@@ -213,6 +232,8 @@ database, config, frontend build, token and reports readable answers.
 
 ## Tools, MCP and the CLI bridge
 
+- **`salfa` not found inside the agent’s shell** — Salfa puts a shim in `~/.salfa/bin` and
+  prepends it to PATH for tool calls; check `salfa doctor`.
 - **`salfa tool call` fails with 401/connection refused** — the CLI talks to the running
   server; make sure `salfa serve` is up. Inside agent shell calls `SALFA_SERVER_URL` and
   `SALFA_TOKEN` are injected; from your own terminal the CLI uses `~/.salfa` defaults (set

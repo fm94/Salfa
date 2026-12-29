@@ -35,10 +35,10 @@ flowchart LR
   | Asset | How | Notes |
   | --- | --- | --- |
   | `salfa-linux-x86_64` | PyInstaller one-file binary on `ubuntu-22.04` | glibc ≥ 2.35 (Ubuntu 22.04+ / Debian 12+) |
-  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-26` | Apple Silicon; unsigned. Intel Macs use the wheel or source install |
+  | `salfa-macos-arm64` | PyInstaller one-file binary on `macos-26` | Apple Silicon; ad-hoc signed (`codesign --force --sign -`) so it runs without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -d com.apple.quarantine`). Intel Macs use the wheel or source install |
   | `salfa-windows-x86_64.exe` | PyInstaller one-file binary on `windows-2022` | unsigned (SmartScreen warning) |
   | `Salfa-Setup-<version>.exe` | Electron desktop app, NSIS installer on `windows-2022` | Start menu + desktop shortcut, per-user; bundles `salfa-windows-x86_64.exe`; unsigned (SmartScreen) |
-  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | Electron desktop app on `macos-26` | Apple Silicon; bundles `salfa-macos-arm64`; unsigned (right-click → Open / quarantine flag) |
+  | `Salfa-<version>-arm64.dmg`, `Salfa-<version>-arm64.zip` | Electron desktop app on `macos-26` | Apple Silicon; bundles `salfa-macos-arm64`; ad-hoc signed (`mac.identity: "-"`) so it launches without “damaged”; Gatekeeper still asks once for browser downloads (`xattr -dr com.apple.quarantine /Applications/Salfa.app`) |
   | `Salfa-<version>-x86_64.AppImage`, `Salfa-<version>-amd64.deb` | Electron desktop app on `ubuntu-22.04` | AppImage is portable; the `.deb` adds an applications-menu entry and bundles `salfa-linux-x86_64` |
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
@@ -188,12 +188,24 @@ everything.
   secret): after `python -m build`, `pip install pypa/gh-action-pypi-publish@release/v1` with
   `id-token: write` permission. Then users can `pip install salfa` and `salfa serve`. Not
   enabled yet on purpose — GitHub Releases already cover binaries + wheel.
-- **Code signing** (removes operating-system warnings; binaries are unsigned today):
-  - macOS: signing needs an Apple Developer ID Application certificate + `codesign` +
-    `xcrun notarytool submit` (with an App Store Connect API key in repo secrets); PyInstaller
-    supports `codesign_identity` + `entitlements_file` in `packaging/salfa.spec`. Until then,
-    Gatekeeper warns on first launch — the installer clears the quarantine flag
-    (`xattr -d com.apple.quarantine`), and manual downloads can do the same.
+- **Code signing** (removes operating-system warnings; builds are ad-hoc signed today):
+  - macOS: CI has no Apple Developer ID certificate, so `salfa-macos-arm64` is ad-hoc signed
+    (`codesign --force --sign -` in the `binaries` job) and the desktop app uses
+    `mac.identity: "-"` + `hardenedRuntime: false` (`desktop/package.json`; the `desktop` job
+    verifies the zipped `Salfa.app` with `codesign --verify --deep --strict`). Ad-hoc signing
+    prevents the “app is damaged” error on Apple Silicon, but browser-downloaded files are
+    still quarantined and macOS shows the “could not be verified … free of malware” prompt on
+    first launch — `install.sh` clears the flag for the CLI binary; users clear it for manual
+    downloads / the desktop app with `xattr -d com.apple.quarantine <file>` /
+    `xattr -dr com.apple.quarantine /Applications/Salfa.app` or System Settings → Privacy &
+    Security → *Open Anyway*. **To remove the prompt entirely** you need a paid Apple Developer
+    Program membership: a *Developer ID Application* certificate + `codesign` +
+    `xcrun notarytool submit --wait` + `xcrun stapler staple` (with an App Store Connect API
+    key or `APPLE_ID` / `APPLE_TEAM_ID` / `APPLE_APP_SPECIFIC_PASSWORD` in repo secrets);
+    PyInstaller supports `codesign_identity` + `entitlements_file` in `packaging/salfa.spec`.
+    For the desktop app, import the certificate (`CSC_LINK` + `CSC_KEY_PASSWORD`), replace
+    `"identity": "-"` in `desktop/package.json` with the certificate name (or remove it) and set
+    `"notarize": true` under `mac`.
   - Windows: SmartScreen shows “Windows protected your PC” → *More info → Run anyway*. Signing
     the binaries with an Authenticode certificate (or Azure Trusted Signing) removes it; add
     `signtool sign` after PyInstaller in `release.yml`. Separately, PowerShell blocks unsigned

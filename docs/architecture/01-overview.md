@@ -9,7 +9,7 @@
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 222 backend tests + 36 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 233 backend tests + 37 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -78,7 +78,7 @@ frontend/src/
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
 ├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/ProvidersSettings
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (36 specs)
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (37 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1, install-release.sh/.ps1/.cmd (prebuilt binary), build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
 packaging/                     PyInstaller entry.py + salfa.spec for standalone binaries
 desktop/                       Electron shell (main.js) + electron-builder config + build/ icons (bundles the standalone binary)

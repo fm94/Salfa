@@ -42,7 +42,15 @@ in the host venvs — install with `uv pip install --python backend/.venv/bin/py
   `127.0.0.1` port with `SALFA_DESKTOP=1` / `SALFA_NO_OPEN=1`, waits for `/api/health`, and
   loads the UI in a `BrowserWindow`; quitting must kill the whole backend process tree
   (`taskkill /T /F` on Windows, process-group SIGTERM on POSIX). `SALFA_DESKTOP=1` makes
-  Settings → Update install the new binary without restarting the backend.
+  Settings → Update install the new binary without restarting the backend. macOS builds are
+  **ad-hoc signed** (`desktop/package.json` `mac.identity: "-"` + `hardenedRuntime: false`;
+  electron-builder 26.15+ no longer falls back to ad-hoc on its own → unsigned apps fail with
+  “damaged” on Apple Silicon; the CLI binary gets `codesign --force --sign -` in `release.yml`).
+  Gatekeeper still asks once for browser-downloaded files until notarized with an Apple
+  Developer ID — keep the `xattr -dr com.apple.quarantine …` instructions in README/troubleshooting.
+- **README.md is intentionally short** — a presentation with screenshots, quickest install per
+  platform (desktop installer, CLI one-liner, wheel), source/dev commands and doc links. Put
+  feature, setting, self-update and troubleshooting details in `docs/user/` / `docs/architecture/`.
 - Secrets never land in the repo or `config.yaml`; `.env` stays git-ignored.
 - Docs live in `docs/user/`, `docs/architecture/` (mermaid diagrams) and `docs/RELEASING.md`;
   keep them in sync with code changes and keep relative links valid.
