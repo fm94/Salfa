@@ -29,7 +29,7 @@ Download the installer for your platform from the
 | --- | --- | --- |
 | Windows x86_64 | `Salfa-Setup-<version>.exe` | NSIS installer: Start menu + desktop shortcut, uninstaller. Per-user install; unsigned → SmartScreen *More info → Run anyway* |
 | macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` into Applications, clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
-| Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds Salfa to the applications menu; the AppImage is portable |
+| Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; the AppImage is portable: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
 
 The app starts the bundled backend on a free local port, opens the Salfa UI in its own window
 (taskbar / dock entry) and stops the backend when you close it. Fewer moving parts than the

@@ -38,7 +38,7 @@ Get the installer or binary for your platform from the **[Releases page](https:/
 | --- | --- | --- |
 | Windows x86_64 | `Salfa-Setup-<version>.exe` | SmartScreen → *More info → Run anyway* |
 | macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` to Applications, then clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
-| Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; the AppImage is portable |
+| Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; AppImage: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
 
 The desktop app starts the bundled backend on a free local port, opens Salfa in its own window (Start menu / dock / taskbar) and stops the backend when you close it. The CLI and browser UI keep working against the same `~/.salfa`.
 
