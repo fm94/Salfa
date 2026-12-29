@@ -388,3 +388,18 @@ def test_ws_rejects_bad_token_and_says_hello(home: Path):
             "/ws", subprotocols=["salfa", TOKEN], headers={"host": "127.0.0.1:8788", "origin": "https://evil.example"}
         ) as ws:
             ws.receive_json()
+    # A local GUI (loopback origin) switching its default server to a remote backend over LAN
+    # must be able to open the live WebSocket on that remote host.
+    with client.websocket_connect(
+        "/ws", subprotocols=["salfa", TOKEN], headers={"host": "192.168.1.20:8788", "origin": "http://127.0.0.1:54321"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "hello"
+    with client.websocket_connect(
+        "/ws", subprotocols=["salfa", TOKEN], headers={"host": "192.168.1.20:8788", "origin": "http://localhost:5173"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "hello"
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            "/ws", subprotocols=["salfa", TOKEN], headers={"host": "192.168.1.20:8788", "origin": "https://evil.example"}
+        ) as ws:
+            ws.receive_json()

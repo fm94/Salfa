@@ -32,21 +32,20 @@ More detail lives in the [User guide](docs/user/README.md) and the [Architecture
 
 Get the installer or binary for your platform from the **[Releases page](https://github.com/fm94/Salfa/releases)**.
 
-### Desktop app (Windows, Linux)
+### Desktop app (Windows, macOS, Linux)
 
 | Platform | Installer | On first launch |
 | --- | --- | --- |
 | Windows x86_64 | `Salfa-Setup-<version>.exe` | SmartScreen → *More info → Run anyway* |
+| macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` to Applications, then clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
 | Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; AppImage: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
-
-macOS prebuilt artifacts are temporarily paused (GitHub's arm64 runners kept failing to start); macOS users can install the Python wheel or build from source.
 
 The desktop app starts the bundled backend on a free local port, opens Salfa in its own window (Start menu / dock / taskbar) and stops the backend when you close it. The CLI and browser UI keep working against the same `~/.salfa`.
 
 ### CLI binary (one line, no Python or Node needed)
 
 ```bash
-# Linux x86_64
+# Linux x86_64 / macOS (Apple Silicon)
 curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
 salfa serve              # -> http://127.0.0.1:8788
 ```
@@ -58,7 +57,7 @@ salfa serve
 ```
 
 If PowerShell refuses a downloaded `install.ps1` (“not digitally signed” / scripts disabled), use the one-liner above, double-click `install.cmd` from the release, or run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`.
-Manual download: `chmod +x salfa-*`, then `./salfa-… serve`. (macOS: prebuilt binaries are temporarily paused — use the wheel or install from source.)
+Manual download: `chmod +x salfa-*`, on macOS run `xattr -d com.apple.quarantine ./salfa-macos-arm64`, then `./salfa-… serve`. (Intel Macs: use the wheel or install from source.)
 
 ### Python package (wheel, Python 3.11+)
 

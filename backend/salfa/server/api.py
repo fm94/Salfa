@@ -6,17 +6,17 @@ import asyncio
 import os
 import platform
 import secrets
-import signal
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 
 from .. import __version__
 from .. import update as update_mod
 from ..agent.compact import compact_task
 from ..agent.learning import apply_learning, dismiss_learning, undo_learning
 from ..agents import Agent
+from ..client_servers import ClientServerError
 from ..presets import PRESETS
 from ..providers.base import ProviderConfig, ProviderError
 from ..runtime import public_task
@@ -123,6 +123,22 @@ async def patch_settings(request: Request, body: dict = Body(...)) -> dict[str, 
     return rt.sm.export()
 
 
+@router.get("/client-servers", dependencies=[Depends(require_auth)])
+async def get_client_servers(request: Request, response: Response) -> dict[str, Any]:
+    """Remote backends saved by this client (persists across desktop port changes/updates)."""
+    response.headers["Cache-Control"] = "no-store"
+    return await asyncio.to_thread(rt_of(request).client_servers.load)
+
+
+@router.put("/client-servers", dependencies=[Depends(require_auth)])
+async def put_client_servers(request: Request, response: Response, body: dict = Body(...)) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await asyncio.to_thread(rt_of(request).client_servers.save, body)
+    except ClientServerError as exc:
+        raise _bad(str(exc)) from exc
+
+
 @router.post("/providers/{pid}/test", dependencies=[Depends(require_auth)])
 async def provider_test(request: Request, pid: str, body: dict = Body(default={})) -> dict[str, Any]:
     rt = rt_of(request)
@@ -202,15 +218,28 @@ def _update_repo(rt):
 async def update_status(request: Request, fetch: bool = True) -> dict[str, Any]:
     rt = rt_of(request)
     cfg = rt.sm.settings.update
-    res = await asyncio.to_thread(
-        update_mod.check_status, _update_repo(rt), remote=cfg.remote, branch=cfg.branch, fetch=fetch,
-        repository=cfg.repository,
-    )
+    res = await asyncio.to_thread(rt.get_update_status, bool(fetch))
     res["enabled"] = cfg.enabled
     res["auto_restart"] = cfg.restart
+    res["auto_check"] = cfg.auto_check
     res["last_update_at"] = cfg.last_update_at
     res["settings"] = {"remote": cfg.remote, "branch": cfg.branch, "repository": cfg.repository}
     return res
+
+
+async def _finish_update_restart(rt) -> None:
+    """Give the HTTP response time to flush, stop cleanly and exit with code 0.
+
+    Exiting with 0 matters under the desktop shell: Electron ignores a clean child exit (older
+    shells would show an error dialog and quit on a non-zero code), the window stays open and
+    the page reconnects to the replacement process on the same port.
+    """
+    await asyncio.sleep(0.8)
+    try:
+        await rt.shutdown()
+    except Exception:  # noqa: BLE001 - best effort cleanup before exiting
+        pass
+    os._exit(0)
 
 
 @router.post("/update/apply", dependencies=[Depends(require_auth)])
@@ -222,23 +251,25 @@ async def update_apply(request: Request, body: dict = Body(default={})) -> dict[
     res = await asyncio.to_thread(update_mod.apply_update, _update_repo(rt), cfg, repository=cfg.repository)
     if res.get("ok"):
         rt.sm.patch({"update": {"last_update_at": now()}})
+        status_after = res.get("status")
+        if isinstance(status_after, dict):
+            rt.save_update_cache(status_after)
+            rt.emit(None, "update.status", {"status": status_after}, persist=False)
     res["restarting"] = False
     if res.get("ok") and cfg.restart and body.get("restart", True):
-        if os.environ.get("SALFA_DESKTOP") == "1":
-            # The desktop app owns the server child process — restarting it here would leave
-            # the window without a backend. The new binary is used on the next app launch.
-            res["restart_note"] = "Update installed — restart the Salfa app to use the new version."
-        else:
-            host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
-            try:
-                update_mod.spawn_restart(str(rt.paths.home), str(host), int(port))
-                res["restarting"] = True
-                # Give the HTTP response time to flush, then shut down gracefully; the detached
-                # launcher starts a fresh `salfa serve` on the same host/port ~2 s later.
-                asyncio.get_running_loop().call_later(0.8, lambda: os.kill(os.getpid(), signal.SIGTERM))
-                res["restart_note"] = f"Restarting on {host}:{port} — the page reconnects automatically."
-            except Exception as exc:  # noqa: BLE001
-                res["restart_error"] = str(exc)
+        host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
+        desktop = os.environ.get("SALFA_DESKTOP") == "1"
+        try:
+            update_mod.spawn_restart(
+                str(rt.paths.home), str(host), int(port),
+                desktop=desktop,
+                watch_parent_pid=update_mod.desktop_parent_pid() if desktop else None,
+            )
+            res["restarting"] = True
+            asyncio.create_task(_finish_update_restart(rt))
+            res["restart_note"] = f"Restarting on {host}:{port} — the page reconnects automatically."
+        except Exception as exc:  # noqa: BLE001
+            res["restart_error"] = str(exc)
     return res
 
 

@@ -25,7 +25,7 @@ export const LS_TOKEN = 'salfa.token';
 export const LS_BASE = 'salfa.baseUrl';
 export const LS_ACTIVE = 'salfa.activeTask';
 
-interface StoredServer {
+export interface StoredServer {
   id: string;
   name: string;
   baseUrl: string;

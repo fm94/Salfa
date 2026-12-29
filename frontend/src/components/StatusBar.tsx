@@ -4,7 +4,6 @@ import type { ReactElement } from 'react';
 import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Snowflake, Timer, Zap } from 'lucide-react';
 import { useStore, useActiveTask } from '../lib/store';
 import { cls, fmtCost, fmtNumber, fmtPercent, fmtTokens, shortModel, statusLabel } from '../lib/format';
-import { ServerSwitcher } from './ServerSwitcher';
 
 export const STATUS_ITEMS: { id: string; label: string }[] = [
   { id: 'status', label: 'Task status' },
@@ -15,7 +14,6 @@ export const STATUS_ITEMS: { id: string; label: string }[] = [
   { id: 'cache_state', label: 'Cache state (cold / hot)' },
   { id: 'cost', label: 'Session cost' },
   { id: 'latency', label: 'Latency / speed' },
-  { id: 'backend', label: 'Backend' },
 ];
 
 function cacheClass(rate: number): string {
@@ -28,13 +26,11 @@ export function StatusBar() {
   const task = useActiveTask();
   const settings = useStore((s) => s.settings);
   const wsOpen = useStore((s) => s.wsOpen);
-  const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency', 'backend'];
+  const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency'];
 
   if (!task) {
     return (
       <footer className="statusbar" data-testid="statusbar">
-        <ServerSwitcher variant="statusbar-empty" />
-        <span className="sb-sep" />
         <span className="sb-item sb-item--muted">Salfa</span>
         <span className="sb-grow" />
         <span className="sb-item sb-item--muted">
@@ -119,7 +115,6 @@ export function StatusBar() {
         <Timer size={12} />{(latency / 1000).toFixed(1)}s{tps ? ` · ${tps} tok/s` : ''}
       </span>
     ) : null,
-    backend: <ServerSwitcher key="backend" variant="statusbar" />,
   };
 
   return (
@@ -132,7 +127,7 @@ export function StatusBar() {
       ))}
       <span className="sb-grow" />
       <span className="sb-item sb-item--muted" title="Prompt epoch — bumps when the system prompt is rebuilt (context reload)">
-        epoch {task.prompt_epoch}
+        prompt epoch {task.prompt_epoch}
       </span>
     </footer>
   );

@@ -480,7 +480,7 @@ test('quick chat header gives the title the remaining horizontal space (long tit
   expect(sizes.titleScroll).toBeLessThanOrEqual(sizes.titleClient + 1);
 });
 
-test('multiple servers: add remote backend, switch from status bar, create task on it, quick chats stay local', async ({ page }) => {
+test('multiple servers: add remote backend, switch from sidebar, create task on it, quick chats stay local', async ({ page }) => {
   const REMOTE_HOME = path.join(E2E_DIR, '.home-remote');
   const REMOTE_REPO = path.join(E2E_DIR, '.repo-remote');
   fs.rmSync(REMOTE_HOME, { recursive: true, force: true });
@@ -546,14 +546,15 @@ test('multiple servers: add remote backend, switch from status bar, create task 
     await expect(remoteRow).toContainText('http://127.0.0.1:8793');
     await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
 
-    // Status bar switcher lists every server (with live status dots) and switches the default
-    await page.getByTestId('server-switcher-statusbar').click();
+    // Sidebar server chip lists every server (with live status dots) and switches the default;
+    // the status bar no longer duplicates the switcher.
+    await expect(page.getByTestId('server-switcher-statusbar')).toHaveCount(0);
+    await page.getByTestId('server-switcher-sidebar').click();
     await expect(page.getByTestId('server-menu')).toBeVisible();
     await expect(page.getByTestId('server-option')).toHaveCount(2);
     await expect(page.locator('[data-testid="server-option"][data-server-name="Remote Box"] .srv-dot.is-online')).toBeVisible();
     await page.locator('[data-testid="server-option"][data-server-name="Remote Box"]').click();
     await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
-    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Remote Box');
 
     // Quick chat has no server picker: it always creates on the local server (and switches back)
     await page.getByTestId('quick-chat').click();
@@ -597,9 +598,58 @@ test('multiple servers: add remote backend, switch from status bar, create task 
     await page.getByTestId('settings-nav-backend').click();
     await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
     await expect(page.locator('[data-testid="server-row"][data-active="1"]')).toHaveAttribute('data-server-name', 'Remote Box');
+
+    // A fresh browser origin (desktop restarts on a new port / post-update) has an empty
+    // localStorage — the server-side registry must restore the remote list and active choice.
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await expect(page.locator('.app')).toBeVisible();
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await page.locator('.navitem', { hasText: 'Settings' }).click();
+    await page.getByTestId('settings-nav-backend').click();
+    await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
+    await expect(page.locator('[data-testid="server-row"][data-active="1"]')).toHaveAttribute('data-server-name', 'Remote Box');
+
+    // Leave the shared fixture on the local server so later tests boot normally.
+    await page.getByTestId('server-switcher-sidebar').click();
+    await page.locator('[data-testid="server-option"][data-server-name="Local"]').click();
+    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
   } finally {
     remote.kill('SIGTERM');
   }
+});
+
+test('update panel always refreshes on open and sidebar shows an update badge', async ({ page }) => {
+  const baseStatus = {
+    available: true, enabled: true, version: '0.4.0', repository: 'fm94/Salfa',
+    repo: 'https://github.com/fm94/Salfa', repo_url: 'https://github.com/fm94/Salfa',
+    error: '', mode: 'binary', branch: 'releases', current_branch: 'releases',
+    ahead: 0, behind: 1, commits: [], can_update: true, dirty: false, dirty_files: [], dirty_count: 0,
+    latest_version: '9.9.9', latest_tag: 'v9.9.9', release_url: 'https://github.com/fm94/Salfa/releases/tag/v9.9.9',
+    published_at: '2026-12-29T00:00:00Z', release_notes: '', asset: 'salfa-test',
+    asset_url: 'https://dl/salfa-test', sha256_url: 'https://dl/SHA256SUMS.txt', asset_size: 1,
+    asset_kind: 'binary', executable: '/tmp/salfa', fetched: true, checked_at: 1_800_000_000,
+    reason: 'update_available', auto_restart: true, auto_check: false,
+    settings: { remote: 'origin', branch: '', repository: 'fm94/Salfa' },
+  };
+  await page.route('**/api/update/status**', async (route) => {
+    const url = new URL(route.request().url());
+    const fresh = url.searchParams.get('fetch') === 'true';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(fresh
+        ? { ...baseStatus, reason: 'up_to_date', behind: 0, can_update: false, latest_version: '0.4.0', latest_tag: 'v0.4.0' }
+        : baseStatus),
+    });
+  });
+  await boot(page);
+  await expect(page.getByTestId('update-badge')).toBeVisible();
+  await page.getByTestId('update-badge').click();
+  await expect(page.getByTestId('settings-section-update')).toBeVisible();
+  await expect(page.getByTestId('update-status')).toHaveAttribute('data-reason', 'up_to_date');
+  await expect(page.getByTestId('update-badge')).toHaveCount(0);
+  await page.unroute('**/api/update/status**');
 });
 
 test('context injection settings can be toggled and persisted', async ({ page }) => {

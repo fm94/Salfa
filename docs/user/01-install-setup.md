@@ -20,16 +20,15 @@ UI bundled) and as a **source checkout**. The repository contains the FastAPI ba
 installers in `scripts/`. The CLI (`salfa serve`) and the browser UI work exactly the same
 next to the desktop app and share `~/.salfa`.
 
-### Desktop app — own window (Windows, Linux; macOS via wheel/source)
+### Desktop app — own window (Windows, macOS, Linux)
 
 Download the installer for your platform from the
-[Releases page](https://github.com/fm94/Salfa/releases). Prebuilt macOS artifacts are
-temporarily paused (GitHub's arm64 runners kept failing to start); macOS users can install the
-Python wheel below or build from source.
+[Releases page](https://github.com/fm94/Salfa/releases):
 
 | Platform | Installer | Notes |
 | --- | --- | --- |
 | Windows x86_64 | `Salfa-Setup-<version>.exe` | NSIS installer: Start menu + desktop shortcut, uninstaller. Per-user install; unsigned → SmartScreen *More info → Run anyway* |
+| macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` into Applications, clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
 | Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; the AppImage is portable: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
 
 The app starts the bundled backend on a free local port, opens the Salfa UI in its own window
@@ -44,15 +43,14 @@ Download the executable for your platform from the
 | Platform | Asset |
 | --- | --- |
 | Linux x86_64 | `salfa-linux-x86_64` |
+| macOS Apple Silicon | `salfa-macos-arm64` |
 | Windows x86_64 | `salfa-windows-x86_64.exe` |
-
-macOS prebuilt binaries are temporarily paused (use the wheel or source); see below.
 
 Or use the one-line installer, which downloads the right binary from the latest release,
 verifies `SHA256SUMS.txt` and puts `salfa` on your PATH:
 
 ```sh
-# Linux — installs to ~/.local/bin/salfa
+# Linux / macOS — installs to ~/.local/bin/salfa
 curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
 ~/.local/bin/salfa serve
 ```
@@ -71,10 +69,12 @@ run it with the policy bypassed once, or use the `install.cmd` wrapper from the 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Manual download: `chmod +x salfa-<platform>` and run `./salfa-<platform> serve`. Windows
-SmartScreen may ask you to confirm *More info → Run anyway* (the binary is unsigned). macOS
-users currently install the Python wheel or build from source (prebuilt macOS artifacts are
-temporarily paused while GitHub's arm64 runner capacity issues are resolved).
+Manual download: `chmod +x salfa-<platform>` and run `./salfa-<platform> serve`. On macOS,
+if Gatekeeper says the binary “cannot be opened” or “could not be verified … free of malware”
+(the binaries are ad-hoc signed but not Apple-notarized), clear the quarantine flag once:
+`xattr -d com.apple.quarantine salfa-macos-arm64` (the `install.sh` one-liner does this for you),
+or approve it under **System Settings → Privacy & Security → Open Anyway**. Windows
+SmartScreen may ask you to confirm *More info → Run anyway* (the binary is unsigned).
 
 The binary needs no Python, Node or npm; it stores its data in `~/.salfa` like every other
 install, so updating — Settings → Update, or re-running the installer — keeps tasks,

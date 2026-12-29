@@ -75,7 +75,9 @@ def _websocket_origin_allowed(websocket: WebSocket) -> bool:
     """Validate browser Origin headers on the WebSocket handshake (CSWSH / rebinding defence).
 
     No Origin header means a non-browser client (CLI/tests) — allowed. Browsers connecting to
-    a loopback Host must come from a loopback page; remote deployments must match Host.
+    a loopback Host must come from a loopback page; remote deployments accept the matching
+    Host origin, loopback GUI origins (localhost/127.0.0.1 UIs switching to a remote server
+    over LAN/VPN, already allowed by CORS) and explicit ``SALFA_CORS_ORIGINS``.
     """
     origin = (websocket.headers.get("origin") or "").strip()
     if not origin:
@@ -90,7 +92,12 @@ def _websocket_origin_allowed(websocket: WebSocket) -> bool:
         return False
     if hu.hostname and _is_loopback_hostname(hu.hostname):
         return _is_loopback_hostname(ou.hostname)
-    return bool(host) and ou.netloc.lower() == host.lower()
+    if host and ou.netloc.lower() == host.lower():
+        return True
+    if _is_loopback_hostname(ou.hostname):
+        return True
+    extra = [o.strip().rstrip("/").lower() for o in os.environ.get("SALFA_CORS_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"]
+    return origin.rstrip("/").lower() in extra
 
 
 def _csp(nonce: str = "") -> str:
@@ -129,6 +136,7 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # pragma: no cover - exercised by uvicorn
         rt.startup()
+        rt.start_auto_update()
         try:
             yield
         finally:

@@ -13,10 +13,13 @@ import logging
 import os
 import random
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from . import __version__
+from . import update as update_mod
 from .agents import Agent, AgentStore
 from .agent.compact import compact_task
 from .agent.context import build_chat_request, context_snapshot
@@ -27,6 +30,7 @@ from .agent.think import ThinkSplitter
 from .approval import add_rule, needs_approval, remember_rule_for
 from .auxiliary import aux_complete
 from .changes import ChangeTracker
+from .client_servers import ClientServerStore
 from .config import SettingsManager
 from .db import Database
 from .diffutil import parse_unified_diff, public_file, unified_diff_text
@@ -43,10 +47,14 @@ from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin
 from .tools.repair import repair_tool_call
 from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES
-from .util import dumps, ensure_within, new_id, now, sha256_text
+from .util import atomic_write_text, dumps, ensure_within, new_id, now, sha256_text
 from .workflows import WorkflowStore, topological_order
 
 logger = logging.getLogger("salfa.runtime")
+
+# Automatic update checks run at most once a day (and retry an hour after a failed check).
+AUTO_UPDATE_INTERVAL_S = 24 * 3600
+AUTO_UPDATE_RETRY_S = 3600
 
 # Large server-side columns that the browser never uses (the frozen system prompt, tool hash,
 # baseline snapshot metadata). They are stripped from task payloads sent to clients and from
@@ -902,6 +910,7 @@ class Runtime:
         self.tracker = ChangeTracker(paths, db)
         self.review = ReviewService()
         self.workflows = WorkflowStore(self.paths.home / "workflows.json")
+        self.client_servers = ClientServerStore(self.paths.home / "servers.json")
         self.sessions: dict[str, TaskSession] = {}
         self.pending_approvals: dict[str, asyncio.Future] = {}
         self.pending_questions: dict[str, asyncio.Future] = {}
@@ -909,6 +918,10 @@ class Runtime:
         self._reflections: dict[str, asyncio.Task] = {}
         # per-model pricing catalog (models.dev) for providers that report no per-request cost
         self.pricing_catalog = PricingCatalog(self.paths.home / "cache" / "models_dev.json")
+        # last update-check result + serialization lock (shared by API checks and the daily check)
+        self.update_cache_file = self.paths.home / "cache" / "update_status.json"
+        self._update_lock = threading.Lock()
+        self._auto_update_task: asyncio.Task | None = None
 
     @property
     def settings(self):
@@ -923,13 +936,101 @@ class Runtime:
         self.memory.limits = self._memory_limits()
         self.mcp.invalidate()
 
+    # --- update checks ---------------------------------------------------
+    def load_update_cache(self) -> dict[str, Any] | None:
+        """Last persisted update check, or None when missing/corrupt/from another build."""
+        try:
+            data = json.loads(self.update_cache_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("version") != __version__:
+            return None
+        cfg = self.sm.settings.update
+        if str(data.get("repository") or "") != str(cfg.repository or ""):
+            return None
+        if data.get("mode") == "git" and str(data.get("remote") or "") != str(cfg.remote or "origin"):
+            return None
+        return data
+
+    def save_update_cache(self, status: dict[str, Any]) -> None:
+        try:
+            self.update_cache_file.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(self.update_cache_file, json.dumps(status, ensure_ascii=False))
+            if os.name != "nt":
+                try:
+                    os.chmod(self.update_cache_file, 0o600)
+                except OSError:
+                    pass
+        except OSError:
+            logger.warning("could not persist update status cache", exc_info=True)
+
+    def get_update_status(self, fetch: bool = False) -> dict[str, Any]:
+        """Return the cached update status, or run a check now when ``fetch`` is true."""
+        cfg = self.sm.settings.update
+        if not fetch:
+            cached = self.load_update_cache()
+            if cached is not None:
+                return cached
+        with self._update_lock:
+            repo = update_mod.locate_repo(cfg.repo_dir)
+            res = update_mod.check_status(
+                repo, remote=cfg.remote, branch=cfg.branch, fetch=fetch, repository=cfg.repository
+            )
+            if fetch:
+                self.save_update_cache(res)
+            return res
+
+    def maybe_auto_check_update(self) -> dict[str, Any] | None:
+        """Run a check when enabled and due (once a day; hourly retry after failures)."""
+        cfg = self.sm.settings.update
+        if not getattr(cfg, "enabled", True) or not getattr(cfg, "auto_check", True):
+            return None
+        cached = self.load_update_cache()
+        if cached is not None:
+            last = float(cached.get("checked_at") or 0)
+            interval = AUTO_UPDATE_RETRY_S if cached.get("reason") == "fetch_failed" else AUTO_UPDATE_INTERVAL_S
+            if last and time.time() - last < interval:
+                return None
+        res = self.get_update_status(fetch=True)
+        self.emit(None, "update.status", {"status": res}, persist=False)
+        return res
+
+    def start_auto_update(self) -> None:
+        """Start the daily background update checker (called from the app lifespan)."""
+        if self._auto_update_task is not None and not self._auto_update_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._auto_update_task = loop.create_task(self._auto_update_loop(), name="salfa-update-check")
+
+    async def _auto_update_loop(self) -> None:
+        await asyncio.sleep(2.0)  # let the server finish booting first
+        while True:
+            try:
+                await asyncio.to_thread(self.maybe_auto_check_update)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - a failed check must never kill the loop
+                logger.exception("automatic update check failed")
+            await asyncio.sleep(300.0)
+
     # --- lifecycle -------------------------------------------------------
     def startup(self) -> None:
         """Cancel stale work left by a previous server process."""
         self.db.reset_running_tasks()
         self.db.cancel_all_pending()
+        update_mod.start_parent_watchdog()
 
     async def shutdown(self) -> None:
+        if self._auto_update_task is not None:
+            self._auto_update_task.cancel()
+            try:
+                await self._auto_update_task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+            self._auto_update_task = None
         for session in list(self.sessions.values()):
             await session.stop()
         for t in list(self._bg):

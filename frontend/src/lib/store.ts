@@ -9,7 +9,7 @@ import {
 import { connectWs, type WsHandle } from './ws';
 import { uid } from './format';
 import type {
-  Agent, Approval, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, WsEvent,
+  Agent, Approval, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, UpdateStatus, WsEvent,
 } from './types';
 
 export type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
@@ -74,6 +74,7 @@ interface Store {
   activeServerId: string;
   meta: Meta | null;
   settings: SettingsData | null;
+  updateStatus: UpdateStatus | null;
   agents: Agent[];
   tasks: Record<string, Task>;
   taskOrder: string[];
@@ -122,6 +123,26 @@ interface Store {
 }
 
 let wsHandle: WsHandle | null = null;
+let localRegistryToken = '';
+let announcedUpdate = '';
+
+function storedRemoteProfiles(servers: ServerProfile[]): { id: string; name: string; baseUrl: string; token: string; isLocal: boolean }[] {
+  return servers
+    .filter((s) => !s.isLocal && s.baseUrl)
+    .map((s) => ({ id: s.id, name: s.name, baseUrl: s.baseUrl, token: s.token, isLocal: false }));
+}
+
+async function syncServerRegistry(activeId: string, servers: ServerProfile[]): Promise<void> {
+  if (!localRegistryToken) return;
+  try {
+    await apiFor({ baseUrl: '', token: localRegistryToken }).putClientServers({
+      active_id: activeId === LOCAL_SERVER_ID ? LOCAL_SERVER_ID : activeId,
+      profiles: storedRemoteProfiles(servers),
+    });
+  } catch {
+    /* older backend or local server unreachable — localStorage still holds the list */
+  }
+}
 
 function persistServers(activeId: string, servers: ServerProfile[]): void {
   saveServers(activeId, servers);
@@ -134,6 +155,15 @@ function persistServers(activeId: string, servers: ServerProfile[]): void {
   } catch {
     /* private mode */
   }
+  void syncServerRegistry(activeId, servers);
+}
+
+function announceUpdate(get: () => Store, st: UpdateStatus | null | undefined): void {
+  if (!st || !st.can_update || st.reason !== 'update_available') return;
+  const key = st.latest_tag || st.latest_version || '';
+  if (!key || announcedUpdate === key) return;
+  announcedUpdate = key;
+  get().toast('info', `Update available: ${key}`, `v${st.version} → ${key} — open Settings → Update.`);
 }
 
 function applyUiToDom(settings: SettingsData | null) {
@@ -253,6 +283,7 @@ export const useStore = create<Store>((set, get) => ({
   activeServerId: LOCAL_SERVER_ID,
   meta: null,
   settings: null,
+  updateStatus: null,
   agents: [],
   tasks: {},
   taskOrder: [],
@@ -321,6 +352,51 @@ export const useStore = create<Store>((set, get) => ({
         activeId = remote.id;
       }
     }
+    // The desktop shell picks a new local port on every launch (and after updates), which
+    // changes the browser origin and wipes localStorage. Remote server profiles therefore also
+    // live on the local backend (GET/PUT /api/client-servers); restore/migrate them here.
+    const localBefore = servers.find((s) => s.isLocal);
+    const candidateLocalToken = injected || hashToken || localBefore?.token || (!normSavedBase ? savedToken : '');
+    if (candidateLocalToken) {
+      try {
+        const registry = await apiFor({ baseUrl: '', token: candidateLocalToken }).getClientServers();
+        const regProfiles: ServerProfile[] = [];
+        for (const p of (registry?.profiles || [])) {
+          if (!p || typeof p.id !== 'string' || typeof p.baseUrl !== 'string' || p.isLocal) continue;
+          const baseUrl = normalizeBaseUrl(p.baseUrl);
+          if (!baseUrl) continue;
+          regProfiles.push({
+            id: p.id, name: p.name || p.baseUrl, baseUrl, token: p.token || '', isLocal: false, status: 'unknown',
+          });
+        }
+        if (regProfiles.length) {
+          const merged = [...regProfiles];
+          for (const p of servers) {
+            if (p.isLocal || !p.baseUrl) continue;
+            if (!merged.some((m) => m.id === p.id || m.baseUrl === p.baseUrl)) merged.push(p);
+          }
+          const localKeep = localBefore || localProfile('');
+          servers = [localKeep, ...merged];
+          if (registry.active_id && registry.active_id !== 'local' && servers.some((s) => s.id === registry.active_id)) {
+            activeId = registry.active_id;
+          } else if (registry.active_id === 'local') {
+            activeId = localKeep.id;
+          } else if (!servers.some((s) => s.id === activeId)) {
+            activeId = localKeep.id;
+          }
+        } else if (registry?.active_id === 'local' && servers.some((s) => s.id === LOCAL_SERVER_ID)) {
+          activeId = LOCAL_SERVER_ID;
+        }
+      } catch {
+        /* older backend: keep the localStorage copy */
+      }
+    }
+    const localFinal = servers.find((s) => s.isLocal);
+    if (localFinal) {
+      if (injected) localFinal.token = injected;
+      else if (!localFinal.token && !normSavedBase && (hashToken || savedToken)) localFinal.token = hashToken || savedToken;
+    }
+    localRegistryToken = localFinal?.token || candidateLocalToken;
     const active = servers.find((s) => s.id === activeId) || servers[0];
     if (hashToken) {
       try { localStorage.setItem(LS_TOKEN, hashToken); } catch { /* ignore */ }
@@ -379,6 +455,7 @@ export const useStore = create<Store>((set, get) => ({
       servers.push(profile);
     }
     configureApi(profile.token, profile.baseUrl);
+    if (profile.isLocal) localRegistryToken = profile.token;
     persistServers(profile.id, servers);
     set({ token: profile.token, baseUrl: profile.baseUrl, servers, activeServerId: profile.id, connError: null });
     await get().loadEverything();
@@ -581,14 +658,19 @@ export const useStore = create<Store>((set, get) => ({
 
   loadEverything: async () => {
     try {
-      const [meta, settings, agentsRes, tasksRes] = await Promise.all([api.meta(), api.getSettings(), api.agents(), api.tasks()]);
+      const [meta, settings, agentsRes, tasksRes, updateStatus] = await Promise.all([
+        api.meta(), api.getSettings(), api.agents(), api.tasks(), api.updateStatus(false).catch(() => null),
+      ]);
       const tasks: Record<string, Task> = {};
       for (const t of tasksRes.tasks) tasks[t.id] = t;
       applyUiToDom(settings);
       const activeId = get().activeServerId;
       const servers = get().servers.map((p) => (p.id === activeId ? { ...p, status: 'online' as const, version: meta.version, error: undefined } : p));
+      const localP = servers.find((p) => p.isLocal);
+      if (localP?.token) localRegistryToken = localP.token;
       persistServers(activeId, servers);
-      set({ meta, settings, agents: agentsRes.agents, tasks, taskOrder: sortTaskOrder(tasks), conn: 'connected', booted: true, servers });
+      set({ meta, settings, agents: agentsRes.agents, tasks, taskOrder: sortTaskOrder(tasks), conn: 'connected', booted: true, servers, updateStatus });
+      announceUpdate(get, updateStatus);
       void get().refreshServerStatuses();
       // websocket
       wsHandle?.close();
@@ -1015,6 +1097,14 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     }
     case 'settings.updated': {
       void get().refreshSettings();
+      break;
+    }
+    case 'update.status': {
+      const st = p.status as UpdateStatus | undefined;
+      if (st) {
+        set({ updateStatus: st });
+        announceUpdate(get, st);
+      }
       break;
     }
     case 'workflow.updated': {

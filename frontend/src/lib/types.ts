@@ -147,7 +147,21 @@ export interface UpdateSettings {
   install_command: string;
   build_command: string;
   restart: boolean;
+  auto_check?: boolean;
   last_update_at?: number | null;
+}
+
+export interface StoredServerProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  token: string;
+  isLocal?: boolean;
+}
+
+export interface ClientServerRegistry {
+  active_id: string;
+  profiles: StoredServerProfile[];
 }
 
 export interface UpdateCommit {
@@ -187,6 +201,7 @@ export interface UpdateStatus {
   auto_restart?: boolean;
   last_update_at?: number | null;
   checked_at?: number | null;
+  auto_check?: boolean;
   settings?: { remote: string; branch: string; repository?: string };
   // GitHub Releases installs (mode: binary | package)
   latest_version?: string;

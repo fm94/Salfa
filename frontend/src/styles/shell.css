@@ -45,6 +45,13 @@
 .brand__mark svg { width: 18px; height: 18px; }
 .brand__name { font-weight: 650; font-size: 16px; letter-spacing: -0.02em; }
 .brand__ver { margin-left: auto; font-size: 11px; color: var(--text-3); font-family: var(--font-mono); }
+.brand__update {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 999px; flex: none;
+  color: var(--accent-ink); background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line), 0 4px 10px -4px var(--accent-line);
+}
+.brand__update:hover { filter: brightness(1.1); }
 
 .sidebar__top { padding: 0 12px 10px; display: flex; flex-direction: column; gap: 10px; }
 .newtask-btn {

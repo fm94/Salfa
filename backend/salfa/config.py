@@ -228,7 +228,7 @@ class MCPServerSettings(_Model):
 # UI + server
 # ---------------------------------------------------------------------------
 
-DEFAULT_STATUS_ITEMS = ["status", "model", "context", "tokens", "cache", "cache_state", "cost", "latency", "backend"]
+DEFAULT_STATUS_ITEMS = ["status", "model", "context", "tokens", "cache", "cache_state", "cost", "latency"]
 
 
 class UISettings(_Model):
@@ -257,6 +257,7 @@ class UpdateSettings(_Model):
     install_command: str = ""  # empty = auto (editable install of backend/)
     build_command: str = ""  # empty = auto (npm install && npm run build in frontend/)
     restart: bool = True  # restart the backend after a successful update
+    auto_check: bool = True  # check for updates in the background at most once a day
     last_update_at: float | None = None
 
 
@@ -294,6 +295,8 @@ ZDR_HEADER_VALUE = "1"
 MIGRATION_COMMANDCODE_ZDR = "commandcode-zdr"
 # Adds the `cache_state` (cold / hot) segment right after `cache` to existing status bars.
 MIGRATION_CACHE_STATE_SEGMENT = "cache-state-segment"
+# The backend switcher moved to the sidebar chip only; drop the status-bar segment everywhere.
+MIGRATION_DROP_STATUSBAR_BACKEND = "drop-statusbar-backend"
 
 
 def is_commandcode_provider(provider_id: str, base_url: str | None) -> bool:
@@ -379,6 +382,11 @@ class SettingsManager:
                 bar.insert(bar.index("cache") + 1, "cache_state")
                 self.settings.ui.status_bar = bar
             self.settings.migrations = [*self.settings.migrations, MIGRATION_CACHE_STATE_SEGMENT]
+            changed = True
+        if MIGRATION_DROP_STATUSBAR_BACKEND not in done:
+            bar = [seg for seg in (self.settings.ui.status_bar or []) if seg != "backend"]
+            self.settings.ui.status_bar = bar
+            self.settings.migrations = [*self.settings.migrations, MIGRATION_DROP_STATUSBAR_BACKEND]
             changed = True
         if MIGRATION_COMMANDCODE_ZDR not in done:
             for pid, prov in self.settings.providers.items():

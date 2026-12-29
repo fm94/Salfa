@@ -796,7 +796,7 @@ function BackendSection() {
     <>
       <SectionCard
         title="Servers"
-        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. Switch the default here, from the status bar or the sidebar chip. New tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
+        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. The list is stored in ~/.salfa/servers.json on the default server so updates and desktop restarts keep it. Switch the default here or from the sidebar chip; new tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
       >
         <div className="servers" data-testid="servers-list">
           {servers.map((s) => {
@@ -843,7 +843,7 @@ function BackendSection() {
               <Input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.20:8788" data-testid="server-add-url" />
             </Field>
           </div>
-          <Field label="Access token" hint="Stored in this browser only. Find it in ~/.salfa/token on the server host (or the `salfa serve` banner). Remote servers need --host 0.0.0.0.">
+          <Field label="Access token" hint="Stored in ~/.salfa/servers.json on the default server (0600; survives updates and restarts). Find it in ~/.salfa/token on the server host (or the `salfa serve` banner). Remote servers need --host 0.0.0.0.">
             <div className="row">
               <Input className="mono grow" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="paste token…" data-testid="server-add-token" />
               <Button type="submit" variant="primary" icon={Plus} loading={adding} disabled={!url.trim() || !token.trim()} data-testid="server-add-submit">Add &amp; connect</Button>

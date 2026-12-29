@@ -1,7 +1,7 @@
 /* Typed API client: token auth, base URL override for remote backends. */
 
 import type {
-  Agent, BrowseResult, BuiltinTool, ChangesData, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
+  Agent, BrowseResult, BuiltinTool, ChangesData, ClientServerRegistry, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
   ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
   SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult,
   WorkflowsData, WorkflowDef, WorkflowStage, SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
@@ -95,6 +95,8 @@ function buildApi(getTarget: () => ApiTarget) {
   // settings
   getSettings: () => get<SettingsData>('/api/settings'),
   patchSettings: (patchBody: Record<string, unknown>) => patch<SettingsData>('/api/settings', patchBody),
+  getClientServers: () => get<ClientServerRegistry>('/api/client-servers'),
+  putClientServers: (body: { active_id: string; profiles: unknown[] }) => put<ClientServerRegistry>('/api/client-servers', body),
   testProvider: (pid: string, model?: string) => post<{ ok: boolean; message: string; latency_ms: number; fetched_models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/test`, model ? { model } : {}),
   fetchModels: (pid: string) => post<{ models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/fetch-models`),
   discoverModels: (draft: { provider_id?: string; name?: string; type: string; base_url: string; api_key?: string; models?: unknown[]; extra_headers?: Record<string, string> }) =>

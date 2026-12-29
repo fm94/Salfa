@@ -23,6 +23,7 @@ const UPDATE_REASON: Record<string, string> = {
   no_branch: 'Remote branch not found',
   not_checked: 'Not checked yet',
   unsupported_platform: 'No build for this platform',
+  missing_checksum: 'Release has no checksum — update refused',
 };
 
 function reasonTone(reason: string): 'green' | 'accent' | 'red' | 'amber' {
@@ -42,6 +43,7 @@ export function UpdateSection() {
   const [remote, setRemote] = useState(up.remote);
   const [branch, setBranch] = useState(up.branch);
   const [autoRestart, setAutoRestart] = useState(up.restart);
+  const [autoCheck, setAutoCheck] = useState(up.auto_check !== false);
   const [installCmd, setInstallCmd] = useState(up.install_command);
   const [buildCmd, setBuildCmd] = useState(up.build_command);
   const [saving, setSaving] = useState(false);
@@ -59,6 +61,7 @@ export function UpdateSection() {
     try {
       const st = await api.updateStatus(false);
       setStatus(st);
+      useStore.setState({ updateStatus: st });
       setCheckError('');
       return st;
     } catch (err) {
@@ -70,18 +73,22 @@ export function UpdateSection() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      // Show the persisted background-check result immediately, then always ask GitHub/git
+      // for a fresh answer when the panel opens — a cached "up to date" from an earlier
+      // version or release must never hide a new release.
       try {
-        const st = await api.updateStatus(false);
-        if (cancelled) return;
-        setStatus(st);
-        setCheckError('');
-        // Release installs (standalone binary / pip wheel) are always connected to the GitHub
-        // repository: fetch the latest release right away so the panel shows the channel,
-        // current version and whether an update is available.
-        if ((st.mode === 'binary' || st.mode === 'package') && !st.latest_tag) {
-          const fresh = await api.updateStatus(true);
-          if (!cancelled) setStatus(fresh);
+        const cached = await api.updateStatus(false);
+        if (!cancelled) {
+          setStatus(cached);
+          setCheckError('');
         }
+      } catch { /* fall through to the fresh check */ }
+      try {
+        const fresh = await api.updateStatus(true);
+        if (cancelled) return;
+        setStatus(fresh);
+        useStore.setState({ updateStatus: fresh });
+        setCheckError('');
       } catch (err) {
         if (!cancelled) setCheckError((err as Error).message);
       }
@@ -100,6 +107,7 @@ export function UpdateSection() {
     try {
       const st = await api.updateStatus(true);
       setStatus(st);
+      useStore.setState({ updateStatus: st });
       if (st.mode === 'binary' || st.mode === 'package') {
         if (st.reason === 'up_to_date') toast('success', 'Salfa is up to date', `v${st.version} is the latest release (${st.latest_tag || 'latest'})`);
         else if (st.reason === 'update_available') toast('info', `Update available: ${st.latest_tag}`, `Current v${st.version} → ${st.latest_tag}`);
@@ -143,10 +151,12 @@ export function UpdateSection() {
       const res = await api.updateApply(true);
       setApplyRes(res);
       setStatus(res.status);
+      useStore.setState({ updateStatus: res.status });
       if (!res.ok) {
         toast('error', 'Update failed', res.error || 'See the step log below.');
       } else {
-        toast('success', 'Update applied', res.restarting ? 'Restarting the backend…' : (res.restart_note || 'New version installed.'));
+        toast('success', 'Update applied',
+          res.restarting ? 'Restarting Salfa…' : (res.restart_note || 'New version installed.'));
         if (res.restarting) {
           setRestartMsg('Backend is restarting — waiting for it to come back…');
           void waitForRestart();
@@ -169,7 +179,7 @@ export function UpdateSection() {
       await applySettingsPatch({
         update: {
           enabled, repository: repository.trim() || 'fm94/Salfa', remote: remote.trim() || 'origin',
-          branch: branch.trim(), restart: autoRestart,
+          branch: branch.trim(), restart: autoRestart, auto_check: autoCheck,
           install_command: installCmd.trim(), build_command: buildCmd.trim(),
         },
       });
@@ -375,8 +385,12 @@ export function UpdateSection() {
           </div>
           <div className="row" style={{ gap: 10 }}>
             <Switch checked={autoRestart} onChange={setAutoRestart} label="Restart after update" />
-            <span style={{ fontSize: 12.5 }}>Restart the backend after a successful update</span>
+            <span style={{ fontSize: 12.5 }}>Restart after a successful update</span>
           </div>
+        </div>
+        <div className="row" style={{ gap: 10, marginTop: 10 }}>
+          <Switch checked={autoCheck} onChange={setAutoCheck} label="Check for updates automatically" />
+          <span style={{ fontSize: 12.5 }}>Check in the background about once a day and show an update badge</span>
         </div>
         {!isRelease && (
           <details className="advanced" style={{ marginTop: 12 }}>
@@ -412,7 +426,7 @@ export function UpdateSection() {
             <div><b>2.</b> {mode === 'binary'
               ? 'Replace the installed binary in place (the previous binary is kept as a backup until the next update).'
               : 'Upgrade the installed Python package with pip.'}</div>
-            <div><b>3.</b> {up.restart ? 'Restart the backend automatically — this page reloads when it is back.' : 'No automatic restart — restart Salfa yourself afterwards.'}</div>
+            <div><b>3.</b> {up.restart ? 'Restart automatically — this window waits for the new version and reloads.' : 'No automatic restart — restart Salfa yourself afterwards.'}</div>
             <div className="muted" style={{ fontSize: 12 }}>Tasks that are running right now will be interrupted and can be continued from their chat after the reload. Your data in ~/.salfa stays untouched.</div>
           </div>
         ) : (

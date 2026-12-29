@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Plus, Search, Trash2, X, Zap,
+  Download, Plus, Search, Trash2, X, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ServerSwitcher } from './ServerSwitcher';
@@ -34,6 +34,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const details = useStore((s) => s.details);
   const agents = useStore((s) => s.agents);
   const meta = useStore((s) => s.meta);
+  const updateStatus = useStore((s) => s.updateStatus);
   const openTask = useStore((s) => s.openTask);
   const openPage = useStore((s) => s.openPage);
   const deleteTask = useStore((s) => s.deleteTask);
@@ -64,6 +65,15 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         <SalfaMark size={28} />
         <span className="brand__name">Salfa</span>
         <span className="brand__ver">v{meta?.version || '0.1.0'}</span>
+        {updateStatus?.can_update && (
+          <button
+            type="button" className="brand__update" data-testid="update-badge"
+            title={`Update ${updateStatus.latest_tag || updateStatus.latest_version || ''} available — open Settings → Update`}
+            onClick={() => openPage('settings', 'update')}
+          >
+            <Download size={11} />
+          </button>
+        )}
       </div>
 
       <button className="sidebar__close iconbtn" onClick={() => setSidebarOpen(false)} title="Close menu" aria-label="Close menu">
@@ -178,7 +188,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         ))}
       </nav>
 
-      <ServerSwitcher variant="conn" />
+      <ServerSwitcher />
 
       <Modal
         open={!!confirmDelete}

@@ -198,3 +198,21 @@ def test_cache_state_migration_skips_bars_without_cache_segment(home: Path):
     sm.load()
     assert sm.settings.ui.status_bar == ["status", "tokens"]
     assert "cache-state-segment" in sm.settings.migrations
+
+
+def test_status_bar_backend_segment_is_dropped(home: Path):
+    from salfa.config import MIGRATION_DROP_STATUSBAR_BACKEND
+
+    paths = Paths(home=home).ensure()
+    paths.config.write_text(
+        yaml.safe_dump({
+            "migrations": ["cache-state-segment", "commandcode-zdr"],
+            "ui": {"status_bar": ["status", "model", "backend", "cost"]},
+        }),
+        encoding="utf-8",
+    )
+    sm = SettingsManager(paths)
+    sm.load()
+    assert sm.settings.ui.status_bar == ["status", "model", "cost"]
+    assert MIGRATION_DROP_STATUSBAR_BACKEND in sm.settings.migrations
+    assert "backend" not in sm.settings.model_dump()["ui"]["status_bar"]

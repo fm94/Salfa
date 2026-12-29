@@ -1,18 +1,17 @@
-/* Server switcher: shows the active/default backend and lists every known server so the
- * default can be switched from the status bar or the sidebar connection chip. */
+/* Server switcher: the sidebar connection chip that shows the default backend and lists every
+ * known server so the default can be switched. The status bar no longer duplicates it. */
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Server, Settings2 } from 'lucide-react';
+import { Check, ChevronDown, Settings2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { serverHost, serverUrl } from '../lib/servers';
+import { serverUrl } from '../lib/servers';
 import { cls } from '../lib/format';
 
-export function ServerSwitcher({ variant = 'statusbar' }: { variant?: 'statusbar' | 'statusbar-empty' | 'conn' }) {
+export function ServerSwitcher() {
   const servers = useStore((s) => s.servers);
   const activeServerId = useStore((s) => s.activeServerId);
   const wsOpen = useStore((s) => s.wsOpen);
-  const meta = useStore((s) => s.meta);
   const switchServer = useStore((s) => s.switchServer);
   const refreshServerStatuses = useStore((s) => s.refreshServerStatuses);
   const openPage = useStore((s) => s.openPage);
@@ -22,7 +21,6 @@ export function ServerSwitcher({ variant = 'statusbar' }: { variant?: 'statusbar
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const active = servers.find((s) => s.id === activeServerId) || servers.find((s) => s.isLocal) || servers[0];
-  const host = active ? serverHost(active) : 'backend';
 
   const toggle = () => {
     if (open) {
@@ -33,7 +31,7 @@ export function ServerSwitcher({ variant = 'statusbar' }: { variant?: 'statusbar
     if (rect) {
       const width = Math.min(340, Math.max(260, window.innerWidth - 16));
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-      // The status bar sits at the bottom, so the menu opens upward.
+      // The chip sits at the bottom of the sidebar, so the menu opens upward.
       setPos({ left, bottom: Math.max(8, window.innerHeight - rect.top + 6), width });
     }
     setOpen(true);
@@ -65,34 +63,17 @@ export function ServerSwitcher({ variant = 'statusbar' }: { variant?: 'statusbar
     setBusyId(null);
   };
 
-  const trigger = variant === 'conn' ? (
-    <button
-      ref={btnRef} type="button" className="conn conn--btn" onClick={toggle}
-      title={active ? `${active.name} — ${serverUrl(active)} (click to switch server)` : 'Servers'}
-      data-testid={variant === 'conn' ? 'server-switcher-sidebar' : 'server-switcher-statusbar'} data-active-server={active?.name || ''}
-    >
-      <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} />
-      <span className="conn__text">{wsOpen ? 'Live' : 'Reconnecting…'} · {active ? active.name : 'local'}</span>
-      <ChevronDown size={11} className="conn__chev" />
-    </button>
-  ) : (
-    <button
-      ref={btnRef} type="button" className="sb-item sb-server" onClick={toggle}
-      title={active ? `Default server: ${active.name} — ${serverUrl(active)} (click to switch)` : 'Servers'}
-      data-testid="server-switcher-statusbar" data-active-server={active?.name || ''}
-    >
-      <Server size={12} />
-      <span className="truncate">{active ? active.name : host}</span>
-      {variant === 'statusbar-empty' && (meta?.version || active?.version) ? (
-        <span className="sb-server__ver">v{meta?.version || active?.version}</span>
-      ) : null}
-      <ChevronDown size={11} />
-    </button>
-  );
-
   return (
     <>
-      {trigger}
+      <button
+        ref={btnRef} type="button" className="conn conn--btn" onClick={toggle}
+        title={active ? `${active.name} — ${serverUrl(active)} (click to switch server)` : 'Servers'}
+        data-testid="server-switcher-sidebar" data-active-server={active?.name || ''}
+      >
+        <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} />
+        <span className="conn__text">{wsOpen ? 'Live' : 'Reconnecting…'} · {active ? active.name : 'local'}</span>
+        <ChevronDown size={11} className="conn__chev" />
+      </button>
       {open && pos && createPortal(
         <div
           ref={menuRef} className="popover servermenu"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -378,8 +379,18 @@ async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monk
         assert data["can_update"] is True and data["settings"]["repository"] == "fm94/Salfa"
         assert data["branch"] == "releases"
 
-    # desktop app: apply succeeds but does not kill the backend the window depends on
+    # desktop app: apply restarts the backend in place on the same port and exits 0 so the
+    # Electron window stays open and reconnects; the replacement watches the Electron PID.
     monkeypatch.setenv("SALFA_DESKTOP", "1")
+    monkeypatch.setattr(update_mod, "desktop_parent_pid", lambda: 4321)
+    spawned: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(update_mod, "spawn_restart", lambda *a, **kw: spawned.append((a, kw)))
+
+    async def fake_finish(_rt):
+        return None
+
+    import salfa.server.api as api_mod
+    monkeypatch.setattr(api_mod, "_finish_update_restart", fake_finish)
 
     def fake_apply(repo, cfg, *, repository="", **kw):
         st = update_mod.check_release_status(mode="binary", repository=repository, fetch=False)
@@ -389,8 +400,126 @@ async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monk
     async with make_client(rt) as c:
         r = await c.post("/api/update/apply", headers=H, json={"restart": True})
         res = r.json()
-        assert r.status_code == 200 and res["ok"] is True and res["restarting"] is False
-        assert "restart the Salfa app" in res["restart_note"]
+        assert r.status_code == 200 and res["ok"] is True and res["restarting"] is True
+        assert "Restarting on" in res["restart_note"]
+        assert spawned and spawned[0][1]["desktop"] is True and spawned[0][1]["watch_parent_pid"] == 4321
+
+
+def test_spawn_restart_passes_desktop_watchdog_and_pid_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    captured: dict = {}
+    monkeypatch.setattr(update_mod, "_detached_popen", lambda argv, **kw: captured.update(argv=argv, **kw))
+    update_mod.spawn_restart(str(tmp_path), "127.0.0.1", 8788, desktop=True, watch_parent_pid=4321)
+    assert captured["env"]["SALFA_DESKTOP"] == "1"
+    assert captured["env"]["SALFA_WATCH_PARENT_PID"] == "4321"
+    assert captured["env"]["SALFA_RESTART_DELAY"] == "2.0"
+    assert "serve" in captured["argv"] and "--port" in captured["argv"]
+
+    monkeypatch.setenv("SALFA_ELECTRON_PID", "9876")
+    assert update_mod.desktop_parent_pid() == 9876
+    monkeypatch.delenv("SALFA_ELECTRON_PID")
+    assert update_mod.desktop_parent_pid() is None or isinstance(update_mod.desktop_parent_pid(), int)
+    assert update_mod._pid_alive(os.getpid()) is True
+    assert update_mod._pid_alive(999_999_999) is False
+
+
+def test_update_cache_and_daily_auto_check(home: Path, monkeypatch: pytest.MonkeyPatch):
+    import json
+    import os
+    import stat
+
+    from salfa import __version__
+
+    rt = mock_runtime(home)
+    calls = {"n": 0}
+    now = {"t": 1000.0}
+
+    def fake_check(repo, **kw):
+        calls["n"] += 1
+        return {
+            "mode": "binary", "version": __version__, "repository": "fm94/Salfa",
+            "reason": "up_to_date", "can_update": False, "checked_at": now["t"], "error": "",
+        }
+
+    monkeypatch.setattr(update_mod, "check_status", fake_check)
+
+    st = rt.get_update_status(fetch=True)
+    assert calls["n"] == 1 and st["checked_at"] == 1000.0
+    assert rt.update_cache_file.exists()
+    if os.name != "nt":
+        assert stat.S_IMODE(rt.update_cache_file.stat().st_mode) == 0o600
+
+    # fetch=False serves the persisted result without calling GitHub/git again
+    cached = rt.get_update_status(fetch=False)
+    assert cached["checked_at"] == 1000.0 and calls["n"] == 1
+
+    # automatic check skips when the last check is fresh (< 24 h)
+    now["t"] = 2000.0
+    monkeypatch.setattr("salfa.runtime.time.time", lambda: 1000.0 + 3600)
+    assert rt.maybe_auto_check_update() is None and calls["n"] == 1
+
+    # …and runs once the cache is older than a day
+    monkeypatch.setattr("salfa.runtime.time.time", lambda: 1000.0 + 25 * 3600)
+    now["t"] = 1000.0 + 25 * 3600
+    res = rt.maybe_auto_check_update()
+    assert calls["n"] == 2 and res is not None and res["checked_at"] == now["t"]
+
+    # a cached result from another build is ignored
+    data = json.loads(rt.update_cache_file.read_text())
+    data["version"] = "0.0.1"
+    rt.update_cache_file.write_text(json.dumps(data))
+    fresh = rt.get_update_status(fetch=False)
+    assert calls["n"] == 3 and fresh["version"] == __version__
+
+    # auto_check = False disables the background check even when due
+    rt.sm.patch({"update": {"auto_check": False}})
+    monkeypatch.setattr("salfa.runtime.time.time", lambda: 1.0e12)
+    assert rt.maybe_auto_check_update() is None and calls["n"] == 3
+
+
+async def test_client_servers_registry_persists_and_validates(home: Path):
+    import os
+    import stat
+
+    rt = mock_runtime(home)
+    async with make_client(rt) as c:
+        r = await c.get("/api/client-servers")
+        assert r.status_code == 401
+        r = await c.get("/api/client-servers", headers=H)
+        assert r.status_code == 200 and r.json() == {"active_id": "local", "profiles": []}
+
+        payload = {
+            "active_id": "srv_box",
+            "profiles": [
+                {"id": "srv_box", "name": "Build box", "baseUrl": "http://192.168.1.20:8788/", "token": "remote-token"},
+                {"id": "local", "name": "Local", "baseUrl": "", "token": "local-token", "isLocal": True},
+            ],
+        }
+        r = await c.put("/api/client-servers", headers=H, json=payload)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["active_id"] == "srv_box"
+        assert data["profiles"] == [
+            {"id": "srv_box", "name": "Build box", "baseUrl": "http://192.168.1.20:8788", "token": "remote-token", "isLocal": False}
+        ]
+        assert os.path.exists(home / "servers.json")
+        if os.name != "nt":
+            assert stat.S_IMODE((home / "servers.json").stat().st_mode) == 0o600
+
+        # survives a new Runtime on the same home (desktop restart / new port / update)
+        rt2 = mock_runtime(home)
+        async with make_client(rt2) as c2:
+            r = await c2.get("/api/client-servers", headers=H)
+            assert r.json() == data
+
+        # invalid payloads are rejected; bad ids / non-http URLs / javascript URLs fail
+        for bad in (
+            "not-an-object",
+            {"profiles": [{"id": "../evil", "baseUrl": "http://x", "token": "t"}]},
+            {"profiles": [{"id": "srv_ok", "baseUrl": "javascript:alert(1)", "token": "t"}]},
+            {"profiles": [{"id": "srv_ok", "baseUrl": "http://x", "token": "line\nbreak"}]},
+        ):
+            r = await c.put("/api/client-servers", headers=H, json=bad)
+            assert r.status_code in (400, 422), bad
 
 
 async def test_api_update_disabled(home: Path, update_env, monkeypatch: pytest.MonkeyPatch):

@@ -119,7 +119,7 @@ function startServer(port) {
   try { fs.chmodSync(serverLogPath, 0o600); } catch { /* best effort on Windows */ }
   log.write(`\n--- ${new Date().toISOString()} ${bin} ${args.join(' ')} ---\n`);
   const child = spawn(bin, args, {
-    env: { ...process.env, SALFA_NO_OPEN: '1', SALFA_DESKTOP: '1' },
+    env: { ...process.env, SALFA_NO_OPEN: '1', SALFA_DESKTOP: '1', SALFA_ELECTRON_PID: String(process.pid) },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     // own process group on POSIX so quitting can terminate the PyInstaller bootloader + child

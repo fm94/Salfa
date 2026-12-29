@@ -41,6 +41,9 @@ agent:
   # deterministic mock turn shapes: the post-edit verification reminder is covered by backend
   # tests; e2e specs keep every turn to its scripted reply
   verify_nudge: false
+update:
+  # the daily background check is covered by backend tests; keep the fixture deterministic
+  auto_check: false
 providers:
   mock:
     name: Mock (E2E)
