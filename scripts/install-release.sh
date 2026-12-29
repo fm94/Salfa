@@ -39,18 +39,19 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 say "Downloading $ASSET from GitHub Releases"
 curl -fsSL "$BASE/$ASSET" -o "$TMP/$ASSET" || fail "download failed: $BASE/$ASSET"
-if curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt" 2>/dev/null; then
-  if grep -q "  $ASSET\$" "$TMP/SHA256SUMS.txt"; then
-    grep "  $ASSET\$" "$TMP/SHA256SUMS.txt" > "$TMP/asset.sha256"
-    say "Verifying SHA-256 checksum"
-    if command -v sha256sum >/dev/null 2>&1; then
-      (cd "$TMP" && sha256sum -c asset.sha256 >/dev/null) || fail "checksum verification failed for $ASSET"
-    else
-      (cd "$TMP" && shasum -a 256 -c asset.sha256 >/dev/null) || fail "checksum verification failed for $ASSET"
-    fi
-  fi
+curl -fsSL "$BASE/SHA256SUMS.txt" -o "$TMP/SHA256SUMS.txt" || fail "could not download SHA256SUMS.txt — refusing to install without checksum verification"
+LINE="$(awk -v a="$ASSET" 'length($1)==64 && ($2==a || $2=="*"a) {print; exit}' "$TMP/SHA256SUMS.txt")"
+if [ -z "$LINE" ]; then
+  fail "SHA256SUMS.txt does not list $ASSET — refusing to install without checksum verification"
+fi
+printf '%s\n' "$LINE" > "$TMP/asset.sha256"
+say "Verifying SHA-256 checksum"
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd "$TMP" && sha256sum -c asset.sha256 >/dev/null) || fail "checksum verification failed for $ASSET"
+elif command -v shasum >/dev/null 2>&1; then
+  (cd "$TMP" && shasum -a 256 -c asset.sha256 >/dev/null) || fail "checksum verification failed for $ASSET"
 else
-  say "SHA256SUMS.txt is not published yet — skipping checksum verification"
+  fail "neither sha256sum nor shasum is available — cannot verify the download"
 fi
 
 mkdir -p "$BIN_DIR"

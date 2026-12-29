@@ -15,6 +15,8 @@ from __future__ import annotations
 import hashlib
 import os
 import platform
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -27,7 +29,10 @@ from . import __version__
 from .tls import httpx_verify
 
 MAX_STEP_OUTPUT = 4000
+MAX_ASSET_BYTES = 512 * 1024 * 1024
 DEFAULT_REPOSITORY = "fm94/Salfa"
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 GITHUB_API = "https://api.github.com"
 RELEASE_CACHE_TTL = 120.0
 _RELEASE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -226,7 +231,11 @@ def _http_get_text(url: str, *, timeout: float = 20.0) -> str:
 
 
 def _download_asset(url: str, dest: Path, *, timeout: float = 300.0) -> tuple[int, str]:
-    """Stream ``url`` into ``dest``; returns ``(bytes, sha256 hex)``."""
+    """Stream ``url`` into ``dest``; returns ``(bytes, sha256 hex)``.
+
+    Refuses downloads larger than ``MAX_ASSET_BYTES`` so a misbehaving release or mirror cannot
+    fill the disk.
+    """
     import httpx
 
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -240,12 +249,20 @@ def _download_asset(url: str, dest: Path, *, timeout: float = 300.0) -> tuple[in
         ) as resp:
             if resp.status_code != 200:
                 raise UpdateHttpError(f"download failed: HTTP {resp.status_code} for {url}")
+            try:
+                declared = int(resp.headers.get("content-length") or 0)
+            except ValueError:
+                declared = 0
+            if declared > MAX_ASSET_BYTES:
+                raise UpdateHttpError(f"download refused: asset is larger than {MAX_ASSET_BYTES // (1024 * 1024)} MB")
             with dest.open("wb") as fh:
                 for chunk in resp.iter_bytes(1024 * 256):
                     if chunk:
+                        size += len(chunk)
+                        if size > MAX_ASSET_BYTES:
+                            raise UpdateHttpError(f"download refused: asset is larger than {MAX_ASSET_BYTES // (1024 * 1024)} MB")
                         fh.write(chunk)
                         digest.update(chunk)
-                        size += len(chunk)
     except httpx.HTTPError as exc:
         raise UpdateHttpError(f"download failed: {exc}") from exc
     return size, digest.hexdigest()
@@ -276,6 +293,8 @@ def release_asset_for_platform(system: str | None = None, machine: str | None = 
 
 def fetch_latest_release(repository: str = "", *, timeout: float = 20.0, use_cache: bool = True) -> dict[str, Any]:
     repo = (repository or DEFAULT_REPOSITORY).strip() or DEFAULT_REPOSITORY
+    if not _REPO_RE.match(repo):
+        raise UpdateHttpError(f"invalid GitHub repository {repo!r} (expected owner/name)")
     now = time.time()
     if use_cache:
         cached = _RELEASE_CACHE.get(repo)
@@ -299,6 +318,7 @@ def check_release_status(*, mode: str = "binary", repository: str = "", fetch: b
         "dirty": False, "dirty_files": [], "dirty_count": 0,
         "latest_version": "", "latest_tag": "", "release_url": f"https://github.com/{repo}/releases",
         "published_at": "", "release_notes": "", "asset": "", "asset_url": "", "sha256_url": "",
+        "asset_digest": "",
         "asset_kind": "binary" if mode == "binary" else "wheel",
         "executable": str(sys.executable), "fetched": False, "checked_at": None,
         "reason": "not_checked", "error": "", "can_update": False,
@@ -347,8 +367,20 @@ def check_release_status(*, mode: str = "binary", repository: str = "", fetch: b
     out["asset_url"] = str(asset_info.get("browser_download_url") or "")
     out["asset_size"] = int(asset_info.get("size") or 0)
     out["sha256_url"] = str(sums.get("browser_download_url") or "")
+    digest = str(asset_info.get("digest") or "").strip().lower()
+    if digest.startswith("sha256:") and _SHA256_RE.match(digest.split(":", 1)[1]):
+        out["asset_digest"] = digest
+    if not out["asset_url"]:
+        out["reason"] = "unsupported_platform"
+        out["error"] = f"Release {tag} has no download URL for {out['asset'] or 'asset'}."
+        return out
+    if not out["sha256_url"] and not out["asset_digest"]:
+        # Fail closed: installing an unverified binary/wheel is worse than leaving the old one.
+        out["reason"] = "missing_checksum"
+        out["error"] = f"Release {tag} ships no SHA256SUMS.txt or asset digest — refusing to update without checksum verification."
+        return out
     out["reason"] = "update_available"
-    out["can_update"] = bool(out["asset_url"])
+    out["can_update"] = True
     return out
 
 
@@ -360,8 +392,13 @@ def _release_step(steps: list[dict[str, Any]], name: str, ok: bool, output: str)
 def _expected_sha_from_sums(sums: str, asset: str) -> str:
     for line in sums.splitlines():
         parts = line.split()
-        if len(parts) == 2 and parts[1] == asset:
-            return parts[0].lower()
+        if len(parts) != 2:
+            continue
+        sha, name = parts[0].strip().lower(), parts[1].strip()
+        if name.startswith("*"):  # sha256sum binary-mode marker
+            name = name[1:]
+        if name == asset and _SHA256_RE.match(sha):
+            return sha
     return ""
 
 
@@ -369,24 +406,39 @@ def _release_fail(status: dict[str, Any], steps: list[dict[str, Any]], before: s
     return {"ok": False, "error": error, "status": status, "steps": steps, "before": before, "after": before}
 
 
-def _verify_asset_checksum(steps: list[dict[str, Any]], asset: str, sum_url: str, got_sha: str) -> bool | None:
-    """Compare a downloaded asset against SHA256SUMS.txt.
+def _verify_asset_checksum(
+    steps: list[dict[str, Any]], asset: str, sum_url: str, got_sha: str, asset_digest: str = ""
+) -> bool:
+    """Compare a downloaded asset against SHA256SUMS.txt or the GitHub API asset digest.
 
-    Returns True/False when a checksum was available, or None when the release doesn't ship
-    one / it couldn't be fetched (the caller treats None like "skip verification").
+    Returns True only when an expected SHA-256 was obtained and matches. Missing sums, a fetch
+    failure, an asset absent from the sums file, or a malformed hash all return False — the
+    callers treat anything other than True as fatal, so an unverified update is never installed.
     """
-    if not sum_url:
-        return None
-    try:
-        sums = _http_get_text(sum_url, timeout=30.0)
-    except UpdateHttpError as exc:
-        _release_step(steps, "download SHA256SUMS.txt", False, str(exc))
-        return None
-    want = _expected_sha_from_sums(sums, asset)
+    got = (got_sha or "").strip().lower()
+    want = ""
+    detail = ""
+    if sum_url:
+        try:
+            sums = _http_get_text(sum_url, timeout=30.0)
+        except UpdateHttpError as exc:
+            _release_step(steps, "download SHA256SUMS.txt", False, str(exc))
+        else:
+            want = _expected_sha_from_sums(sums, asset)
+            if want:
+                detail = f"expected {want}\ngot      {got}"
+            else:
+                _release_step(steps, f"look up {asset} in SHA256SUMS.txt", False, "asset is not listed in SHA256SUMS.txt")
+    if not want and asset_digest:
+        m = re.fullmatch(r"sha256:([0-9a-f]{64})", asset_digest.strip().lower())
+        if m:
+            want = m.group(1)
+            detail = f"expected {want} (GitHub asset digest)\ngot      {got}"
     if not want:
-        return None
-    ok = got_sha.lower() == want
-    _release_step(steps, f"verify SHA-256 of {asset}", ok, f"expected {want}\ngot      {got_sha}")
+        _release_step(steps, f"verify SHA-256 of {asset}", False, "no checksum available (SHA256SUMS.txt missing or unusable)")
+        return False
+    ok = bool(_SHA256_RE.match(got)) and secrets.compare_digest(got, want)
+    _release_step(steps, f"verify SHA-256 of {asset}", ok, detail)
     return ok
 
 
@@ -457,9 +509,9 @@ def apply_release_update(*, repository: str = "", exe_path: str | None = None, t
             _release_step(steps, f"download {asset}", False, str(exc))
             return fail(f"Download failed or {exe.parent} is not writable: {exc}")
         _release_step(steps, f"download {asset}", True, f"{size} bytes")
-        if _verify_asset_checksum(steps, asset, str(st.get("sha256_url") or ""), got_sha) is False:
+        if not _verify_asset_checksum(steps, asset, str(st.get("sha256_url") or ""), got_sha, str(st.get("asset_digest") or "")):
             cleanup(staging)
-            return fail("Checksum verification failed — the download was corrupted; the binary was not replaced.")
+            return fail("Checksum verification failed — the download was corrupted or unverified; the binary was not replaced.")
         ok, msg = _replace_running_binary(exe, staging)
         if not ok:
             cleanup(staging)
@@ -499,8 +551,8 @@ def apply_package_update(*, repository: str = "", timeout: float = 600.0) -> dic
             _release_step(steps, f"download {asset}", False, str(exc))
             return fail(f"Download failed: {exc}")
         _release_step(steps, f"download {asset}", True, f"{size} bytes")
-        if _verify_asset_checksum(steps, asset, str(st.get("sha256_url") or ""), got_sha) is False:
-            return fail("Checksum verification failed — nothing was installed.")
+        if not _verify_asset_checksum(steps, asset, str(st.get("sha256_url") or ""), got_sha, str(st.get("asset_digest") or "")):
+            return fail("Checksum verification failed — the download was corrupted or unverified; nothing was installed.")
         rc, out = _run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", str(target)], timeout=timeout)
         if not _release_step(steps, "pip install --upgrade <wheel>", rc == 0, out):
             return fail("pip install failed — the package was not updated.")

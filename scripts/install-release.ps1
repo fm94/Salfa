@@ -39,18 +39,17 @@ try {
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS.txt" -OutFile (Join-Path $Tmp "SHA256SUMS.txt")
   } catch {
-    Write-Host "! SHA256SUMS.txt is not published yet - skipping checksum verification" -ForegroundColor Yellow
+    Fail "could not download SHA256SUMS.txt - refusing to install without checksum verification"
   }
   $Sums = Join-Path $Tmp "SHA256SUMS.txt"
-  if (Test-Path $Sums) {
-    $Line = Get-Content $Sums | Where-Object { $_ -match ("  " + [regex]::Escape($Asset) + "$") } | Select-Object -First 1
-    if ($Line) {
-      $Want = ($Line -split "\s+")[0].ToLower()
-      $Got = (Get-FileHash -Algorithm SHA256 (Join-Path $Tmp $Asset)).Hash.ToLower()
-      if ($Want -ne $Got) { Fail "checksum verification failed for $Asset" }
-      Say "Verified SHA-256 checksum"
-    }
+  $Line = Get-Content $Sums | Where-Object { $_ -match ("^[0-9a-fA-F]{64}\s+\*?" + [regex]::Escape($Asset) + "$") } | Select-Object -First 1
+  if (-not $Line) {
+    Fail "SHA256SUMS.txt does not list $Asset - refusing to install without checksum verification"
   }
+  $Want = ($Line -split "\s+")[0].ToLower()
+  $Got = (Get-FileHash -Algorithm SHA256 (Join-Path $Tmp $Asset)).Hash.ToLower()
+  if ($Want -ne $Got) { Fail "checksum verification failed for $Asset" }
+  Say "Verified SHA-256 checksum"
   Copy-Item -Force (Join-Path $Tmp $Asset) $Exe
 } finally {
   Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue

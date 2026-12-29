@@ -323,6 +323,46 @@ def test_apply_package_update_runs_pip(monkeypatch: pytest.MonkeyPatch):
     assert "-m pip install" in flat and "--upgrade" in flat and wheel in flat
 
 
+def test_release_update_fails_closed_without_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    asset = _platform_asset()
+    exe = tmp_path / asset
+    exe.write_bytes(b"old-binary")
+    payload = _release_payload("v9.9.9", {asset: f"https://dl/{asset}"})
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: payload)
+    st = update_mod.check_release_status(mode="binary", repository="fm94/Salfa", fetch=True)
+    assert st["reason"] == "missing_checksum" and st["can_update"] is False and "SHA256SUMS" in st["error"]
+
+    def fake_download(url, dest, timeout=300.0):
+        dest.write_bytes(b"unverified")
+        return len(b"unverified"), hashlib.sha256(b"unverified").hexdigest()
+
+    monkeypatch.setattr(update_mod, "_download_asset", fake_download)
+    res = update_mod.apply_release_update(exe_path=str(exe))
+    assert res["ok"] is False and "checksum" in res["error"].lower()
+    assert exe.read_bytes() == b"old-binary"
+
+
+def test_release_update_accepts_github_asset_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    asset = _platform_asset()
+    exe = tmp_path / asset
+    exe.write_bytes(b"old-binary")
+    new_bytes = b"new-binary-digest"
+    payload = _release_payload("v9.9.9", {asset: f"https://dl/{asset}"})
+    payload["assets"][0]["digest"] = "sha256:" + hashlib.sha256(new_bytes).hexdigest()
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: payload)
+
+    def fake_download(url, dest, timeout=300.0):
+        dest.write_bytes(new_bytes)
+        return len(new_bytes), hashlib.sha256(new_bytes).hexdigest()
+
+    monkeypatch.setattr(update_mod, "_download_asset", fake_download)
+    monkeypatch.setattr(update_mod, "_http_get_text", lambda url, timeout=20.0: "")
+    res = update_mod.apply_release_update(exe_path=str(exe))
+    assert res["ok"] is True, res
+    assert exe.read_bytes() == new_bytes
+    assert any("verify SHA-256" in s["name"] and s["ok"] for s in res["steps"])
+
+
 async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(update_mod, "is_frozen", lambda: True)
     monkeypatch.setattr(update_mod, "locate_repo", lambda configured="": None)
