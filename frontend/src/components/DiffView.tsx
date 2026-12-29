@@ -1,6 +1,6 @@
 /* Diff rendering: file headers, hunks with old/new line numbers, optional accept/reject actions. */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
 import { cls } from '../lib/format';
 import type { DiffFile, Hunk } from '../lib/types';
@@ -133,6 +133,76 @@ export function DiffView({ files, actions, className }: { files: DiffFile[]; act
   return (
     <div className={cls('diffview', className)}>
       {files.map((f) => <FileDiffBlock key={f.path} file={f} actions={actions} />)}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ full file + hunks */
+
+export function contentLines(content: string): string[] {
+  if (content === '') return [];
+  const body = content.endsWith('\n') ? content.slice(0, -1) : content;
+  return body.split('\n');
+}
+
+function ContextRow({ n, text }: { n: number; text: string }) {
+  return (
+    <div className="dl__row dl__row--ctx" role="row" data-testid="file-line" data-line={n}>
+      <span className="dl__no dl__no--old" />
+      <span className="dl__no dl__no--new">{n}</span>
+      <span className="dl__sign" />
+      <span className="dl__code">{text || ' '}</span>
+    </div>
+  );
+}
+
+/**
+ * VS Code–style inline review: the whole current file is rendered with every pending hunk
+ * embedded at its position (hunks carry their own Accept/Reject buttons). Lines that belong
+ * to already-accepted hunks simply appear as ordinary context lines.
+ */
+export function FileWithHunks({ file, actions, flashHunk }: { file: DiffFile; actions?: DiffActions; flashHunk?: string | null }) {
+  if (file.binary) {
+    return <div className="dfile__binary">Binary file — contents can’t be shown as a text diff.</div>;
+  }
+  if (file.content_error) {
+    return <div className="dfile__binary">Could not read the current file: {file.content_error}</div>;
+  }
+  if (typeof file.content !== 'string') {
+    // Fallback while a lightweight payload (without file content) is being refreshed.
+    return (
+      <div className="dfile__body">
+        {file.hunks.length === 0
+          ? <div className="dfile__binary">No text changes{file.status === 'A' ? ' (empty file)' : ''}.</div>
+          : file.hunks.map((h) => <HunkBlock key={h.hash} file={file} hunk={h} actions={actions} />)}
+      </div>
+    );
+  }
+  const lines = contentLines(file.content);
+  const hunks = [...file.hunks].sort((a, b) => (a.new_start || 0) - (b.new_start || 0) || (a.old_start || 0) - (b.old_start || 0));
+  if (lines.length === 0 && hunks.length === 0) {
+    return <div className="dfile__binary">Empty file.</div>;
+  }
+  const nodes: ReactNode[] = [];
+  let pos = 1; // next 1-based line of the current file not rendered yet
+  for (const h of hunks) {
+    const newCount = h.lines.reduce((acc, ln) => acc + (ln.t === '-' ? 0 : 1), 0);
+    const start = newCount > 0 ? Math.max(pos, h.new_start || pos) : pos;
+    for (let n = pos; n < start; n++) nodes.push(<ContextRow key={`c-${n}`} n={n} text={lines[n - 1] ?? ''} />);
+    nodes.push(
+      <div key={`h-${h.hash}`} className={cls('files-hunk', flashHunk === h.hash && 'is-flash')} data-testid="file-hunk" data-hunk-hash={h.hash}>
+        <HunkBlock file={file} hunk={h} actions={actions} />
+      </div>,
+    );
+    if (newCount > 0) pos = start + newCount;
+  }
+  for (let n = pos; n <= lines.length; n++) nodes.push(<ContextRow key={`c-${n}`} n={n} text={lines[n - 1] ?? ''} />);
+  return (
+    <div className="fullfile" data-testid="full-file" data-path={file.path}>
+      <div className="dl fullfile__dl" role="table">{nodes}</div>
+      {file.content_truncated && (
+        <div className="files__truncated">File is large — showing the first 600 KB. The hunks below still cover the whole diff.</div>
+      )}
     </div>
   );
 }

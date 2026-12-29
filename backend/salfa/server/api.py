@@ -866,7 +866,8 @@ async def task_changes(request: Request, tid: str) -> dict[str, Any]:
     rt = rt_of(request)
     task = _task_or_404(rt, tid)
     try:
-        return rt.tracker.changes(task)
+        # include_content: the Changes tab renders the full file with hunks inline
+        return rt.tracker.changes(task, include_content=True)
     except Exception as exc:  # noqa: BLE001
         raise _bad(f"could not compute changes: {exc}") from exc
 
@@ -888,7 +889,7 @@ async def change_hunk_action(request: Request, tid: str, body: dict = Body(...))
     except Exception as exc:  # noqa: BLE001
         raise _bad(str(exc)) from exc
     await asyncio.to_thread(rt.emit_files_changed, tid)
-    return {"result": result, "changes": rt.tracker.changes(task)}
+    return {"result": result, "changes": rt.tracker.changes(task, include_content=True)}
 
 
 @router.post("/tasks/{tid}/changes/file", dependencies=[Depends(require_auth)])
@@ -907,7 +908,7 @@ async def change_file_action(request: Request, tid: str, body: dict = Body(...))
     except Exception as exc:  # noqa: BLE001
         raise _bad(str(exc)) from exc
     await asyncio.to_thread(rt.emit_files_changed, tid)
-    return {"result": result, "changes": rt.tracker.changes(task)}
+    return {"result": result, "changes": rt.tracker.changes(task, include_content=True)}
 
 
 # ---------------------------------------------------------------------------

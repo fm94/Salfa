@@ -376,6 +376,10 @@ export interface DiffFile {
   adds: number;
   dels: number;
   hunks: Hunk[];
+  // Full current file content (Changes tab inline view; absent in lightweight payloads)
+  content?: string | null;
+  content_truncated?: boolean;
+  content_error?: string;
 }
 
 export interface ChangesData {

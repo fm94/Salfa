@@ -74,10 +74,13 @@ test('approval → file edit → hunk reject and accept', async ({ page }) => {
 
   await page.getByTestId('review-changes').click();
   await expect(page.getByTestId('changes-tab')).toBeVisible();
-  const fileA = page.locator('[data-testid="diff-file"][data-path="e2e-a.js"]');
-  await expect(fileA).toBeVisible();
-  await expect(fileA.locator('.dl__row--add')).toHaveCount(2);
-  await fileA.getByTestId('hunk-reject').first().click();
+  const fileItemA = page.locator('[data-testid="changes-file"][data-path="e2e-a.js"]');
+  await expect(fileItemA).toBeVisible();
+  await expect(fileItemA).toHaveAttribute('data-active', '1');
+  const view = page.locator('[data-testid="changes-file-view"][data-path="e2e-a.js"]');
+  await expect(view.getByTestId('full-file')).toBeVisible();
+  await expect(view.locator('.dl__row--add')).toHaveCount(2);
+  await view.getByTestId('hunk-reject').first().click();
   await expect(page.getByText('No pending changes')).toBeVisible();
   expect(fs.existsSync(path.join(REPO, 'e2e-a.js'))).toBe(false);
 
@@ -87,13 +90,76 @@ test('approval → file edit → hunk reject and accept', async ({ page }) => {
   await allowWrite(page);
   await expect(page.getByTestId('changes-card')).toContainText('e2e-b.js');
   await page.getByTestId('tab-changes').click();
-  const fileB = page.locator('[data-testid="diff-file"][data-path="e2e-b.js"]');
-  await expect(fileB).toBeVisible();
-  await fileB.getByTestId('hunk-accept').first().click();
+  const fileItemB = page.locator('[data-testid="changes-file"][data-path="e2e-b.js"]');
+  await expect(fileItemB).toBeVisible();
+  const viewB = page.locator('[data-testid="changes-file-view"][data-path="e2e-b.js"]');
+  await expect(viewB.getByTestId('full-file')).toContainText('export const kept = true;');
+  await viewB.getByTestId('hunk-accept').first().click();
   await expect(page.getByText('No pending changes')).toBeVisible();
   expect(fs.existsSync(path.join(REPO, 'e2e-b.js'))).toBe(true);
   // tab badge clears with no pending files
   await expect(page.getByTestId('changes-badge')).toHaveCount(0);
+});
+
+test('changes tab: file list, full file with inline hunks, per-file actions', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E full-file changes');
+
+  // two separated edits in a tracked 20-line file → two hunks in the full-file view
+  const changed = Array.from({ length: 20 }, (_, i) => `line ${String(i + 1).padStart(2, '0')}`);
+  changed[2] = 'line 03 changed';
+  changed[15] = 'line 16 changed';
+  await send(page, `mock:edit notes.txt ${changed.join('\\n')}`);
+  await allowWrite(page);
+  await expect(page.getByTestId('changes-card')).toContainText('notes.txt');
+  await page.getByTestId('review-changes').click();
+  await expect(page.getByTestId('changes-tab')).toBeVisible();
+
+  const item = page.locator('[data-testid="changes-file"][data-path="notes.txt"]');
+  await expect(item).toBeVisible();
+  await expect(item).toContainText('2'); // two pending hunks badge
+  const view = page.locator('[data-testid="changes-file-view"][data-path="notes.txt"]');
+  const full = view.getByTestId('full-file');
+  await expect(full).toBeVisible();
+  // whole file is present: untouched lines between the hunks appear as plain context rows
+  const ctx = full.locator('.dl__row--ctx');
+  await expect(ctx.filter({ hasText: 'line 10' })).toBeVisible();
+  await expect(full).toContainText('line 20');
+  await expect(view.getByTestId('file-hunk')).toHaveCount(2);
+
+  // accept the first hunk → one hunk left, accepted change now a plain line in the full file
+  await view.getByTestId('file-hunk').first().getByTestId('hunk-accept').click();
+  await expect(view.getByTestId('file-hunk')).toHaveCount(1);
+  await expect(ctx.filter({ hasText: 'line 03 changed' })).toBeVisible();
+  await expect(ctx.filter({ hasText: 'line 10' })).toBeVisible();
+
+  // reject the remaining hunk → file reverted on disk, nothing left to review
+  await view.getByTestId('file-hunk').first().getByTestId('hunk-reject').click();
+  await expect(page.getByText('No pending changes')).toBeVisible();
+  const onDisk = fs.readFileSync(path.join(REPO, 'notes.txt'), 'utf8').split('\n');
+  expect(onDisk[2]).toBe('line 03 changed');
+  expect(onDisk[15]).toBe('line 16');
+
+  // file list selection + per-file accept/reject buttons
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:edit e2e-c.js export const c = 1;');
+  await allowWrite(page);
+  await expect(page.getByTestId('changes-card')).toContainText('e2e-c.js');
+  await send(page, 'mock:edit e2e-d.js export const d = 2;');
+  await allowWrite(page);
+  await expect(page.getByTestId('changes-card')).toContainText('e2e-d.js');
+  await page.getByTestId('tab-changes').click();
+  await expect(page.locator('[data-testid="changes-file"]')).toHaveCount(2);
+  await page.locator('[data-testid="changes-file"][data-path="e2e-d.js"]').click();
+  const viewD = page.locator('[data-testid="changes-file-view"][data-path="e2e-d.js"]');
+  await expect(viewD.getByTestId('full-file')).toContainText('export const d = 2;');
+  await viewD.getByTestId('file-accept').click();
+  await expect(page.locator('[data-testid="changes-file"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="changes-file-view"]')).toHaveAttribute('data-path', 'e2e-c.js');
+  expect(fs.existsSync(path.join(REPO, 'e2e-d.js'))).toBe(true);
+  await page.locator('[data-testid="changes-file-view"][data-path="e2e-c.js"]').getByTestId('file-reject').click();
+  await expect(page.getByText('No pending changes')).toBeVisible();
+  expect(fs.existsSync(path.join(REPO, 'e2e-c.js'))).toBe(false);
 });
 
 test('files tab: directory tree and syntax-highlighted preview', async ({ page }) => {

@@ -18,6 +18,7 @@ git -C "$REPO" config user.name "E2E"
 printf '# E2E Repo\n\nHello world.\n' > "$REPO/README.md"
 mkdir -p "$REPO/src"
 printf 'export function add(a, b) {\n  return a + b;\n}\n' > "$REPO/src/math.js"
+for i in $(seq -w 1 20); do printf 'line %s\n' "$i"; done > "$REPO/notes.txt"
 git -C "$REPO" add -A
 git -C "$REPO" commit -qm "Initial commit"
 git -C "$REPO" checkout -qb feature/calc

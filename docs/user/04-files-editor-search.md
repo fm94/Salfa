@@ -97,14 +97,24 @@ the task was created is listed here, independent of whether the directory is a g
   existed are part of the baseline), and for plain folders it stores a snapshot of the files.
   The baseline stays fixed for the task's lifetime, so “changes” always means “different from
   what the directory looked like when the task started”.
-- Each changed file shows its status (modified / added / deleted / renamed), `+/-` line counts
-  and a collapsible unified diff split into **hunks**.
+- **File list on the left, full file on the right** — like the Files tab: the left panel lists
+  every changed file with its status letter (modified / added / deleted / renamed), `+/-` line
+  counts and the number of pending hunks. Click a file to select it.
+- **Whole file with hunks inline** — the right panel shows the complete current file with line
+  numbers and each pending hunk embedded at its position (VS Code style): the hunk header stays
+  pinned while you scroll through it, removed lines appear in red, added lines in green, and
+  untouched parts of the file are shown as normal context lines so you see the change in its
+  real surroundings. Lines belonging to already-accepted hunks appear as ordinary lines.
 - **Per hunk:** *Accept* marks the hunk as reviewed and hides it from the pending list (the
   working file is not changed — accepting means “this change is fine”). *Reject* reverse-applies
   the hunk to the working file, restoring the baseline content for that hunk. Rejected hunks
   disappear from pending changes and the file on disk is modified accordingly.
-- **Per file:** *Accept all* / *Reject all* (reject all restores the file to its exact
-  baseline; a file that did not exist at the baseline gets deleted).
+- **Per file:** the header of the selected file has *Accept file* / *Reject file* (reject
+  restores the file to its exact baseline; a file that did not exist at the baseline gets
+  deleted). *Accept all files* sits in the top bar.
+- Clicking a file in a chat changes card selects that file here and scrolls to its first hunk.
+  Deleted files show their removed lines; binary files and files larger than 600 KB show a note
+  (the hunks still cover the whole diff).
 - Accepted/rejected hunks are remembered per task in the database, so their state survives a
   restart. New edits after that appear as fresh hunks.
 - While the agent works, this view refreshes automatically after write/edit/shell tool calls.

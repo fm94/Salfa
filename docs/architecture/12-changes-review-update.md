@@ -65,7 +65,7 @@ vs. the baseline**:
 Files tab (changed marker) and `emit_files_changed` (after `write_file`/`edit_file`/`shell`,
 the runtime emits `files.changed` so open tabs refresh).
 
-GUI: `ChangesTab.tsx` (Accept/Reject per hunk/file, `DiffView`).
+GUI: `ChangesTab.tsx` — file list on the left + full-file view on the right (`DiffView.tsx::FileWithHunks`) with Accept/Reject per hunk (hunk header pinned) and per-file buttons. The GET response and hunk/file action responses include the current file text (`include_content=True`) so the whole file renders around each hunk; lightweight event callers omit it. Accepted hunks are hidden from the pending list, so their lines show up as normal context lines in the full file.
 
 ## 2. Review service (`review.py`)
 

@@ -419,4 +419,24 @@ patches the draft through `updateNode` (empty label deletes the key) and can han
 - **Documentation pages** — simple `PageHeader` + cards, no routing library (App state selects pages). Settings is split into sectioned sub-navigation; the Update section lives in `pages/settings/UpdateSection.tsx` and switches between git checkout and GitHub Releases views based on `status.mode`.
 - **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears; external links open in the system browser and quitting kills the backend process tree. No frontend code changes are needed for the desktop app.
 
+### Changes tab (`tabs/ChangesTab.tsx`)
+
+The Changes tab mirrors the Files tab's split layout: a scrollable list of changed files on the
+left (`changes-file` rows: status letter, path, `+/-` counts, pending-hunk badge) and a review
+pane on the right for the selected file (`changes-file-view`).
+
+- The backend's change payload carries the **full current file text** for every non-binary
+  file (`content`, `content_truncated`, `content_error`; deleted files have `content: ""` and
+  their removed lines live in the hunks). `ChangeTracker.changes(..., include_content=True)` is
+  opt-in — the GET `/changes` route and hunk/file action responses request it; lightweight
+  callers (`emit_files_changed`, `changed_paths`, runtime turn summaries) skip reading files.
+- `components/DiffView.tsx::FileWithHunks` renders the whole file: plain `ContextRow`s outside
+  the hunks and a `HunkBlock` (sticky header with Accept/Reject) embedded at each hunk's
+  `new_start`, so already-accepted hunks naturally appear as ordinary lines and rejected hunks
+  disappear while the file text refreshes from the server response.
+- Per-file *Accept file* / *Reject file* buttons sit in the selected file's header; *Accept all
+  files* and Refresh stay in the top bar. Clicking a file in a chat changes card
+  (`detail.focusChange`) selects it and scrolls/flashes its first hunk. The selection stays
+  valid when files drop out of the list (moves to the first remaining file, or the empty state).
+
 Next: [Persistence →](11-persistence.md)

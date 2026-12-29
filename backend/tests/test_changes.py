@@ -60,6 +60,64 @@ def test_git_baseline_untracked_modified_deleted(home: Path, repo: Path):
     assert rt.tracker.changes(task)["files"] == []
 
 
+def test_changes_include_full_content_when_requested(home: Path, repo: Path):
+    """The Changes tab needs the whole current file so hunks can be reviewed inline."""
+    import asyncio
+
+    rt = mock_runtime(home)
+    base_lines = ["# Demo"] + [f"line {i}" for i in range(1, 15)]
+    (repo / "README.md").write_text("\n".join(base_lines) + "\n")
+    subprocess.run(["git", "commit", "-qam", "longer readme"], cwd=repo, check=True)
+    task = rt.create_task(workdir=str(repo))
+    changed = list(base_lines)
+    changed[1] = "line 1 changed"
+    changed[12] = "line 12 changed"
+    (repo / "README.md").write_text("\n".join(changed) + "\n")
+    (repo / "new.txt").write_text("one\ntwo\n")
+    (repo / "app.py").unlink()
+
+    # lightweight callers (files.changed events, changed_paths) do not read contents
+    light = _files(rt.tracker.changes(task))
+    assert "content" not in light["README.md"]
+
+    files = _files(rt.tracker.changes(task, include_content=True))
+    assert files["README.md"]["content"] == (repo / "README.md").read_text()
+    assert files["README.md"]["content_truncated"] is False and files["README.md"]["content_error"] == ""
+    assert files["new.txt"]["content"] == "one\ntwo\n"
+    assert files["app.py"]["content"] == ""  # deleted: removed lines live in the hunks
+    starts = [h["new_start"] for h in files["README.md"]["hunks"]]
+    assert starts == sorted(starts)
+
+    # accepting one hunk keeps the current full content and drops that hunk from the list
+    hunks = files["README.md"]["hunks"]
+    assert len(hunks) >= 2
+    assert rt.tracker.accept(task, "README.md", [hunks[0]["hash"]])["ok"]
+    after = _files(rt.tracker.changes(task, include_content=True))["README.md"]
+    assert after["content"] == (repo / "README.md").read_text()
+    assert len(after["hunks"]) == len(hunks) - 1 and all(h["hash"] != hunks[0]["hash"] for h in after["hunks"])
+
+    # API responses carry content (binary files keep content=None)
+    (repo / "img.bin").write_bytes(b"\x00\x01\x02\x03")
+
+    async def api_check():
+        from test_api import H, make_client
+
+        async with make_client(rt) as c:
+            body = (await c.get(f"/api/tasks/{task['id']}/changes", headers=H)).json()
+            by = {f["path"]: f for f in body["files"]}
+            assert by["README.md"]["content"] == (repo / "README.md").read_text()
+            assert by["img.bin"]["content"] is None and by["img.bin"]["binary"] is True
+            h = by["new.txt"]["hunks"][0]
+            res = (await c.post(
+                f"/api/tasks/{task['id']}/changes/hunk", headers=H,
+                json={"path": "new.txt", "hunk_hash": h["hash"], "action": "accept"},
+            )).json()
+            assert res["result"]["ok"] is True
+            assert "content" in res["changes"]["files"][0]
+
+    asyncio.run(api_check())
+
+
 def test_untracked_file_in_baseline_does_not_show_as_deleted(home: Path, repo: Path):
     """A file that was untracked when a task started belongs to its baseline.
 

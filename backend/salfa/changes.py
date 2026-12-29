@@ -36,6 +36,9 @@ SNAPSHOT_MAX_FILE_BYTES = 512 * 1024
 SNAPSHOT_MAX_FILES = 20_000
 BINARY_SNIFF = 8192
 MAX_DIFF_CHARS = 3_000_000
+# Inline full-file view in the Changes tab: cap the current content returned per file
+# (matches the Files tab preview limit; the diff hunks are always complete).
+MAX_CHANGE_CONTENT_BYTES = 600_000
 
 
 class ChangeTracker:
@@ -245,8 +248,31 @@ class ChangeTracker:
             files.append(entry)
         return files
 
-    def changes(self, task: dict[str, Any], *, include_accepted: bool = False) -> dict[str, Any]:
-        """Pending changes for the task (accepted hunks filtered out by default)."""
+    def _content_fields(self, task: dict[str, Any], pub: dict[str, Any]) -> dict[str, Any]:
+        """Full current file content for the Changes tab's inline full-file view."""
+        if pub.get("binary"):
+            return {"content": None, "content_truncated": False, "content_error": ""}
+        if pub.get("status") == "D":
+            # Deleted file: the removed lines are all in its hunks; nothing on disk to show.
+            return {"content": "", "content_truncated": False, "content_error": ""}
+        try:
+            raw = self._target_path(task, pub["path"]).read_bytes()
+        except Exception as exc:  # noqa: BLE001 - show a message instead of failing the list
+            return {"content": None, "content_truncated": False, "content_error": str(exc)}
+        truncated = len(raw) > MAX_CHANGE_CONTENT_BYTES
+        text = raw[:MAX_CHANGE_CONTENT_BYTES].decode("utf-8", errors="replace")
+        return {"content": text, "content_truncated": truncated, "content_error": ""}
+
+    def changes(
+        self, task: dict[str, Any], *, include_accepted: bool = False, include_content: bool = False,
+    ) -> dict[str, Any]:
+        """Pending changes for the task (accepted hunks filtered out by default).
+
+        ``include_content`` adds the current full text of every non-binary file
+        (``content``/``content_truncated``/``content_error``) so the Changes tab can show the
+        whole file with the pending hunks inline. It is opt-in: periodic/lightweight callers
+        (``emit_files_changed``, ``changed_paths``) do not read file contents.
+        """
         accepted = set()
         if self.db is not None and not include_accepted:
             accepted = self.db.accepted_hunks(task["id"])
@@ -263,6 +289,9 @@ class ChangeTracker:
                 # Every hunk was accepted → nothing left to review for this file.
                 if had_hunks and not pub["hunks"]:
                     continue
+            pub["hunks"].sort(key=lambda h: (int(h.get("new_start") or 0), int(h.get("old_start") or 0)))
+            if include_content:
+                pub.update(self._content_fields(task, pub))
             out_files.append(pub)
             total_adds += pub["adds"]
             total_dels += pub["dels"]

@@ -1,12 +1,13 @@
-/* Changes tab: every pending file diff with per-hunk and per-file accept/reject. */
+/* Changes tab: a Files-tab-style list of changed files on the left; selecting a file shows
+ * the whole current file with each pending hunk inline and per-hunk accept/reject buttons. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileDiff, RefreshCw } from 'lucide-react';
+import { Check, CheckCircle2, FileDiff, RefreshCw, Undo2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls } from '../lib/format';
 import { useStore, type DetailState } from '../lib/store';
 import type { DiffFile, Hunk, Task } from '../lib/types';
-import { DiffView } from '../components/DiffView';
+import { FileWithHunks, statusLetter } from '../components/DiffView';
 import { Button, EmptyState } from '../components/ui';
 
 export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }) {
@@ -15,29 +16,54 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
   const toast = useStore((s) => s.toast);
   const [busy, setBusy] = useState<string | null>(null);
   const [acceptingAll, setAcceptingAll] = useState(false);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [flashPath, setFlashPath] = useState<string | null>(null);
+  const [flashHunk, setFlashHunk] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const lastFocusRef = useRef<number | null>(null);
+
   const changes = detail.changes;
   const focus = detail.focusChange;
-  const containerRef = useRef<HTMLDivElement>(null);
+  const files = useMemo(() => changes?.files || [], [changes]);
+  const summary = changes?.summary || { files: 0, adds: 0, dels: 0 };
+  const totals = useMemo(() => files.reduce((acc, f) => acc + f.hunks.length, 0), [files]);
+  const selected = useMemo(() => files.find((f) => f.path === selectedPath) || null, [files, selectedPath]);
 
   useEffect(() => {
     void fetchChanges(task.id);
   }, [task.id, fetchChanges]);
 
+  // Keep a valid selection: default to the first file, and move on when the selected file
+  // disappears (all its hunks accepted/rejected).
+  useEffect(() => {
+    if (!files.length) {
+      if (selectedPath) setSelectedPath(null);
+      return;
+    }
+    if (!selectedPath || !files.some((f) => f.path === selectedPath)) setSelectedPath(files[0].path);
+  }, [files, selectedPath]);
+
+  // Clicking a file in the chat changes card focuses it here and scrolls to its first hunk.
   useEffect(() => {
     if (!focus || !changes) return;
-    const el = containerRef.current?.querySelector(`[data-testid="diff-file"][data-path="${CSS.escape(focus.path)}"]`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      setFlash(focus.path);
-      const t = window.setTimeout(() => setFlash(null), 1600);
-      return () => window.clearTimeout(t);
+    if (lastFocusRef.current === focus.nonce) return;
+    const target = files.find((f) => f.path === focus.path);
+    if (!target) return;
+    lastFocusRef.current = focus.nonce;
+    setSelectedPath(target.path);
+    setFlashPath(target.path);
+    const first = target.hunks[0];
+    if (first) {
+      setFlashHunk(first.hash);
+      window.setTimeout(() => {
+        const el = bodyRef.current?.querySelector('.files-hunk.is-flash');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
+      window.setTimeout(() => setFlashHunk(null), 1800);
     }
-  }, [focus, changes]);
-
-  const files = changes?.files || [];
-  const summary = changes?.summary || { files: 0, adds: 0, dels: 0 };
-  const totals = useMemo(() => changes?.files.reduce((acc, f) => acc + f.hunks.length, 0) || 0, [changes]);
+    const t = window.setTimeout(() => setFlashPath(null), 1800);
+    return () => window.clearTimeout(t);
+  }, [focus, changes, files]);
 
   const onHunk = async (f: DiffFile, h: Hunk, action: 'accept' | 'reject') => {
     setBusy(`${f.path}:${h.hash}`);
@@ -105,26 +131,90 @@ export function ChangesTab({ task, detail }: { task: Task; detail: DetailState }
         )}
       </div>
 
-      <div className="changes__scroll scroll-y" ref={containerRef}>
-        {files.length === 0 ? (
+      {files.length === 0 ? (
+        <div className="changes__scroll scroll-y">
           <EmptyState
             icon={CheckCircle2}
             title="No pending changes"
-            hint="When the agent edits, creates or deletes files, they show up here as diffs compared to the state when the task started. Accept or reject each hunk — rejected hunks are reverted in the file."
+            hint="When the agent edits, creates or deletes files, they show up here compared to the state when the task started. Pick a file on the left to see it in full with its hunks, then accept or reject each hunk — rejected hunks are reverted in the file."
           />
-        ) : (
-          <div className="changes__list">
-            {files.map((f) => (
-              <div key={f.path} className={cls('changes__file', flash === f.path && 'is-flash')}>
-                <DiffView files={[f]} actions={{ onHunk, onFile, busy }} />
-              </div>
-            ))}
-            <div className="changes__foot muted">
-              Accepting keeps a hunk (and hides it from this list). Rejecting reverts it in the working tree. Compare against a branch or the commit history in the Review tab.
+        </div>
+      ) : (
+        <div className="changes__split">
+          <aside className="changes__files" data-testid="changes-file-list">
+            <div className="changes__files-head">Changed files <span className="muted">· {files.length}</span></div>
+            <div className="changes__files-body scroll-y">
+              {files.map((f) => {
+                const st = statusLetter(f.status);
+                const active = f.path === selectedPath;
+                return (
+                  <button
+                    key={f.path}
+                    type="button"
+                    className={cls('changes__file-item', active && 'is-active', flashPath === f.path && 'is-flash')}
+                    onClick={() => setSelectedPath(f.path)}
+                    title={f.old_path && f.old_path !== f.path ? `${f.old_path} → ${f.path}` : f.path}
+                    data-testid="changes-file"
+                    data-path={f.path}
+                    data-active={active ? '1' : '0'}
+                  >
+                    <span className={cls('dfile__status', `tone-${st.tone}`)}>{st.letter}</span>
+                    <span className="changes__file-path truncate">{f.path}</span>
+                    <span className="changes__file-stats">
+                      {f.adds > 0 && <span className="add">+{f.adds}</span>}
+                      {f.dels > 0 && <span className="del">−{f.dels}</span>}
+                    </span>
+                    <span className="changes__file-hunks" title={`${f.hunks.length} pending hunk${f.hunks.length === 1 ? '' : 's'}`}>{f.hunks.length}</span>
+                  </button>
+                );
+              })}
             </div>
-          </div>
-        )}
-      </div>
+            <div className="changes__files-foot">
+              Accepting keeps a hunk on disk and hides it here. Rejecting reverts it in the working tree. Use the Review tab for branches, stashes and history.
+            </div>
+          </aside>
+
+          <section className="changes__main" data-testid="changes-file-view" data-path={selected?.path || ''}>
+            {selected ? (
+              <>
+                <div className="changes__view-head">
+                  <span className={cls('dfile__status', `tone-${statusLetter(selected.status).tone}`)}>{statusLetter(selected.status).letter}</span>
+                  <span className="changes__view-path mono truncate" title={selected.path}>{selected.path}</span>
+                  {selected.old_path && selected.old_path !== selected.path && (
+                    <span className="dfile__old mono truncate" title={`renamed from ${selected.old_path}`}>← {selected.old_path}</span>
+                  )}
+                  <span className="dfile__stats">
+                    {selected.adds > 0 && <span className="add">+{selected.adds}</span>}
+                    {selected.dels > 0 && <span className="del">−{selected.dels}</span>}
+                  </span>
+                  <span className="badge">{selected.hunks.length} hunk{selected.hunks.length === 1 ? '' : 's'}</span>
+                  <span className="changes__file-actions">
+                    <button
+                      type="button" className="hunkbtn hunkbtn--accept" disabled={busy === `file:${selected.path}`}
+                      onClick={() => onFile(selected, 'accept')} data-testid="file-accept" title="Accept every hunk in this file"
+                    >
+                      <Check size={13} /><span>Accept file</span>
+                    </button>
+                    <button
+                      type="button" className="hunkbtn hunkbtn--reject" disabled={busy === `file:${selected.path}`}
+                      onClick={() => onFile(selected, 'reject')} data-testid="file-reject" title="Revert this file to its baseline content"
+                    >
+                      <Undo2 size={13} /><span>Reject file</span>
+                    </button>
+                  </span>
+                </div>
+                <div className="changes__view-body scroll-y" ref={bodyRef}>
+                  <FileWithHunks file={selected} actions={{ onHunk, onFile, busy }} flashHunk={flashHunk} />
+                </div>
+              </>
+            ) : (
+              <div className="changes__view-empty">
+                <EmptyState icon={FileDiff} title="Pick a file" hint="Select a changed file on the left to see the whole file with its hunks." />
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
