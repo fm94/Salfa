@@ -63,13 +63,13 @@ function HunkBlock({ file, hunk, actions }: { file: DiffFile; hunk: Hunk; action
               type="button" className="hunkbtn hunkbtn--accept" disabled={actions.busy === busyKey}
               onClick={() => actions.onHunk!(file, hunk, 'accept')} data-testid="hunk-accept" title="Accept this hunk (keeps the change)"
             >
-              <Check size={13} /><span>Accept</span>
+              <Check size={13} /><span>Accept hunk</span>
             </button>
             <button
               type="button" className="hunkbtn hunkbtn--reject" disabled={actions.busy === busyKey}
               onClick={() => actions.onHunk!(file, hunk, 'reject')} data-testid="hunk-reject" title="Reject this hunk (reverts it in the file)"
             >
-              <Undo2 size={13} /><span>Reject</span>
+              <Undo2 size={13} /><span>Reject hunk</span>
             </button>
           </span>
         )}
