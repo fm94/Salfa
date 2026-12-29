@@ -88,16 +88,33 @@ main.tsx → <App/> → store.boot()
           #token=… → localStorage 'salfa.token'; base URL: localStorage 'salfa.baseUrl' (or origin).
           No token → conn = 'need_connection' → <ConnectScreen>: user enters server URL + token
           (POST /api/auth/verify) → connectTo() stores them → loadEverything().
-  loadEverything(): GET /api/meta, /api/settings, /api/agents, /api/tasks, /api/workflows? (lazy)…
+  loadEverything(): Promise.all([GET /api/meta, /api/settings, /api/agents, /api/tasks]) in parallel;
           restores the active task from localStorage 'salfa.activeTask' if it still exists.
   ws.connect(url + '?token=…'): onopen → wsOpen=true; onmessage → store.handleEvent(ev);
           onclose → reconnect timer (exponential backoff up to ~10 s); first message after a
           reconnect is the synthetic {type:'__reconnected'} → store refreshes tasks/details.
 ```
 
-`localStorage` keys: `salfa.token`, `salfa.baseUrl`, `salfa.activeTask`. Everything else
+`localStorage` keys: `salfa.token`, `salfa.baseUrl`, `salfa.activeTask` (plus the multi-server
+profile list `salfa.servers.v1`, see the multi-server section below). Everything else
 (tab selection, open file, unsaved drafts except the file buffer, filters) lives in memory
 for the session.
+
+**Code splitting:** `App.tsx` lazy-loads `TaskView` (chat transcript, markdown +
+`rehype-highlight`, composer, quick open, model picker) and `Pages` (Tools, MCP, Agents,
+Skills, Memory, Settings); non-chat tabs are lazy inside `TaskView`; CodeMirror grammars are
+dynamic imports per language. The landing/home view therefore loads only the shell
+(~300 KB raw / ~95 KB gzip) instead of the full app, and opening Files fetches only the
+grammar chunk for the active file.
+
+### Server payload shape
+
+Task rows in the DB still carry the frozen `system_prompt`, `tools_hash` and `baseline`
+snapshot metadata, but those server-only columns are stripped from everything sent to the
+browser or persisted in task events (`runtime.public_task`, `Runtime.emit`). `/api/tasks`
+uses a slim SQL projection (`db._TASK_LIST_COLUMNS`). The frontend `Task` type marks these
+fields optional; `system_prompt` can be tens of KB and used to be re-sent on every
+`task.updated` event.
 
 ## 2. The store (`lib/store.ts`, zustand)
 
@@ -110,7 +127,8 @@ State (see `interface Store`):
 | `meta`, `settings`, `agents` | server metadata, settings tree, agent list |
 | `tasks: Record<id, Task>`, `taskOrder: string[]` | task list (order: newest first) |
 | `active` | `{kind:'task', id}` \| `{kind:'page', page, param?}` \| `{kind:'home'}` \| null |
-| `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, live, changes, tab, filePath, fileRoot, fileMode, openFiles: [{root, path, mode}], focusChange, fileRefresh, unread}` — `openFiles` is the Files-tab tab strip (session-only, survives switching Chat ↔ Files) |
+| `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, changes, tab, filePath, fileRoot, fileMode, openFiles: [{root, path, mode}], focusChange, fileRefresh, unread}` — `openFiles` is the Files-tab tab strip (session-only, survives switching Chat ↔ Files). `openTask` keeps at most 6 details (active + 5 most recently opened) and drops the rest, bounding client memory on long sessions. |
+| (separate) `useLiveStore.streams: Record<taskId, LiveState>` | live streaming text/reasoning per task (`{streamId, text, reasoning}`) in its own tiny zustand store. Deliberately **not** inside `details`: 20 ms delta flushes then only re-render the `LiveSlot`/`LiveMessage` component, instead of TaskView + ChatTab + the whole transcript. Cleared on completion/stop/switch/disconnect. |
 | `toasts[]` | transient notifications (`toast(kind, title, desc?)`) |
 | `learningsVersion`, `memoryVersion`, `skillsVersion`, `mcpVersion`, `workflowsVersion` | counters bumped by events so pages reload |
 | `sidebarOpen` | desktop drawer state (unused on phones since the sidebar is hidden there) |
@@ -158,7 +176,8 @@ message supersedes).
 
 ## 3. The chat rendering pipeline (`ChatTab.tsx`)
 
-`items` is a `useMemo` over `(messages, pendingApprovals, pendingQuestions, live)`:
+`items` is a `useMemo` over `(messages, pendingApprovals, pendingQuestions)` (plus the
+boolean `liveActive` — never the live text itself):
 
 - `messages` rows are mapped in `seq` order to rows: `user` (bubble; `cleanUserContent`
   strips `<referenced-context>`/`<workflow-status>` blocks; ref chips from `meta.refs`;
@@ -171,7 +190,11 @@ message supersedes).
   distinct “Context summary” card).
 - `pendingApprovals` / `pendingQuestions` not yet answered are appended as interactive cards
   at the end (an approval is tied to its `tool_call_id` so it appears in place).
-- `live` (if text/reasoning non-empty) becomes a `<LiveMessage key={streamId}>`.
+- The live stream (if present) is rendered by `<LiveSlot taskId>` after the transcript items;
+  it subscribes to `useLiveStore.streams[taskId]` and renders `<LiveMessage streamId text
+  reasoning>`. ChatTab only subscribes to the boolean `liveActive` (`!!streams[taskId]`, two
+  transitions per run), so 20 ms token flushes never re-render TaskView/ChatTab or re-run the
+  transcript `items` memo.
 
 ### Transcript detail (`ui.chat_detail`) and turn grouping
 
@@ -206,8 +229,8 @@ Rendering per `level`:
   (`showReasoning={false}`). `ReasoningBlock` remains only inside `LiveMessage` while a step
   is streaming (`data-testid="reasoning-block"`).
 - `LiveMessage` hand-off via `revealRef`/`FinishMessage` is unchanged; the scroll effect
-  tracks `detail.messages.length` (not `items.length`, which no longer changes when a new
-  round is appended to an existing turn).
+  tracks `detail.messages.length`/`liveActive` (not `items.length`, which no longer changes
+  when a new round is appended to an existing turn).
 
 `Settings → Appearance → Chat transcript` exposes the three choices as a `Segmented`
 (`chat-detail-everything|thinking|answer`, `data-value`; `Segmented` options accept a `testId`)
@@ -217,7 +240,7 @@ and shows the current value in `chat-detail-current`; the change is a normal
 ### Streaming reveal
 
 ```
-store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=true)
+useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> ──▶ useSmoothText(target, active=true)
                                         setInterval(16ms): shown += max(1, round(max(0.32, backlog/450) * dt))
                                         → {text: target.slice(0, shown), revealed, total}
                         <div data-testid="live-text" data-revealed data-total>
@@ -244,8 +267,11 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
   `Thinking`/`Thought` + first line preview + whole token estimate (`Math.round(len/4)` via
   `fmtTokens`), click toggles the body (11.5 px muted pre-wrap text, max-height 240 px,
   streaming caret while live).
-- `useEffect` on `detail.messages.length`/`live` keeps the scroll pinned to the bottom when `atBottom`; the
-  LiveMessage `onGrow` callback scrolls during the reveal (only when `atBottomRef.current`).
+- `useLayoutEffect` on `detail.messages.length`/`liveActive`/pending counts keeps the scroll
+  pinned to the bottom when `atBottom`; the LiveMessage `onGrow` callback scrolls during the
+  reveal (only when `atBottomRef.current`).
+- `Markdown` hoists its `remarkPlugins`/`rehypePlugins`/`components` constants so memoised
+  blocks keep stable identities; `rich`/`plain` variants are `React.memo` on `text`.
 - Task header: `.tv__titleblock` is `flex: 1 1 auto; min-width: 0` so the title takes the
   leftover header width (the model/effort pickers no longer squeeze it into an early
   ellipsis, notably in quick chats); `.tv__title` keeps `align-self: flex-start` so the click
@@ -272,7 +298,7 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
 
 ## 4. TaskView and the tabs
 
-`TaskView.tsx`:
+`TaskView.tsx` (itself lazy-loaded by `App.tsx` with a `Suspense` boundary):
 
 - Header: editable title (`data-testid="task-title"`), meta line (workdir + `+N` extra
   folders, agent, model/provider, kind badge for quick chats), pills: approval mode selector
@@ -328,6 +354,13 @@ store.live.text ──▶ <LiveMessage> ──▶ useSmoothText(target, active=t
 - Editor: `CodeView` (CodeMirror 6) controlled `value` + `onChange`; Save (`Ctrl+S` via
   CodeMirror keymap or button or the Save button) → `PUT /file`. Markdown files start in
   `preview` mode when not changed, toggle to `code` to edit.
+- Language grammars are **loaded on demand**: `lib/langs.ts` maps extension/file name to a
+  loader key and `loadLanguageFor(path)` dynamically imports only the matching
+  `@codemirror/lang-*` / `@codemirror/legacy-modes` chunk (cached per key).
+  `CodeView` starts with an empty `Compartment` language slot and reconfigures it via
+  `language.reconfigure(ext)` when the chunk resolves (cancelled if the editor unmounts or
+  the path changes). This keeps the FilesTab chunk at CodeMirror core (~363 KB vs ~937 KB
+  when all languages were bundled).
 - Search panel (`Ctrl+Shift+F`): input + toggles (Aa, ab, .*), debounced
   `GET /tasks/{tid}/search`, results grouped by file (`search-file[data-path]`) with clickable
   matches (`search-match[data-line]`) → `openFileAt(path, line)` sets `gotoLine` on

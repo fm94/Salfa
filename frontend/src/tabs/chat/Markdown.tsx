@@ -10,17 +10,14 @@ import rehypeHighlight from 'rehype-highlight';
 
 const REMARK = [remarkGfm];
 const REHYPE: any = [[rehypeHighlight, { detect: false, ignoreMissing: true }]];
-
-function mdComponents() {
-  return {
-    a: ({ node, ...props }: any) => <a {...props} target="_blank" rel="noreferrer noopener" />,
-  };
-}
+const COMPONENTS = {
+  a: ({ node: _node, ...props }: any) => <a {...props} target="_blank" rel="noreferrer noopener" />,
+};
 
 /* Rich renderer for a finished piece of markdown (syntax highlighting on). */
 const RichMarkdown = memo(function RichMarkdown({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={mdComponents()}>
+    <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={COMPONENTS}>
       {text}
     </ReactMarkdown>
   );
@@ -29,7 +26,7 @@ const RichMarkdown = memo(function RichMarkdown({ text }: { text: string }) {
 /* Lightweight renderer for the still-growing block (no highlight.js pass). */
 const PlainMarkdown = memo(function PlainMarkdown({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={REMARK} components={mdComponents()}>
+    <ReactMarkdown remarkPlugins={REMARK} components={COMPONENTS}>
       {text}
     </ReactMarkdown>
   );

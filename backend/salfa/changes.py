@@ -215,7 +215,9 @@ class ChangeTracker:
             manifest: dict[str, str] = json.loads((snap_dir / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             manifest = {}
-        current: dict[str, Path] = {}
+        # Hash while scanning so each file is read once here (previously hashes were recomputed
+        # in a second pass over the whole tree).
+        current: dict[str, tuple[Path, str]] = {}
         for p in self._walk_files(root):
             try:
                 raw = p.read_bytes()
@@ -223,12 +225,12 @@ class ChangeTracker:
                 continue
             if len(raw) > SNAPSHOT_MAX_FILE_BYTES or self._is_binary_bytes(raw):
                 continue
-            current[str(p.relative_to(root))] = p
+            current[str(p.relative_to(root))] = (p, hashlib.sha256(raw).hexdigest())
         files: list[dict[str, Any]] = []
         for rel in sorted(set(manifest) | set(current)):
             old_hash = manifest.get(rel)
-            p = current.get(rel)
-            new_hash = hashlib.sha256(p.read_bytes()).hexdigest() if p else None
+            cur = current.get(rel)
+            p, new_hash = (cur if cur is not None else (None, None))
             if old_hash == new_hash:
                 continue
             status = "A" if old_hash is None else ("D" if new_hash is None else "M")

@@ -2,7 +2,7 @@
    in-file search (Ctrl+F), goto-line and a Mod-s save binding. Theme-aware via CSS variables. */
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { EditorState, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
 import {
   EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers,
 } from '@codemirror/view';
@@ -11,7 +11,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
 import { cls } from '../lib/format';
-import { languageFor } from '../lib/langs';
+import { loadLanguageFor } from '../lib/langs';
 
 const hlStyle = HighlightStyle.define([
   { tag: [t.keyword, t.moduleKeyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.modifier], color: 'var(--hl-kw)' },
@@ -106,6 +106,9 @@ export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeV
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    // Language grammars load lazily (per extension): start with an empty language slot and
+    // reconfigure it through the compartment once the grammar chunk arrives.
+    const language = new Compartment();
     const extensions = [
       lineNumbers(),
       highlightActiveLineGutter(),
@@ -127,7 +130,7 @@ export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeV
           return true;
         },
       }])),
-      languageFor(path),
+      language.of([]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && editableRef.current) onChangeRef.current?.(update.state.doc.toString());
       }),
@@ -140,7 +143,14 @@ export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeV
     }
     const view = new EditorView({ state: EditorState.create({ doc: content, extensions }), parent: host });
     viewRef.current = view;
+    let cancelled = false;
+    void loadLanguageFor(path).then((lang) => {
+      if (cancelled || viewRef.current !== view) return;
+      if (Array.isArray(lang) && lang.length === 0) return;
+      view.dispatch({ effects: language.reconfigure(lang) });
+    });
     return () => {
+      cancelled = true;
       view.destroy();
       viewRef.current = null;
     };

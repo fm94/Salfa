@@ -10,12 +10,14 @@ import { HomeScreen } from './components/HomeScreen';
 import { Landing } from './components/Landing';
 import { NewTaskDialog } from './components/NewTaskDialog';
 import { Toasts } from './components/ui';
-import { TaskView } from './tabs/TaskView';
 import { useStore } from './lib/store';
 
 // Pages (Tools, MCP, Agents, Skills, Memory, Settings) load on demand — keeps the initial
 // bundle to the task workspace and defers the settings/codepath-heavy chunks.
 const Pages = lazy(() => import('./pages/Pages').then((m) => ({ default: m.Pages })));
+// TaskView (chat transcript, markdown + highlight.js, composer, quick open, model picker) is
+// also split out: the landing/home screen and boot path only need the shell.
+const TaskView = lazy(() => import('./tabs/TaskView').then((m) => ({ default: m.TaskView })));
 
 export default function App() {
   const booted = useStore((s) => s.booted);
@@ -75,7 +77,7 @@ export default function App() {
           </div>
         )}
         {active?.kind === 'task' ? (
-          <TaskView key={active.id} taskId={active.id} />
+          <Suspense fallback={null}><TaskView key={active.id} taskId={active.id} /></Suspense>
         ) : active?.kind === 'page' ? (
           <Suspense fallback={null}><Pages page={active.page} param={active.param} /></Suspense>
         ) : mobile ? (

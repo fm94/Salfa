@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -189,6 +190,27 @@ def capture_response(capture: dict[str, Any] | None, payload: dict[str, Any]) ->
     if capture is None:
         return
     capture["response"] = payload
+
+
+async def collect_completion(stream: AsyncIterator[dict[str, Any]]) -> dict[str, Any]:
+    """Drain a provider event stream into one non-streaming completion result.
+
+    Every provider streams text/reasoning deltas and a final ``done`` event carrying tool
+    calls, usage and finish reason; non-streaming callers (titles, summaries, tests) share
+    this collector instead of duplicating the loop per provider.
+    """
+    text, reasoning, tool_calls, usage, finish_reason = "", "", [], empty_usage(), "stop"
+    async for ev in stream:
+        kind = ev.get("type")
+        if kind == "text":
+            text += ev.get("text", "")
+        elif kind == "reasoning":
+            reasoning += ev.get("text", "")
+        elif kind == "done":
+            tool_calls = ev.get("tool_calls") or []
+            usage = ev.get("usage") or empty_usage()
+            finish_reason = ev.get("finish_reason") or finish_reason
+    return {"text": text, "reasoning": reasoning, "tool_calls": tool_calls, "usage": usage, "finish_reason": finish_reason}
 
 
 def compute_cost(model: dict[str, Any] | None, usage: dict[str, int]) -> float:

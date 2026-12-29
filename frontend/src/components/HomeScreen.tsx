@@ -3,22 +3,14 @@
 
 import { useMemo, useState } from 'react';
 import {
-  BookOpen, Bot, Brain, ChevronRight, LayoutGrid, Plug, Plus, Search, Settings, Wrench, Zap,
+  ChevronRight, LayoutGrid, Plus, Search, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { cls, relativeTime, shortModel } from '../lib/format';
-import type { PageId, Task } from '../lib/types';
+import { NAV_PAGES } from '../lib/nav';
+import type { Task } from '../lib/types';
 import { SalfaMark } from './SalfaMark';
 import { Modal } from './ui';
-
-const PAGES: { page: PageId; label: string; icon: typeof Wrench }[] = [
-  { page: 'tools', label: 'Tools', icon: Wrench },
-  { page: 'mcp', label: 'MCP servers', icon: Plug },
-  { page: 'agents', label: 'Agents', icon: Bot },
-  { page: 'skills', label: 'Skills', icon: BookOpen },
-  { page: 'memory', label: 'Memory & learning', icon: Brain },
-  { page: 'settings', label: 'Settings', icon: Settings },
-];
 
 function HomeRow({ task, agentName, unread }: { task: Task; agentName: string; unread: boolean }) {
   const openTask = useStore((s) => s.openTask);
@@ -136,7 +128,7 @@ export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
         title="Pages" subtitle="Tools, servers, agents and settings — away from your task list."
       >
         <div className="home__pages" data-testid="pages-sheet">
-          {PAGES.map((p) => (
+          {NAV_PAGES.map((p) => (
             <button
               key={p.page} type="button" className="home-page-row" data-testid={`home-page-${p.page}`}
               onClick={() => { setPagesOpen(false); openPage(p.page); }}

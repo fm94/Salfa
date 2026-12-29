@@ -24,7 +24,7 @@ from typing import Any
 
 import yaml
 
-from ..util import atomic_write_text, estimate_tokens, now, slugify
+from ..util import atomic_write_text, estimate_tokens, now, parse_frontmatter, slugify
 
 PACKAGE_BUILTIN_DIR = Path(__file__).resolve().parent.parent / "builtin_skills"
 _SKILL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -34,21 +34,6 @@ MAX_BODY_CHARS = 60_000
 
 class SkillError(Exception):
     """User-facing skill operation error."""
-
-
-def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    text = text.replace("\r\n", "\n")
-    if text.startswith("---\n"):
-        end = text.find("\n---", 4)
-        if end != -1:
-            raw = text[4:end]
-            body = text[end + 4 :].lstrip("\n")
-            try:
-                meta = yaml.safe_load(raw) or {}
-            except yaml.YAMLError:
-                meta = {}
-            return (meta if isinstance(meta, dict) else {}), body
-    return {}, text
 
 
 def render_skill_md(name: str, description: str, body: str, extra: dict[str, Any] | None = None) -> str:

@@ -366,8 +366,10 @@ async def test_workflow_and_quick_task_endpoints(home: Path, repo: Path, tmp_pat
         assert r.status_code == 200, r.text
         task = r.json()["task"]
         assert len(task["extra_dirs"]) == 1
-        assert "## Workflow plan: My flow v2" in task["system_prompt"]
-        assert "Additional workspace folders" in task["system_prompt"]
+        # system_prompt is server-only (stripped from API/WS task payloads to keep them small)
+        stored_task = rt.db.get_task(task["id"])
+        assert "## Workflow plan: My flow v2" in stored_task["system_prompt"]
+        assert "Additional workspace folders" in stored_task["system_prompt"]
         r = await c.get(f"/api/tasks/{task['id']}/files", headers=H, params={"root": other.name})
         assert r.status_code == 200 and any(e["name"] == "lib.js" for e in r.json()["entries"])
         r = await c.get(f"/api/tasks/{task['id']}/symbols", headers=H, params={"q": "greet", "file": f"{other.name}/lib.js"})

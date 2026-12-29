@@ -22,7 +22,7 @@ import re
 from typing import Any, AsyncIterator
 
 from ..util import dumps, estimate_messages_tokens, estimate_tokens, new_id
-from .base import ChatRequest, ProviderConfig, capture_request, capture_response, empty_usage
+from .base import ChatRequest, ProviderConfig, capture_request, capture_response, collect_completion
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -318,14 +318,4 @@ class MockClient:
         }
 
     async def complete(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> dict[str, Any]:
-        text, reasoning, tool_calls, usage, finish_reason = "", "", [], empty_usage(), "stop"
-        async for ev in self.stream_chat(model, req, capture=capture):
-            if ev["type"] == "text":
-                text += ev["text"]
-            elif ev["type"] == "reasoning":
-                reasoning += ev["text"]
-            elif ev["type"] == "done":
-                tool_calls = ev.get("tool_calls") or []
-                usage = ev.get("usage") or empty_usage()
-                finish_reason = ev.get("finish_reason") or finish_reason
-        return {"text": text, "reasoning": reasoning, "tool_calls": tool_calls, "usage": usage, "finish_reason": finish_reason}
+        return await collect_completion(self.stream_chat(model, req, capture=capture))

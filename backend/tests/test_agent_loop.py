@@ -18,6 +18,8 @@ async def test_plain_reply_title_and_usage(home: Path, repo: Path):
     assert task["system_prompt"] and "Salfa" in task["system_prompt"]
     await rt.send_message(task["id"], "hello world")
     await wait_idle(rt, task["id"])
+    # finished workers release their session state (no unbounded sessions dict growth)
+    assert rt.sessions == {}
     msgs = rt.db.list_messages(task["id"])
     assert [m["role"] for m in msgs] == ["user", "assistant"]
     assert msgs[1]["content"] == "Mock reply: hello world"

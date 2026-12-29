@@ -273,11 +273,8 @@ function AgentSection() {
 
 /* ---------------------------------------------------------------------- web */
 
-function WebSection() {
-  const settings = useStore((s) => s.settings)!;
-  const toast = useStore((s) => s.toast);
-  const w = settings.web;
-  const draft = () => ({
+function webDraft(w: WebSettings) {
+  return {
     enabled: w.enabled,
     search_backend: w.search_backend,
     searxng_url: w.searxng_url,
@@ -285,21 +282,19 @@ function WebSection() {
     timeout_s: w.timeout_s,
     extract_max_chars: w.extract_max_chars,
     allow_private_urls: w.allow_private_urls,
-  });
-  const [d, setD] = useState(draft);
+  };
+}
+
+function WebSection() {
+  const settings = useStore((s) => s.settings)!;
+  const toast = useStore((s) => s.toast);
+  const w = settings.web;
+  const [d, setD] = useState(() => webDraft(w));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setD({
-      enabled: w.enabled,
-      search_backend: w.search_backend,
-      searxng_url: w.searxng_url,
-      max_results: w.max_results,
-      timeout_s: w.timeout_s,
-      extract_max_chars: w.extract_max_chars,
-      allow_private_urls: w.allow_private_urls,
-    });
-  }, [w.enabled, w.search_backend, w.searxng_url, w.max_results, w.timeout_s, w.extract_max_chars, w.allow_private_urls]);
+    setD(webDraft(w));
+  }, [w]);
 
   const save = async () => {
     setSaving(true);

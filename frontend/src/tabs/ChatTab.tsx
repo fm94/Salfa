@@ -1,11 +1,11 @@
 /* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
 import { statusLetter } from '../components/DiffView';
-import { useStore, type DetailState } from '../lib/store';
+import { useLiveStore, useStore, type DetailState } from '../lib/store';
 import type { Approval, Message, Question, Task, ToolCall } from '../lib/types';
 import { ApprovalCard } from './chat/ApprovalCard';
 import { Composer } from './chat/Composer';
@@ -29,7 +29,6 @@ type Item =
   | { kind: 'user'; msg: Message }
   | { kind: 'summary'; msg: Message }
   | { kind: 'turn'; key: string; rounds: TurnStep[]; answer: TurnStep | null }
-  | { kind: 'live'; streamId: string; text: string; reasoning: string }
   | { kind: 'error'; message: string }
   | { kind: 'changes' };
 
@@ -110,6 +109,19 @@ function LiveMessage({ streamId, text, reasoning, showReasoning, onGrow }: { str
         )}
       </div>
     </div>
+  );
+}
+
+/** Subscribes to the live stream of one task — token flushes only re-render this slot, not
+ * the whole TaskView/ChatTab transcript. */
+function LiveSlot({ taskId, showReasoning, onGrow }: { taskId: string; showReasoning: boolean; onGrow: (streamId: string, revealed: number) => void }) {
+  const live = useLiveStore((s) => s.streams[taskId]);
+  if (!live) return null;
+  return (
+    <LiveMessage
+      streamId={live.streamId} text={live.text} reasoning={live.reasoning}
+      showReasoning={showReasoning} onGrow={onGrow}
+    />
   );
 }
 
@@ -342,10 +354,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   atBottomRef.current = atBottom;
   // how far the smooth reveal got for the live stream (handed over to the finished message)
   const revealRef = useRef<{ streamId: string; revealed: number } | null>(null);
-  const liveStreamId = detail.live?.streamId || '';
-  useEffect(() => {
-    if (liveStreamId && revealRef.current?.streamId !== liveStreamId) revealRef.current = { streamId: liveStreamId, revealed: 0 };
-  }, [liveStreamId]);
+  const liveActive = useLiveStore((s) => !!s.streams[task.id]);
   const [dismissedError, setDismissedError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
 
@@ -397,29 +406,31 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
       }
     }
     flushTurn();
-    const live = detail.live;
-    if (live && (live.text || live.reasoning)) {
-      out.push({ kind: 'live', streamId: live.streamId, text: live.text, reasoning: live.reasoning });
-      lastAssistantFinal = false;
-    }
     if (task.status === 'error' && task.error && dismissedError !== task.error) out.push({ kind: 'error', message: task.error });
     const hasChanges = !!detail.changes && detail.changes.files.length > 0;
-    if (hasChanges && lastAssistantFinal && !live && !running) out.push({ kind: 'changes' });
+    if (hasChanges && lastAssistantFinal && !liveActive && !running) out.push({ kind: 'changes' });
 
     return {
       items: out,
       leftoverApprovals: detail.pendingApprovals.filter((a) => !attachedApprovals.has(a.id)),
       leftoverQuestions: detail.pendingQuestions.filter((q) => !attachedQuestions.has(q.id)),
     };
-  }, [detail.messages, detail.live, detail.pendingApprovals, detail.pendingQuestions, detail.changes, task.status, task.error, dismissedError, running]);
+  }, [detail.messages, detail.pendingApprovals, detail.pendingQuestions, detail.changes, task.status, task.error, dismissedError, running, liveActive]);
   const lastTurnKey = [...items].reverse().find((it) => it.kind === 'turn')?.key;
 
-  const scrollToBottom = (smooth = false) => {
+  const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     setAtBottom(true);
-  };
+  }, []);
+
+  const handleLiveGrow = useCallback((sid: string, revealed: number) => {
+    const cur = revealRef.current;
+    if (cur && cur.streamId === sid) cur.revealed = revealed;
+    else revealRef.current = { streamId: sid, revealed };
+    if (atBottomRef.current) scrollToBottom();
+  }, [scrollToBottom]);
 
   useEffect(() => {
     setAtBottom(true);
@@ -431,7 +442,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   useLayoutEffect(() => {
     if (atBottom) scrollToBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail.messages.length, detail.live?.text, detail.live?.reasoning, detail.pendingApprovals.length, detail.pendingQuestions.length, detail.changes?.summary.files]);
+  }, [detail.messages.length, liveActive, detail.pendingApprovals.length, detail.pendingQuestions.length, detail.changes?.summary.files]);
 
   const retry = async () => {
     setRetrying(true);
@@ -511,18 +522,6 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                 </div>
               );
             }
-            if (it.kind === 'live') {
-              return (
-                <LiveMessage
-                  key={`live-${it.streamId}`} streamId={it.streamId} text={it.text} reasoning={it.reasoning}
-                  showReasoning={level !== 'answer'}
-                  onGrow={(sid, revealed) => {
-                    revealRef.current = { streamId: sid, revealed };
-                    if (atBottomRef.current) scrollToBottom();
-                  }}
-                />
-              );
-            }
             if (it.kind === 'error') {
               return (
                 <div key={`err-${it.message.slice(0, 24)}`} className="error-card" data-testid="error-card">
@@ -544,6 +543,8 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
             if (it.kind === 'changes') return <ChangesCard key="changes" task={task} detail={detail} />;
             return null;
           })}
+
+          <LiveSlot taskId={task.id} showReasoning={level !== 'answer'} onGrow={handleLiveGrow} />
 
           {leftoverApprovals.map((a) => <ApprovalCard key={a.id} approval={a} />)}
           {leftoverQuestions.map((q) => <QuestionCard key={q.id} question={q} />)}

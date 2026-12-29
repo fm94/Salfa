@@ -1,86 +1,76 @@
-/* Language detection for file previews (CodeMirror 6 languages). */
+/* Language detection for file previews (CodeMirror 6 languages, loaded on demand).
+   The grammar/highlight packages are dynamic imports: opening a Python file does not load
+   the Rust/Java/HTML/SQL tokenizers, and the Files tab chunk shrinks accordingly. */
 
 import type { Extension } from '@codemirror/state';
 import { StreamLanguage } from '@codemirror/language';
-import { javascript } from '@codemirror/lang-javascript';
-import { python } from '@codemirror/lang-python';
-import { json } from '@codemirror/lang-json';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { markdown } from '@codemirror/lang-markdown';
-import { rust } from '@codemirror/lang-rust';
-import { cpp } from '@codemirror/lang-cpp';
-import { java } from '@codemirror/lang-java';
-import { go } from '@codemirror/lang-go';
-import { xml } from '@codemirror/lang-xml';
-import { sql } from '@codemirror/lang-sql';
-import { shell } from '@codemirror/legacy-modes/mode/shell';
-import { yaml } from '@codemirror/legacy-modes/mode/yaml';
-import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile';
-import { toml } from '@codemirror/legacy-modes/mode/toml';
-import { properties } from '@codemirror/legacy-modes/mode/properties';
 
-const BY_EXT: Record<string, () => Extension> = {
-  js: () => javascript(),
-  mjs: () => javascript(),
-  cjs: () => javascript(),
-  jsx: () => javascript({ jsx: true }),
-  ts: () => javascript({ typescript: true }),
-  tsx: () => javascript({ typescript: true, jsx: true }),
-  py: () => python(),
-  pyi: () => python(),
-  json: () => json(),
-  jsonc: () => json(),
-  css: () => css(),
-  scss: () => css(),
-  less: () => css(),
-  html: () => html(),
-  htm: () => html(),
-  vue: () => html(),
-  svelte: () => html(),
-  md: () => markdown(),
-  mdx: () => markdown(),
-  markdown: () => markdown(),
-  rs: () => rust(),
-  c: () => cpp(),
-  h: () => cpp(),
-  cc: () => cpp(),
-  cpp: () => cpp(),
-  hpp: () => cpp(),
-  java: () => java(),
-  kt: () => java(),
-  go: () => go(),
-  xml: () => xml(),
-  svg: () => xml(),
-  plist: () => xml(),
-  sql: () => sql(),
-  sh: () => StreamLanguage.define(shell),
-  bash: () => StreamLanguage.define(shell),
-  zsh: () => StreamLanguage.define(shell),
-  ps1: () => StreamLanguage.define(shell),
-  yml: () => StreamLanguage.define(yaml),
-  yaml: () => StreamLanguage.define(yaml),
-  toml: () => StreamLanguage.define(toml),
-  ini: () => StreamLanguage.define(properties),
-  cfg: () => StreamLanguage.define(properties),
-  conf: () => StreamLanguage.define(properties),
-  env: () => StreamLanguage.define(properties),
-  dockerfile: () => StreamLanguage.define(dockerFile),
-  gitignore: () => StreamLanguage.define(shell),
-  txt: () => [],
-  log: () => [],
+type Loader = () => Promise<Extension>;
+
+const loaders: Record<string, Loader> = {
+  javascript: async () => (await import('@codemirror/lang-javascript')).javascript(),
+  jsx: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }),
+  ts: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
+  tsx: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true }),
+  python: async () => (await import('@codemirror/lang-python')).python(),
+  json: async () => (await import('@codemirror/lang-json')).json(),
+  css: async () => (await import('@codemirror/lang-css')).css(),
+  html: async () => (await import('@codemirror/lang-html')).html(),
+  markdown: async () => (await import('@codemirror/lang-markdown')).markdown(),
+  rust: async () => (await import('@codemirror/lang-rust')).rust(),
+  cpp: async () => (await import('@codemirror/lang-cpp')).cpp(),
+  java: async () => (await import('@codemirror/lang-java')).java(),
+  go: async () => (await import('@codemirror/lang-go')).go(),
+  xml: async () => (await import('@codemirror/lang-xml')).xml(),
+  sql: async () => (await import('@codemirror/lang-sql')).sql(),
+  shell: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/shell')).shell),
+  yaml: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/yaml')).yaml),
+  dockerfile: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/dockerfile')).dockerFile),
+  toml: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/toml')).toml),
+  properties: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/properties')).properties),
+};
+
+// extension / file name → loader key ("" = plain text, no grammar needed)
+const BY_EXT: Record<string, string> = {
+  js: 'javascript', mjs: 'javascript', cjs: 'javascript',
+  jsx: 'jsx',
+  ts: 'ts', tsx: 'tsx',
+  py: 'python', pyi: 'python',
+  json: 'json', jsonc: 'json',
+  css: 'css', scss: 'css', less: 'css',
+  html: 'html', htm: 'html', vue: 'html', svelte: 'html',
+  md: 'markdown', mdx: 'markdown', markdown: 'markdown',
+  rs: 'rust',
+  c: 'cpp', h: 'cpp', cc: 'cpp', cpp: 'cpp', hpp: 'cpp',
+  java: 'java', kt: 'java',
+  go: 'go',
+  xml: 'xml', svg: 'xml', plist: 'xml',
+  sql: 'sql',
+  sh: 'shell', bash: 'shell', zsh: 'shell', ps1: 'shell', gitignore: 'shell',
+  yml: 'yaml', yaml: 'yaml',
+  toml: 'toml',
+  ini: 'properties', cfg: 'properties', conf: 'properties', env: 'properties',
+  dockerfile: 'dockerfile',
+  txt: '', log: '',
 };
 
 const BY_NAME: Record<string, string> = {
   dockerfile: 'dockerfile',
-  makefile: 'sh',
-  '.gitignore': 'gitignore',
-  '.env': 'env',
-  '.bashrc': 'sh',
-  '.zshrc': 'sh',
+  makefile: 'shell',
+  '.gitignore': 'shell',
+  '.env': 'properties',
+  '.bashrc': 'shell',
+  '.zshrc': 'shell',
 };
 
 const LABELS: Record<string, string> = {
+  javascript: 'JavaScript', jsx: 'JSX', ts: 'TypeScript', tsx: 'TSX', python: 'Python',
+  json: 'JSON', css: 'CSS', html: 'HTML', markdown: 'Markdown', rust: 'Rust', cpp: 'C/C++',
+  java: 'Java', go: 'Go', xml: 'XML', sql: 'SQL', shell: 'Shell', yaml: 'YAML', toml: 'TOML',
+  dockerfile: 'Dockerfile', properties: 'Env',
+};
+
+const EXT_LABELS: Record<string, string> = {
   js: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', jsx: 'JSX', ts: 'TypeScript', tsx: 'TSX', py: 'Python',
   json: 'JSON', jsonc: 'JSON', css: 'CSS', scss: 'SCSS', less: 'LESS', html: 'HTML', htm: 'HTML', md: 'Markdown',
   markdown: 'Markdown', rs: 'Rust', c: 'C', h: 'C header', cc: 'C++', cpp: 'C++', hpp: 'C++', java: 'Java', kt: 'Kotlin',
@@ -96,19 +86,31 @@ function extOf(path: string): string {
   return i >= 0 ? base.slice(i + 1) : '';
 }
 
-export function languageFor(path: string): Extension {
+function loaderKeyFor(path: string): string {
   const base = (path.split('/').pop() || '').toLowerCase();
-  const nameKey = BY_NAME[base];
-  if (nameKey) return (BY_EXT[nameKey] || (() => []))();
-  if (base.startsWith('.env.')) return StreamLanguage.define(properties);
-  if (base.startsWith('.env')) return StreamLanguage.define(properties);
-  const ext = extOf(path);
-  const fn = BY_EXT[ext];
-  return fn ? fn() : [];
+  if (BY_NAME[base]) return BY_NAME[base];
+  if (base.startsWith('.env')) return 'properties';
+  return BY_EXT[extOf(path)] || '';
+}
+
+const cache = new Map<string, Promise<Extension>>();
+
+/** Resolve the CodeMirror language extension for a path (loads the grammar lazily). */
+export function loadLanguageFor(path: string): Promise<Extension> {
+  const key = loaderKeyFor(path);
+  if (!key) return Promise.resolve([]);
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = loaders[key]().catch(() => [] as Extension);
+    cache.set(key, pending);
+  }
+  return pending;
 }
 
 export function languageLabel(path: string): string {
   const base = (path.split('/').pop() || '').toLowerCase();
+  if (base === 'makefile') return 'Makefile';
   if (BY_NAME[base]) return LABELS[BY_NAME[base]] || 'Text';
-  return LABELS[extOf(path)] || 'Text';
+  const ext = extOf(path);
+  return EXT_LABELS[ext] || LABELS[loaderKeyFor(path)] || 'Text';
 }

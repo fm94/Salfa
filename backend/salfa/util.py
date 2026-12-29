@@ -165,6 +165,24 @@ def ensure_within(root: Path, candidate: Path) -> Path:
     return target
 
 
+def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    """Split a Markdown document with YAML frontmatter into ``(metadata, body)``."""
+    text = text.replace("\r\n", "\n")
+    if text.startswith("---\n"):
+        end = text.find("\n---", 4)
+        if end != -1:
+            raw = text[4:end]
+            body = text[end + 4 :].lstrip("\n")
+            import yaml
+
+            try:
+                meta = yaml.safe_load(raw) or {}
+            except yaml.YAMLError:
+                meta = {}
+            return (meta if isinstance(meta, dict) else {}), body
+    return {}, text
+
+
 def env_ref(name: str) -> str:
     return "${" + name + "}"
 

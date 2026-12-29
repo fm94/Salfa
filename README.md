@@ -91,7 +91,7 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 233 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 234 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
 cd e2e && npx playwright test                         # 39 Playwright specs, isolated backend + git fixture

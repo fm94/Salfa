@@ -489,6 +489,11 @@ directly for the “try it” button.
 
 ## 6. MCP servers (`mcp/manager.py`)
 
+> **Lazy SDK import:** the official `mcp` SDK is imported inside the manager methods, never at
+> module import time. Importing it costs ~450 ms and ~20 MB RSS (protocol model trees), and
+> most installs have no MCP servers configured — server startup stays lean and the SDK loads
+> on first MCP discovery/call. `tests/test_mcp.py::test_mcp_sdk_is_imported_lazily` guards this.
+
 Configuration: `settings.mcp_servers: dict[id → MCPServerSettings]` in `config.yaml`:
 
 ```yaml

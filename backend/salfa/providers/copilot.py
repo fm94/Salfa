@@ -16,7 +16,7 @@ from typing import Any, AsyncIterator
 
 import httpx
 
-from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error
+from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error, collect_completion
 
 GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98"
 DEVICE_CODE_URL = "https://github.com/login/device/code"
@@ -238,14 +238,4 @@ class CopilotClient:
                 yield ev
 
     async def complete(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> dict[str, Any]:
-        text, reasoning, tool_calls, usage, finish_reason = "", "", [], {"input_tokens": 0, "cached_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}, "stop"
-        async for ev in self.stream_chat(model, req, capture=capture):
-            if ev["type"] == "text":
-                text += ev["text"]
-            elif ev["type"] == "reasoning":
-                reasoning += ev["text"]
-            elif ev["type"] == "done":
-                tool_calls = ev.get("tool_calls") or []
-                usage = ev.get("usage") or usage
-                finish_reason = ev.get("finish_reason") or finish_reason
-        return {"text": text, "reasoning": reasoning, "tool_calls": tool_calls, "usage": usage, "finish_reason": finish_reason}
+        return await collect_completion(self.stream_chat(model, req, capture=capture))

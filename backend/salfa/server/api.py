@@ -19,6 +19,7 @@ from ..agent.learning import apply_learning, dismiss_learning, undo_learning
 from ..agents import Agent
 from ..presets import PRESETS
 from ..providers.base import ProviderConfig, ProviderError
+from ..runtime import public_task
 from ..providers.registry import discover_models, fetch_models, test_provider
 from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
 from ..tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS
@@ -658,10 +659,7 @@ async def test_mcp(request: Request, sid: str) -> dict[str, Any]:
 @router.get("/tasks", dependencies=[Depends(require_auth)])
 async def list_tasks(request: Request) -> dict[str, Any]:
     rt = rt_of(request)
-    tasks = []
-    for t in rt.db.list_tasks():
-        tasks.append(t)
-    return {"tasks": tasks}
+    return {"tasks": rt.db.list_tasks()}
 
 
 @router.post("/tasks", dependencies=[Depends(require_auth)])
@@ -685,7 +683,7 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
         raise _bad(str(exc)) from exc
     if task.get("workdir"):
         rt.touch_recent_dir(task["workdir"])
-    return {"task": task}
+    return {"task": public_task(task)}
 
 
 @router.get("/tasks/{tid}", dependencies=[Depends(require_auth)])
@@ -694,6 +692,7 @@ async def get_task(request: Request, tid: str) -> dict[str, Any]:
     detail = rt.task_detail(tid)
     if detail is None:
         raise _bad("task not found", 404)
+    detail["task"] = public_task(detail["task"])
     return detail
 
 
@@ -707,7 +706,7 @@ async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict
         )
     except ValueError as exc:
         raise _bad(str(exc)) from exc
-    return {"task": task}
+    return {"task": public_task(task)}
 
 
 @router.post("/tasks/{tid}/model", dependencies=[Depends(require_auth)])
@@ -717,7 +716,7 @@ async def switch_model(request: Request, tid: str, body: dict = Body(...)) -> di
         task = rt.switch_model(tid, str(body.get("provider_id") or ""), str(body.get("model") or ""), body.get("reasoning_effort", "__keep__"))
     except ValueError as exc:
         raise _bad(str(exc)) from exc
-    return {"task": task}
+    return {"task": public_task(task)}
 
 
 @router.delete("/tasks/{tid}", dependencies=[Depends(require_auth)])
@@ -786,7 +785,7 @@ async def reload_context(request: Request, tid: str) -> dict[str, Any]:
     rt = rt_of(request)
     _task_or_404(rt, tid)
     task = rt.build_epoch(tid, bump=True)
-    return {"task": task, "ok": True}
+    return {"task": public_task(task), "ok": True}
 
 
 @router.delete("/tasks/{tid}/queue/{seq}", dependencies=[Depends(require_auth)])

@@ -26,7 +26,7 @@ from typing import Any
 import yaml
 
 from .tools.schemas import BUILTIN_TOOL_NAMES
-from .util import atomic_write_text, slugify
+from .util import atomic_write_text, parse_frontmatter, slugify
 
 # Re-exported for callers that filter agents' tool allowlists (builtins only).
 
@@ -78,21 +78,6 @@ class Agent:
         return asdict(self)
 
 
-def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    text = text.replace("\r\n", "\n")
-    if text.startswith("---\n"):
-        end = text.find("\n---", 4)
-        if end != -1:
-            raw = text[4:end]
-            body = text[end + 4 :].lstrip("\n")
-            try:
-                meta = yaml.safe_load(raw) or {}
-            except yaml.YAMLError:
-                meta = {}
-            return (meta if isinstance(meta, dict) else {}), body
-    return {}, text
-
-
 def dump_agent(agent: Agent) -> str:
     meta: dict[str, Any] = {
         "name": agent.name,
@@ -140,7 +125,7 @@ class AgentStore:
         return out
 
     def _load(self, path: Path) -> Agent:
-        meta, body = _split_frontmatter(path.read_text(encoding="utf-8"))
+        meta, body = parse_frontmatter(path.read_text(encoding="utf-8"))
         return Agent(
             id=path.stem,
             name=str(meta.get("name") or path.stem),

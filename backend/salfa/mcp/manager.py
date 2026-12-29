@@ -15,11 +15,12 @@ import time
 from contextlib import AsyncExitStack
 from typing import Any
 
-from mcp import Client, StdioServerParameters
-from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
-
 from ..config import MCPServerSettings
 from ..util import truncate_text
+
+# NOTE: the official ``mcp`` SDK is imported lazily inside the methods below. Importing it
+# costs ~450 ms and ~20 MB RSS at startup (it pulls pydantic model trees for every protocol
+# version), and most users never configure an MCP server.
 
 TOOLS_TTL_S = 120.0
 MAX_RESULT_CHARS = 60_000
@@ -34,6 +35,8 @@ class _HttpTransport:
         self.timeout_s = timeout_s
 
     async def __aenter__(self):
+        from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+
         stack = AsyncExitStack()
         try:
             http_client = await stack.enter_async_context(create_mcp_http_client(headers=self.headers or None, timeout=self.timeout_s))
@@ -63,6 +66,8 @@ class MCPManager:
     def _connector(cfg: MCPServerSettings):
         if cfg.transport == "http":
             return _HttpTransport(cfg.url, cfg.headers or {}, float(cfg.timeout_s or 60))
+        from mcp import StdioServerParameters
+
         env = {**os.environ, **{str(k): str(v) for k, v in (cfg.env or {}).items()}}
         return StdioServerParameters(command=cfg.command, args=[str(a) for a in (cfg.args or [])], env=env)
 
@@ -87,6 +92,8 @@ class MCPManager:
                 return cached
             entry: dict[str, Any] = {"ok": False, "tools": [], "error": None, "checked_at": time.time(), "sid": sid}
             try:
+                from mcp import Client
+
                 async with asyncio.timeout(float(cfg.timeout_s or 60) + 15):
                     async with Client(self._connector(cfg), read_timeout_seconds=float(cfg.timeout_s or 60)) as client:
                         res = await client.list_tools()
@@ -113,6 +120,8 @@ class MCPManager:
         """Call one MCP tool. Returns {ok, content, meta}."""
         started = time.time()
         try:
+            from mcp import Client
+
             async with asyncio.timeout(float(cfg.timeout_s or 60) + 15):
                 async with Client(self._connector(cfg), read_timeout_seconds=float(cfg.timeout_s or 60)) as client:
                     result = await client.call_tool(tool_name, args or {})

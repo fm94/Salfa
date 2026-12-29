@@ -195,6 +195,15 @@ class EventBus:
 live progress); persistent events also land in the `events` table (never replayed to clients —
 the GUI resyncs via REST on reconnect).
 
+**Payload slimming:** whenever a payload contains a `task` dict (`task.created`, `task.updated`,
+`workflow.updated`), `Runtime.emit` replaces it with `runtime.public_task(task)` — dropping
+`system_prompt`, `tools_hash`, `baseline`, `last_reflection_seq`, `learned_writes`. Those
+columns stay in SQLite for the runtime, but never travel over the WebSocket or into the
+`events` table (a frozen system prompt can be tens of KB and `task.updated` fires on every
+status/usage change). The REST task list (`GET /api/tasks`) likewise selects only
+`db._TASK_LIST_COLUMNS`; task detail/create/patch/model/reload endpoints apply the same
+projection. Clients ignore the omitted fields (the SPA `Task` type marks them optional).
+
 ### WS protocol (`app.py`)
 
 - `ws://host:port/ws?token=<token>` → after auth: `queue = rt.events.subscribe()`.

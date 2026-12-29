@@ -80,9 +80,12 @@ async def test_task_flow_over_http(home: Path, repo: Path):
         task = r.json()["task"]
         tid = task["id"]
         assert task["provider_id"] == "mock" and task["model"] == "mock-1"
+        # Heavy server-only fields stay out of API payloads (system_prompt can be tens of KB)
+        assert "system_prompt" not in task and "baseline" not in task
         r = await c.post(f"/api/tasks/{tid}/messages", headers=H, json={"text": "hello via api"})
         assert r.status_code == 200 and r.json()["mode"] == "sent"
         detail = await wait_until(lambda: _idle_detail(c, tid))
+        assert "system_prompt" not in detail["task"]
         roles = [m["role"] for m in detail["messages"]]
         assert roles == ["user", "assistant"]
         assert detail["messages"][1]["content"] == "Mock reply: hello via api"
@@ -99,9 +102,11 @@ async def test_task_flow_over_http(home: Path, repo: Path):
         assert r.json()["task"]["title"] == "Renamed" and r.json()["task"]["title_source"] == "user"
         r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"approval_mode": "ask"})
         assert r.json()["task"]["approval_mode"] == "ask"
-        # list + delete
+        # list + delete (the list omits heavy server-only columns too)
         r = await c.get("/api/tasks", headers=H)
-        assert [t["id"] for t in r.json()["tasks"]] == [tid]
+        listed = r.json()["tasks"]
+        assert [t["id"] for t in listed] == [tid]
+        assert "system_prompt" not in listed[0] and "baseline" not in listed[0]
         r = await c.delete(f"/api/tasks/{tid}", headers=H)
         assert r.status_code == 200
         r = await c.get(f"/api/tasks/{tid}", headers=H)

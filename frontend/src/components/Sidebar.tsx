@@ -2,23 +2,17 @@
 
 import { useMemo, useState } from 'react';
 import {
-  BookOpen, Bot, Brain, Plug, Plus, Search, Settings, Trash2, Wrench, X, Zap,
+  Plus, Search, Trash2, X, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ServerSwitcher } from './ServerSwitcher';
 import { basename, cls, relativeTime, shortModel } from '../lib/format';
+import { NAV_PAGES } from '../lib/nav';
 import type { PageId, Task } from '../lib/types';
 import { SalfaMark } from './SalfaMark';
 import { Modal, Button } from './ui';
 
-const NAV: { page: PageId; label: string; icon: typeof Wrench }[] = [
-  { page: 'tools', label: 'Tools', icon: Wrench },
-  { page: 'mcp', label: 'MCP servers', icon: Plug },
-  { page: 'agents', label: 'Agents', icon: Bot },
-  { page: 'skills', label: 'Skills', icon: BookOpen },
-  { page: 'memory', label: 'Memory & learning', icon: Brain },
-  { page: 'settings', label: 'Settings', icon: Settings },
-];
+const NAV = NAV_PAGES;
 
 function taskGlyphClass(task: Task, unread: boolean): string {
   if (task.status === 'running') return 'tg tg--running';

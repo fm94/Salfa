@@ -362,6 +362,31 @@ def _expected_sha_from_sums(sums: str, asset: str) -> str:
     return ""
 
 
+def _release_fail(status: dict[str, Any], steps: list[dict[str, Any]], before: str, error: str) -> dict[str, Any]:
+    return {"ok": False, "error": error, "status": status, "steps": steps, "before": before, "after": before}
+
+
+def _verify_asset_checksum(steps: list[dict[str, Any]], asset: str, sum_url: str, got_sha: str) -> bool | None:
+    """Compare a downloaded asset against SHA256SUMS.txt.
+
+    Returns True/False when a checksum was available, or None when the release doesn't ship
+    one / it couldn't be fetched (the caller treats None like "skip verification").
+    """
+    if not sum_url:
+        return None
+    try:
+        sums = _http_get_text(sum_url, timeout=30.0)
+    except UpdateHttpError as exc:
+        _release_step(steps, "download SHA256SUMS.txt", False, str(exc))
+        return None
+    want = _expected_sha_from_sums(sums, asset)
+    if not want:
+        return None
+    ok = got_sha.lower() == want
+    _release_step(steps, f"verify SHA-256 of {asset}", ok, f"expected {want}\ngot      {got_sha}")
+    return ok
+
+
 def _replace_running_binary(exe: Path, new_file: Path) -> tuple[bool, str]:
     """Install ``new_file`` at ``exe`` (same directory), handling a running executable."""
     try:
@@ -401,7 +426,7 @@ def apply_release_update(*, repository: str = "", exe_path: str | None = None, t
     st = check_release_status(mode="binary", repository=repository, fetch=True)
 
     def fail(error: str) -> dict[str, Any]:
-        return {"ok": False, "error": error, "status": st, "steps": steps, "before": before, "after": before}
+        return _release_fail(st, steps, before, error)
 
     if st.get("reason") == "fetch_failed":
         return fail(st.get("error") or "Could not reach GitHub Releases.")
@@ -429,19 +454,9 @@ def apply_release_update(*, repository: str = "", exe_path: str | None = None, t
             _release_step(steps, f"download {asset}", False, str(exc))
             return fail(f"Download failed or {exe.parent} is not writable: {exc}")
         _release_step(steps, f"download {asset}", True, f"{size} bytes")
-        if st.get("sha256_url"):
-            try:
-                sums = _http_get_text(str(st["sha256_url"]), timeout=30.0)
-            except UpdateHttpError as exc:
-                sums = ""
-                _release_step(steps, "download SHA256SUMS.txt", False, str(exc))
-            want = _expected_sha_from_sums(sums, asset)
-            if want:
-                ok = got_sha.lower() == want
-                _release_step(steps, f"verify SHA-256 of {asset}", ok, f"expected {want}\ngot      {got_sha}")
-                if not ok:
-                    cleanup(staging)
-                    return fail("Checksum verification failed — the download was corrupted; the binary was not replaced.")
+        if _verify_asset_checksum(steps, asset, str(st.get("sha256_url") or ""), got_sha) is False:
+            cleanup(staging)
+            return fail("Checksum verification failed — the download was corrupted; the binary was not replaced.")
         ok, msg = _replace_running_binary(exe, staging)
         if not ok:
             cleanup(staging)
@@ -465,12 +480,12 @@ def apply_package_update(*, repository: str = "", timeout: float = 600.0) -> dic
     st = check_release_status(mode="package", repository=repository, fetch=True)
 
     def fail(error: str) -> dict[str, Any]:
-        return {"ok": False, "error": error, "status": st, "steps": steps, "before": before, "after": before}
+        return _release_fail(st, steps, before, error)
 
     if st.get("reason") == "fetch_failed":
         return fail(st.get("error") or "Could not reach GitHub Releases.")
     if not st.get("can_update"):
-        return fail(st.get("error") or ("Already up to date." if st.get("reason") == "up_to_date" else "No update available."))
+        return fail(st.get("error") or ("Already up to date." if st.get("reason") == "up_to_date" else "No update available for this platform."))
     asset = str(st.get("asset") or "")
     tmpdir = Path(tempfile.mkdtemp(prefix="salfa-update-"))
     target = tmpdir / asset
@@ -481,17 +496,8 @@ def apply_package_update(*, repository: str = "", timeout: float = 600.0) -> dic
             _release_step(steps, f"download {asset}", False, str(exc))
             return fail(f"Download failed: {exc}")
         _release_step(steps, f"download {asset}", True, f"{size} bytes")
-        if st.get("sha256_url"):
-            try:
-                sums = _http_get_text(str(st["sha256_url"]), timeout=30.0)
-            except UpdateHttpError:
-                sums = ""
-            want = _expected_sha_from_sums(sums, asset)
-            if want:
-                ok = got_sha.lower() == want
-                _release_step(steps, f"verify SHA-256 of {asset}", ok, f"expected {want}\ngot      {got_sha}")
-                if not ok:
-                    return fail("Checksum verification failed — nothing was installed.")
+        if _verify_asset_checksum(steps, asset, str(st.get("sha256_url") or ""), got_sha) is False:
+            return fail("Checksum verification failed — nothing was installed.")
         rc, out = _run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", str(target)], timeout=timeout)
         if not _release_step(steps, "pip install --upgrade <wheel>", rc == 0, out):
             return fail("pip install failed — the package was not updated.")
@@ -540,8 +546,7 @@ def apply_update(
         return apply_package_update(repository=repo_slug)
 
     def step(name: str, ok: bool, output: str) -> bool:
-        steps.append({"name": name, "ok": bool(ok), "output": (output or "")[-MAX_STEP_OUTPUT:]})
-        return bool(ok)
+        return _release_step(steps, name, ok, output)
 
     def fail(error: str, status: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": error, "status": status, "steps": steps, "before": status.get("sha", ""), "after": status.get("sha", "")}

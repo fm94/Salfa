@@ -97,3 +97,17 @@ async def test_mcp_discovery_failure_is_reported(home: Path):
     entry = await rt.mcp.discover("broken", cfg, force=True)
     assert entry["ok"] is False and entry["error"]
     assert entry["tools"] == []
+
+
+def test_mcp_sdk_is_imported_lazily():
+    """Server startup must not pay the ~450 ms / ~20 MB import cost of the MCP SDK."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; import salfa.server.app; "
+        "bad = [m for m in ('mcp', 'mcp_types') if m in sys.modules]; "
+        "print(','.join(bad)); sys.exit(1 if bad else 0)"
+    )
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, "mcp imported at startup: " + res.stdout + res.stderr

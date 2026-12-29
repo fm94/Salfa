@@ -305,9 +305,10 @@ export interface Task {
   status: TaskStatus;
   error: string | null;
   prompt_epoch: number;
-  system_prompt: string | null;
-  tools_hash: string | null;
-  baseline: { kind?: string; root?: string; tree?: string } | null;
+  // Heavy server-only fields: present on runtime DB rows, stripped from API/WS task payloads.
+  system_prompt?: string | null;
+  tools_hash?: string | null;
+  baseline?: { kind?: string; root?: string; tree?: string; snapshot_dir?: string } | null;
   tokens_in: number;
   tokens_cached: number;
   tokens_out: number;

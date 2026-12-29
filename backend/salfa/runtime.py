@@ -48,6 +48,20 @@ from .workflows import WorkflowStore, topological_order
 
 logger = logging.getLogger("salfa.runtime")
 
+# Large server-side columns that the browser never uses (the frozen system prompt, tool hash,
+# baseline snapshot metadata). They are stripped from task payloads sent to clients and from
+# persisted websocket events so task.updated does not re-send the prompt on every usage tick.
+_TASK_PRIVATE_FIELDS = frozenset({"system_prompt", "tools_hash", "baseline", "last_reflection_seq", "learned_writes"})
+
+
+def public_task(task: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Client-safe copy of a task row (drops the heavy server-only columns)."""
+    if not task:
+        return task
+    if not any(k in task for k in _TASK_PRIVATE_FIELDS):
+        return task
+    return {k: v for k, v in task.items() if k not in _TASK_PRIVATE_FIELDS}
+
 # Files-tab editor + project search limits (parameters of the product, not secrets).
 WORKFILE_MAX_WRITE = 2_000_000
 SEARCH_SKIP_DIRS = {
@@ -925,6 +939,8 @@ class Runtime:
 
     # --- events ----------------------------------------------------------
     def emit(self, task_id: str | None, type_: str, payload: dict[str, Any] | None = None, *, persist: bool = True) -> None:
+        if payload and isinstance(payload.get("task"), dict):
+            payload = {**payload, "task": public_task(payload["task"])}
         self.events.publish(task_id, type_, payload, persist=persist)
 
     # --- lookups ---------------------------------------------------------
@@ -1446,6 +1462,10 @@ class Runtime:
         task = self.db.get_task(task_id)
         session.worker = None
         session.live = None
+        # Finished tasks don't need their session object anymore — keeping one per task ever
+        # run leaked a growing dict on long-lived servers. A new session is created on demand.
+        if self.sessions.get(task_id) is session:
+            self.sessions.pop(task_id, None)
         if task is None:
             return
         self.emit(task_id, "run.finished", {"task_id": task_id, "status": task["status"]})

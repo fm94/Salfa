@@ -25,7 +25,6 @@ export interface DetailState {
   messages: Message[];
   pendingApprovals: Approval[];
   pendingQuestions: Question[];
-  live: { streamId: string; text: string; reasoning: string } | null;
   changes: ChangesData | null;
   tab: TabId;
   filePath: string | null;
@@ -44,13 +43,14 @@ interface Toast {
   detail?: string;
 }
 
+const MAX_CACHED_DETAILS = 6;
+
 export function emptyDetail(): DetailState {
   return {
     loaded: false,
     messages: [],
     pendingApprovals: [],
     pendingQuestions: [],
-    live: null,
     changes: null,
     tab: 'chat',
     filePath: null,
@@ -165,7 +165,24 @@ function insertMessage(messages: Message[], msg: Message): Message[] {
 
 /* ---- live text deltas -------------------------------------------------------
    WebSocket frames can be tiny and frequent (or arrive in bursts). Buffer them here
-   and flush into the store at most every ~20 ms; the chat then smooths the reveal. */
+   and flush at most every ~20 ms. Live stream text lives in its own tiny store so a token
+   flush only re-renders the one LiveMessage slot — not TaskView/ChatTab and the whole
+   transcript (which used to happen ~50×/s while streaming). */
+export interface LiveState { streamId: string; text: string; reasoning: string }
+export const useLiveStore = create<{ streams: Record<string, LiveState> }>(() => ({ streams: {} }));
+
+function setLiveStream(tid: string, live: LiveState): void {
+  useLiveStore.setState((s) => ({ streams: { ...s.streams, [tid]: live } }));
+}
+
+function clearLiveStream(tid: string): void {
+  const cur = useLiveStore.getState().streams;
+  if (!(tid in cur)) return;
+  const streams = { ...cur };
+  delete streams[tid];
+  useLiveStore.setState({ streams });
+}
+
 interface LiveChunk { streamId: string; text: string; reasoning: string }
 const pendingLive: Record<string, LiveChunk> = {};
 let liveFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -179,19 +196,20 @@ function flushPendingLive(): void {
     batch[id] = pendingLive[id];
     delete pendingLive[id];
   }
-  useStore.setState((s) => {
-    const details = { ...s.details };
+  const details = useStore.getState().details;
+  useLiveStore.setState((s) => {
+    const streams = { ...s.streams };
     let changed = false;
     for (const id of ids) {
       const d = details[id];
       if (!d || !d.loaded) continue;
       const b = batch[id];
-      let live = d.live;
-      if (!live || live.streamId !== b.streamId) live = { streamId: b.streamId, text: '', reasoning: '' };
-      details[id] = { ...d, live: { streamId: live.streamId, text: live.text + b.text, reasoning: live.reasoning + b.reasoning } };
+      const cur = streams[id];
+      const base = cur && cur.streamId === b.streamId ? cur : { streamId: b.streamId, text: '', reasoning: '' };
+      streams[id] = { streamId: base.streamId, text: base.text + b.text, reasoning: base.reasoning + b.reasoning };
       changed = true;
     }
-    return changed ? { details } : {};
+    return changed ? { streams } : {};
   });
 }
 
@@ -209,6 +227,19 @@ function queueLiveDelta(tid: string, streamId: string, channel: string, delta: s
 
 function clearPendingLive(tid: string): void {
   delete pendingLive[tid];
+}
+
+/* Drop every buffered stream, pending flush and debounced changes refresh — called when the
+ * connection or default server changes so stale timers never hit the new backend. */
+function resetLiveState(): void {
+  for (const id of Object.keys(pendingLive)) delete pendingLive[id];
+  if (liveFlushTimer != null) {
+    clearTimeout(liveFlushTimer);
+    liveFlushTimer = null;
+  }
+  for (const timer of changeTimers.values()) window.clearTimeout(timer);
+  changeTimers.clear();
+  useLiveStore.setState({ streams: {} });
 }
 
 export const useStore = create<Store>((set, get) => ({
@@ -357,6 +388,7 @@ export const useStore = create<Store>((set, get) => ({
   disconnect: () => {
     wsHandle?.close();
     wsHandle = null;
+    resetLiveState();
     try {
       localStorage.removeItem(LS_TOKEN);
       localStorage.removeItem(LS_BASE);
@@ -415,6 +447,7 @@ export const useStore = create<Store>((set, get) => ({
       } else {
         wsHandle?.close();
         wsHandle = null;
+        resetLiveState();
         configureApi('', '');
         set({ activeServerId: local?.id || LOCAL_SERVER_ID, token: '', baseUrl: '', conn: 'need_connection', tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false });
       }
@@ -446,6 +479,7 @@ export const useStore = create<Store>((set, get) => ({
     }
     wsHandle?.close();
     wsHandle = null;
+    resetLiveState();
     configureApi(profile.token, profile.baseUrl);
     try { localStorage.removeItem(LS_ACTIVE); } catch { /* ignore */ }
     const servers = s.servers.map((p) => (p.id === id ? { ...p, status: 'online' as const, version, error: undefined } : p));
@@ -610,14 +644,23 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   openTask: (id) => {
-    set((s) => {
-      const prev = s.details[id];
-      return {
-        active: { kind: 'task', id },
-        sidebarOpen: false,
-        details: { ...s.details, [id]: prev ? { ...prev, unread: false } : emptyDetail() },
-      };
-    });
+    const s = get();
+    const prev = s.details[id];
+    // Memory bound: keep at most 6 task transcripts/changes in the client cache (the active
+    // one plus the 5 most recently opened). Older entries are re-fetched on demand.
+    const entries = Object.entries(s.details).filter(([k]) => k !== id);
+    const keep = entries.slice(-(MAX_CACHED_DETAILS - 1));
+    const keepKeys = new Set(keep.map(([k]) => k));
+    const details: Record<string, DetailState> = {};
+    for (const [k] of entries) {
+      if (!keepKeys.has(k)) {
+        clearLiveStream(k);
+        clearPendingLive(k);
+      }
+    }
+    for (const [k, v] of keep) details[k] = v;
+    details[id] = prev ? { ...prev, unread: false } : emptyDetail();
+    set({ active: { kind: 'task', id }, sidebarOpen: false, details });
     try {
       localStorage.setItem(LS_ACTIVE, id);
     } catch { /* ignore */ }
@@ -638,15 +681,15 @@ export const useStore = create<Store>((set, get) => ({
     try {
       const detail = await api.taskDetail(id);
       if (detail.stream) clearPendingLive(id);
+      const running = detail.running || detail.task.status === 'running' || detail.task.status === 'awaiting_approval' || detail.task.status === 'awaiting_input';
+      const prevLive = useLiveStore.getState().streams[id];
+      if (running && detail.stream && (!prevLive || detail.stream.content.length >= prevLive.text.length)) {
+        setLiveStream(id, { streamId: detail.stream.stream_id, text: detail.stream.content, reasoning: detail.stream.reasoning || '' });
+      } else if (!running) {
+        clearLiveStream(id);
+      }
       set((s) => {
         const cur = s.details[id] || emptyDetail();
-        let live = cur.live;
-        if (detail.stream && (!live || detail.stream.content.length >= live.text.length)) {
-          live = { streamId: detail.stream.stream_id, text: detail.stream.content, reasoning: detail.stream.reasoning || '' };
-        }
-        if (!detail.running && detail.task.status !== 'running' && detail.task.status !== 'awaiting_approval' && detail.task.status !== 'awaiting_input') {
-          live = null;
-        }
         const tasks = { ...s.tasks, [detail.task.id]: detail.task };
         return {
           tasks,
@@ -659,7 +702,6 @@ export const useStore = create<Store>((set, get) => ({
               messages: detail.messages,
               pendingApprovals: detail.pending_approvals,
               pendingQuestions: detail.pending_questions,
-              live,
               tab: cur.loaded ? cur.tab : 'chat',
             },
           },
@@ -796,8 +838,8 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       const tasks = { ...s.tasks, [task.id]: task };
       set({ tasks, taskOrder: sortTaskOrder(tasks) });
       if (task.status !== 'running' && task.status !== 'awaiting_approval' && task.status !== 'awaiting_input') {
-        const d = s.details[task.id];
-        if (d && d.live) updateDetail(set, get, task.id, (cur) => ({ ...cur, live: null }));
+        clearPendingLive(task.id);
+        clearLiveStream(task.id);
       }
       break;
     }
@@ -805,7 +847,11 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       const tasks = { ...s.tasks };
       delete tasks[tid || ''];
       const details = { ...s.details };
-      delete details[tid || ''];
+      if (tid) {
+        delete details[tid];
+        clearPendingLive(tid);
+        clearLiveStream(tid);
+      }
       const active = s.active;
       let nextActive = active;
       if (active && active.kind === 'task' && active.id === tid) {
@@ -830,11 +876,9 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       if (!msg || !tid) break;
       // the completed message carries the full text — drop any buffered deltas for this stream
       clearPendingLive(tid);
-      updateDetail(set, get, tid, (cur) => {
-        let live = cur.live;
-        if (msg.role === 'assistant' && live && p.stream_id && live.streamId === p.stream_id) live = null;
-        return { ...cur, messages: insertMessage(cur.messages, msg), live };
-      });
+      const live = useLiveStore.getState().streams[tid];
+      if (msg.role === 'assistant' && live && p.stream_id && live.streamId === p.stream_id) clearLiveStream(tid);
+      updateDetail(set, get, tid, (cur) => ({ ...cur, messages: insertMessage(cur.messages, msg) }));
       break;
     }
     case 'message.deleted': {
@@ -852,15 +896,18 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     case 'run.started': {
       if (!tid) break;
       clearPendingLive(tid);
-      updateDetail(set, get, tid, (cur) => ({ ...cur, live: cur.live && cur.live.text === '' && cur.live.reasoning === '' ? cur.live : { streamId: String(p.stream_id || ''), text: '', reasoning: '' } }));
+      const active = get().active;
+      if (get().details[tid]?.loaded || (active && active.kind === 'task' && active.id === tid)) {
+        setLiveStream(tid, { streamId: String(p.stream_id || ''), text: '', reasoning: '' });
+      }
       break;
     }
     case 'run.finished': {
       if (!tid) break;
       clearPendingLive(tid);
+      clearLiveStream(tid);
       const d = s.details[tid];
       if (d) {
-        updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
         void get().fetchChanges(tid);
       }
       const task = s.tasks[tid];
@@ -874,7 +921,8 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     }
     case 'run.error': {
       if (!tid) break;
-      updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
+      clearPendingLive(tid);
+      clearLiveStream(tid);
       get().toast('error', 'The run stopped with an error', String(p.message || 'Unknown error'));
       break;
     }
@@ -931,7 +979,8 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     }
     case 'context.compacted': {
       if (!tid) break;
-      updateDetail(set, get, tid, (cur) => ({ ...cur, live: null }));
+      clearPendingLive(tid);
+      clearLiveStream(tid);
       get().toast('info', 'Context compacted', `${p.removed || 0} earlier messages were summarized${p.fallback ? ' (fallback summary)' : ''}. The prompt cache restarts on the next turn.`);
       void get().refreshDetail(tid);
       break;

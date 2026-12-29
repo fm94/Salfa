@@ -159,6 +159,15 @@ CREATE INDEX IF NOT EXISTS idx_debug_log_task ON debug_log(task_id, created_at);
 
 _TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow_state")
 _MESSAGE_JSON_FIELDS = ("tool_calls", "meta", "usage")
+# Everything the UI needs to list/render tasks, minus the large server-only columns
+# (system_prompt, tools_hash, baseline): listing N tasks no longer deserialises/transfers
+# frozen system prompts. Full rows stay available through get_task() for the runtime.
+_TASK_LIST_COLUMNS = (
+    "id, title, title_source, kind, agent_id, workdir, extra_dirs, workflow_id, workflow_state, "
+    "provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, "
+    "tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, "
+    "learned, created_at, updated_at"
+)
 
 
 def _row(row: sqlite3.Row | None, json_fields: Iterable[str] = ()) -> dict[str, Any] | None:
@@ -260,7 +269,7 @@ class Database:
         return _row(row, _TASK_JSON_FIELDS)
 
     def list_tasks(self) -> list[dict[str, Any]]:
-        rows = self._query("SELECT * FROM tasks ORDER BY updated_at DESC")
+        rows = self._query(f"SELECT {_TASK_LIST_COLUMNS} FROM tasks ORDER BY updated_at DESC")
         return [_row(r, _TASK_JSON_FIELDS) for r in rows]  # type: ignore[misc]
 
     def update_task(self, task_id: str, **fields: Any) -> dict[str, Any] | None:
