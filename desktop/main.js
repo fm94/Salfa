@@ -1,7 +1,7 @@
 // Salfa desktop shell: starts the bundled Salfa backend on a free local port, waits until it
 // answers /api/health, then shows the web UI in its own window (taskbar entry, Start menu /
 // dock shortcut from the installer). The CLI (`salfa serve`) and the browser UI stay available.
-const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, shell, session } = require('electron');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -32,8 +32,33 @@ function resolveBinary() {
 
 function logsDir() {
   const dir = path.join(app.getPath('userData'), 'logs');
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dir, 0o700); } catch { /* best effort on Windows */ }
   return dir;
+}
+
+// Strict origin comparison: startsWith() would accept "http://127.0.0.1:<port>@evil.example".
+function isAppUrl(target) {
+  if (!serverUrl || !target) return false;
+  try {
+    const t = new URL(target);
+    const app = new URL(serverUrl);
+    return t.origin === app.origin && !t.username && !t.password;
+  } catch {
+    return false;
+  }
+}
+
+// Only hand web/mail links to the OS; never file:, javascript:, data: or custom protocol handlers.
+function openExternalSafely(target) {
+  try {
+    const u = new URL(target);
+    if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:') {
+      shell.openExternal(u.toString());
+    }
+  } catch {
+    /* malformed or non-URL target: ignore */
+  }
 }
 
 function tailServerLog(limit = 1600) {
@@ -90,7 +115,8 @@ function startServer(port) {
   }
   const args = ['serve', '--host', '127.0.0.1', '--port', String(port), '--no-open'];
   serverLogPath = path.join(logsDir(), 'server.log');
-  const log = fs.createWriteStream(serverLogPath, { flags: 'a' });
+  const log = fs.createWriteStream(serverLogPath, { flags: 'a', mode: 0o600 });
+  try { fs.chmodSync(serverLogPath, 0o600); } catch { /* best effort on Windows */ }
   log.write(`\n--- ${new Date().toISOString()} ${bin} ${args.join(' ')} ---\n`);
   const child = spawn(bin, args, {
     env: { ...process.env, SALFA_NO_OPEN: '1', SALFA_DESKTOP: '1' },
@@ -146,21 +172,27 @@ function createWindow(url) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
+      webviewTag: false,
+      allowRunningInsecureContent: false,
       spellcheck: false,
     },
   });
   win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (target.startsWith(serverUrl)) return { action: 'allow' };
-    shell.openExternal(target);
+    if (isAppUrl(target)) return { action: 'allow' };
+    openExternalSafely(target);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (event, target) => {
-    if (!target.startsWith(serverUrl)) {
+  const guardNavigation = (event, target) => {
+    if (!isAppUrl(target)) {
       event.preventDefault();
-      shell.openExternal(target);
+      openExternalSafely(target);
     }
-  });
+  };
+  win.webContents.on('will-navigate', guardNavigation);
+  win.webContents.on('will-redirect', guardNavigation);
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
   win.on('closed', () => { mainWindow = null; });
   win.loadURL(`${url}/`);
   return win;
@@ -223,6 +255,12 @@ if (!gotLock) {
     }
   });
   app.whenReady().then(async () => {
+    // The UI only needs clipboard writes; deny camera, mic, geolocation, notifications, etc.
+    try {
+      const allowed = new Set(['clipboard-sanitized-write']);
+      session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
+      session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+    } catch { /* older Electron: webPreferences guards still apply */ }
     buildMenu();
     try {
       await boot();
