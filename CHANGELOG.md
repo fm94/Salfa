@@ -9,6 +9,10 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [0.3.0] - 2026-12-29
+
 ### Added
 
 - **Multiple servers (local + remote backends)** — Settings → Backend now has a *Servers* list
@@ -22,6 +26,40 @@ for prereleases. The version has a single source of truth — `__version__` in
   opens it. **Quick chats** always use the local server (no picker) — starting one while a
   remote server is default creates it locally and switches back. `api.ts` gained an `apiFor()`
   client factory bound to arbitrary `{baseUrl, token}` targets.
+
+### Changed
+
+- **Lighter task payloads** — `system_prompt`, `tools_hash`, `baseline`, `last_reflection_seq` and
+  `learned_writes` are server-only columns now: they stay in SQLite for the agent loop but are
+  stripped from task API responses and from WebSocket/persisted task events
+  (`runtime.public_task`), and `GET /api/tasks` uses a slim SQL projection. Previously every
+  `task.updated` event and task list response carried the whole frozen system prompt (tens of
+  KB). API consumers that read `system_prompt` from a task response should read it from the
+  database/runtime instead; the GUI only uses the remaining fields.
+- **Faster, leaner backend** — the official MCP SDK is imported lazily inside `MCPManager`
+  instead of at module import (it pulled ~450 ms and ~20 MB RSS of protocol models even with no
+  MCP servers configured). Measured on Linux: `import salfa.server.app` 846 → 390 ms,
+  `salfa serve` ready 0.91 → 0.48 s (‑47%), idle RSS 90 → 60 MB (‑33%). Finished worker
+  sessions are evicted from `Runtime.sessions`, snapshot change tracking reads/hashes each file
+  once, and `/api/tasks` no longer copies its result list. A regression test asserts the MCP
+  SDK is not imported at startup.
+- **Faster initial UI load** — `TaskView` (chat transcript, markdown + highlight.js, composer,
+  model/effort pickers) is now lazy-loaded, and CodeMirror language grammars are fetched on
+  demand per file extension (`loadLanguageFor` + a `Compartment` in `CodeView`). The initial
+  shell bundle drops from 705 KB to 303 KB raw (217 → 95 KB gzip); the Files tab chunk drops
+  from 937 KB to 363 KB raw (327 → 118 KB gzip), with only the opened file's grammar chunk
+  loaded. The landing/home screen no longer downloads the markdown/highlight stack.
+- **Streaming no longer re-renders the whole chat** — live stream text moved out of the task
+  detail store into a dedicated `useLiveStore`; `LiveSlot`/`LiveMessage` subscribes per task
+  and only that slot re-renders on 20 ms token flushes, instead of TaskView + ChatTab + the
+  whole transcript (~50×/s). Markdown plugin/component constants are hoisted so memoised
+  blocks stay stable. The client keeps at most 6 task transcripts/changes in memory (active +
+  5 most recently opened), and live buffers/debounce timers are cleared on disconnect, server
+  switch and run completion.
+- **Duplicate code consolidated** — shared `util.parse_frontmatter` (agents + skills), shared
+  `providers.base.collect_completion` (OpenAI-compatible, Anthropic, mock and Copilot
+  non-streaming calls), shared release checksum/step/failure helpers in `update.py`, shared
+  page navigation (`lib/nav.ts`) and settings web draft helper.
 
 ### Fixed
 
@@ -116,5 +154,7 @@ First public release.
   and any Python ≥ 3.11 platform); one-line installers
   (`install.sh` / `install.ps1`); GitHub Actions CI and release workflows.
 
-[Unreleased]: https://github.com/fm94/Salfa/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/fm94/Salfa/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/fm94/Salfa/releases/tag/v0.3.0
+[0.2.0]: https://github.com/fm94/Salfa/releases/tag/v0.2.0
 [0.1.0]: https://github.com/fm94/Salfa/releases/tag/v0.1.0

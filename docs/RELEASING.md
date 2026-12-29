@@ -75,9 +75,12 @@ flowchart LR
      `scripts/smoke-desktop.mjs` validates a packaged AppImage under Xvfb through Playwright's
      `_electron` (that smoke also runs in CI's `desktop-linux` job on `main`).
   5. `release` — needs `check`, `binaries`, `desktop` and `macos`; downloads all artifacts, adds
-     `install.sh` / `install.ps1` / `install.cmd`, writes `SHA256SUMS.txt`, and runs
-     `gh release create v<version> … --generate-notes` (or `gh release upload --clobber` if
-     the release already exists, so re-runs are safe).
+     `install.sh` / `install.ps1` / `install.cmd`, writes `SHA256SUMS.txt`, extracts the
+     `## [<version>]` section from `CHANGELOG.md` via `scripts/changelog_section.py` into
+     `release-notes.md`, and runs `gh release create v<version> … --notes-file release-notes.md`
+     (or, if the release already exists, `gh release upload --clobber` followed by
+     `gh release edit --notes-file release-notes.md`, so re-runs are safe and keep the notes
+     in sync with the changelog).
 - **Frozen binary adaptations** (already in the code, keep them in mind when adding features):
   - `cli.ensure_cli_shim` writes `<home>/bin/salfa` pointing at the executable itself when
     `sys.frozen` (no `python -m salfa` inside a binary).
@@ -125,6 +128,8 @@ everything.
 
 2. **Write the changelog entry** — in `CHANGELOG.md`, rename/move the top `## [Unreleased]`
    notes into `## [0.2.0] - YYYY-MM-DD`, keep the compare links at the bottom up to date.
+   The release job extracts that section with `python3 scripts/changelog_section.py v0.2.0`
+   and publishes it as the GitHub release notes (preview it locally with the same command).
 
 3. **Commit and tag**
 
@@ -147,7 +152,8 @@ everything.
    or re-tag (step 7 below).
 
 5. **Verify the release page** — <https://github.com/fm94/Salfa/releases>: title
-   `Salfa v0.2.0`, generated notes, and the assets:
+   `Salfa v0.2.0`, release notes copied from `CHANGELOG.md` (curated section, not auto-generated
+   commit list), and the assets:
    `salfa-linux-x86_64`, `salfa-macos-arm64`, `salfa-windows-x86_64.exe`,
    `Salfa-Setup-0.2.0.exe`, `Salfa-0.2.0-arm64.dmg`, `Salfa-0.2.0-arm64.zip`,
    `Salfa-0.2.0-x86_64.AppImage`, `Salfa-0.2.0-amd64.deb`,

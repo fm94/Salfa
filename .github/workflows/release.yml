@@ -399,6 +399,14 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/changelog_section.py "$TAG" > release-notes.md
+          test -s release-notes.md
+
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -410,7 +418,8 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then FLAGS+=(--prerelease); fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" artifacts/* --title "Salfa $TAG" --generate-notes "${FLAGS[@]}"
+            gh release create "$TAG" artifacts/* --title "Salfa $TAG" --notes-file release-notes.md "${FLAGS[@]}"
           fi
           gh release view "$TAG" --json url,assets --jq '.url + " — " + ([.assets[].name] | join(", "))'
