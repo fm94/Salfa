@@ -321,13 +321,51 @@ def test_spa_serves_index_with_local_token_injection(home: Path, tmp_path: Path)
     dist.mkdir()
     (dist / "index.html").write_text("<!doctype html><html><head><title>Salfa</title></head><body></body></html>")
     app = create_app(rt, dist_dir=dist)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8788")
     r = client.get("/")
     assert r.status_code == 200 and '__SALFA_TOKEN__="test-token"' in r.text
+    # CSP allows the injected script via a per-response nonce and blocks framing/objects/base.
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self' 'nonce-" in csp and "frame-ancestors 'none'" in csp
+    assert "nonce=" in r.text and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY" and r.headers["referrer-policy"] == "no-referrer"
     r = client.get("/tasks/xyz")  # SPA fallback
     assert r.status_code == 200 and "<title>Salfa</title>" in r.text
     r = client.get("/api/unknown")
     assert r.status_code == 404
+
+
+def test_spa_does_not_inject_local_token_for_foreign_or_remote_hosts(home: Path, tmp_path: Path):
+    rt = mock_runtime(home)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><html><head><title>Salfa</title></head><body></body></html>")
+    app = create_app(rt, dist_dir=dist)
+    # DNS-rebinding shape: the TCP peer is local (TestClient) but the browser's Host is not.
+    c = TestClient(app)
+    r = c.get("/", headers={"host": "evil.example:8788"})
+    assert r.status_code == 200 and "__SALFA_TOKEN__" not in r.text
+    # A genuinely remote peer never receives the token, even with a loopback Host header.
+    c2 = TestClient(app, client=("203.0.113.9", 40000), base_url="http://127.0.0.1:8788")
+    r = c2.get("/", headers={"host": "127.0.0.1:8788"})
+    assert r.status_code == 200 and "__SALFA_TOKEN__" not in r.text
+
+
+def test_auth_rejects_query_token_and_cors_is_restricted(home: Path):
+    rt = mock_runtime(home)
+    app = create_app(rt, dist_dir=None)
+    c = TestClient(app)
+    assert c.get("/api/settings?token=test-token").status_code == 401
+    assert c.get("/api/settings", headers={"authorization": f"Bearer {TOKEN}"}).status_code == 200
+    evil = c.get("/api/health", headers={"origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in evil.headers
+    local = c.get("/api/health", headers={"origin": "http://localhost:5173"})
+    assert local.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    preflight = c.options(
+        "/api/tasks",
+        headers={"origin": "https://evil.example", "access-control-request-method": "POST", "access-control-request-headers": "x-salfa-token"},
+    )
+    assert "access-control-allow-origin" not in preflight.headers
 
 
 def test_ws_rejects_bad_token_and_says_hello(home: Path):
@@ -340,3 +378,13 @@ def test_ws_rejects_bad_token_and_says_hello(home: Path):
     with client.websocket_connect("/ws?token=test-token") as ws:
         hello = ws.receive_json()
         assert hello["type"] == "hello"
+    # Token via Sec-WebSocket-Protocol (what the browser UI uses) and Origin validation.
+    with client.websocket_connect(
+        "/ws", subprotocols=["salfa", TOKEN], headers={"host": "127.0.0.1:8788", "origin": "http://127.0.0.1:8788"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "hello"
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(
+            "/ws", subprotocols=["salfa", TOKEN], headers={"host": "127.0.0.1:8788", "origin": "https://evil.example"}
+        ) as ws:
+            ws.receive_json()

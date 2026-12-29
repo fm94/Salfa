@@ -11,7 +11,17 @@ function wsUrl(): string {
   const base = getApiBase();
   const u = new URL(base);
   const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${u.host}/ws?token=${encodeURIComponent(getToken())}`;
+  return `${proto}//${u.host}/ws`;
+}
+
+function openSocket(url: string, token: string): WebSocket {
+  // Prefer WebSocket subprotocols so the token stays out of URLs/access logs. Tokens with
+  // characters outside the RFC 6455 token grammar make the constructor throw → query fallback.
+  try {
+    return new WebSocket(url, ['salfa', token]);
+  } catch {
+    return new WebSocket(`${url}?token=${encodeURIComponent(token)}`);
+  }
 }
 
 export function connectWs(onEvent: (ev: WsEvent) => void, onStatus: (open: boolean) => void): WsHandle {
@@ -30,7 +40,7 @@ export function connectWs(onEvent: (ev: WsEvent) => void, onStatus: (open: boole
   const open = () => {
     if (closed) return;
     try {
-      ws = new WebSocket(wsUrl());
+      ws = openSocket(wsUrl(), getToken());
     } catch {
       schedule();
       return;

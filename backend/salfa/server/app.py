@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,6 +19,93 @@ from fastapi.responses import FileResponse, HTMLResponse
 from .. import __version__
 from ..runtime import Runtime
 from .api import router
+
+# Only browser origins served from the local machine (the Vite dev server or another local
+# Salfa instance) may make cross-origin requests by default. Remote UIs are served by the
+# backend itself and are same-origin; deployments that host the UI elsewhere can opt in with
+# a comma-separated SALFA_CORS_ORIGINS list (never "*").
+LOCAL_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+
+
+def _is_loopback_hostname(name: str) -> bool:
+    name = (name or "").strip().strip("[]").lower()
+    if name == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+def _is_loopback_client(host: str) -> bool:
+    host = (host or "").strip().strip("[]").lower()
+    # "testclient" is Starlette's TestClient transport, which only exists in-process.
+    return host in ("testclient", "localhost") or _is_loopback_hostname(host)
+
+
+def _is_loopback_host_header(host_header: str) -> bool:
+    """True when the HTTP Host header is a loopback name/IP (not just an attacker-resolved DNS name)."""
+    host = (host_header or "").strip()
+    if not host or any(ch in host for ch in "@/\\ \t\r\n"):
+        return False
+    try:
+        parts = urlsplit("//" + host)
+        _ = parts.port  # validates the port if present
+    except ValueError:
+        return False
+    return bool(parts.hostname) and _is_loopback_hostname(parts.hostname)
+
+
+def _can_inject_local_token(request: Request) -> bool:
+    """Inject the local token only for a loopback peer AND a loopback Host header.
+
+    Checking the peer alone is a DNS-rebinding hole: a malicious site that resolves its own
+    hostname to 127.0.0.1 would receive the HTML (including the injected token) on its own
+    origin. Requiring a loopback Host blocks that while still supporting reverse proxies
+    (where the Host is the public domain and no token is injected).
+    """
+    client = request.client.host if request.client else ""
+    return _is_loopback_client(client) and _is_loopback_host_header(request.headers.get("host") or "")
+
+
+def _websocket_origin_allowed(websocket: WebSocket) -> bool:
+    """Validate browser Origin headers on the WebSocket handshake (CSWSH / rebinding defence).
+
+    No Origin header means a non-browser client (CLI/tests) — allowed. Browsers connecting to
+    a loopback Host must come from a loopback page; remote deployments must match Host.
+    """
+    origin = (websocket.headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    host = (websocket.headers.get("host") or "").strip()
+    try:
+        ou = urlsplit(origin)
+        hu = urlsplit("//" + host)
+    except ValueError:
+        return False
+    if ou.scheme not in ("http", "https") or not ou.hostname:
+        return False
+    if hu.hostname and _is_loopback_hostname(hu.hostname):
+        return _is_loopback_hostname(ou.hostname)
+    return bool(host) and ou.netloc.lower() == host.lower()
+
+
+def _csp(nonce: str = "") -> str:
+    script = "'self'" + (f" 'nonce-{nonce}'" if nonce else "")
+    return (
+        "default-src 'self'; "
+        f"script-src {script}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob: https: http:; "
+        "media-src 'self' data: blob: https: http:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' ws: wss: http: https:; "
+        "worker-src 'self' blob:; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
 
 
 def find_frontend_dist() -> Path | None:
@@ -48,16 +137,47 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Salfa", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.rt = rt
     app.state.dist_dir = dist_dir if dist_dir is not None else find_frontend_dist()
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    extra_origins = [o.strip() for o in os.environ.get("SALFA_CORS_ORIGINS", "").split(",") if o.strip() and o.strip() != "*"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=extra_origins,
+        allow_origin_regex=LOCAL_ORIGIN_REGEX,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Salfa-Token"],
+        allow_credentials=False,
+        max_age=600,
+    )
     app.include_router(router)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        headers = response.headers
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault("Referrer-Policy", "no-referrer")
+        headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        headers.setdefault("Content-Security-Policy", _csp(getattr(request.state, "csp_nonce", "")))
+        return response
 
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
+        if not _websocket_origin_allowed(websocket):
+            await websocket.close(code=4403)
+            return
+        protocols = [p.strip() for p in (websocket.headers.get("sec-websocket-protocol") or "").split(",") if p.strip()]
         token = websocket.query_params.get("token") or websocket.headers.get("x-salfa-token") or ""
+        subprotocol: str | None = None
+        # Browsers cannot set headers on WebSocket, so the frontend sends ["salfa", <token>]
+        # as subprotocols — keeping the token out of URLs and access logs. Query/header auth
+        # stays supported for existing clients.
+        if not token and len(protocols) >= 2 and protocols[0] == "salfa":
+            token = protocols[1]
+            subprotocol = "salfa"
         if not token or not secrets.compare_digest(token, rt.token):
             await websocket.close(code=4401)
             return
-        await websocket.accept()
+        await websocket.accept(subprotocol=subprotocol)
         queue = rt.events.subscribe()
         try:
             await websocket.send_json({"type": "hello", "ts": time.time(), "version": __version__})
@@ -98,9 +218,11 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="index.html missing")
         html = index_path.read_text(encoding="utf-8")
         # Local requests get the token injected so the browser works without typing it.
-        host = request.client.host if request.client else ""
-        if host in ("127.0.0.1", "::1", "localhost", "testclient"):
-            snippet = f"<script>window.__SALFA_TOKEN__={json.dumps(rt.token)};</script>"
+        if _can_inject_local_token(request):
+            nonce = secrets.token_urlsafe(16)
+            request.state.csp_nonce = nonce
+            token_json = json.dumps(rt.token).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            snippet = f'<script nonce="{nonce}">window.__SALFA_TOKEN__={token_json};</script>'
             html = html.replace("</head>", snippet + "</head>", 1) if "</head>" in html else snippet + html
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 

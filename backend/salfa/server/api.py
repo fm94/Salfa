@@ -36,13 +36,17 @@ router = APIRouter(prefix="/api")
 # ---------------------------------------------------------------------------
 
 def extract_token(request: Request) -> str:
+    """Read the API token from a header only.
+
+    Tokens in query strings end up in browser history, proxy logs and referrers; REST clients
+    must send ``x-salfa-token`` or ``Authorization: Bearer …`` (the WebSocket handshake is the
+    only place a URL token is still accepted, for non-browser clients that cannot set headers).
+    """
     token = request.headers.get("x-salfa-token") or ""
     if not token:
         auth = request.headers.get("authorization") or ""
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
-    if not token:
-        token = request.query_params.get("token") or ""
     return token.strip()
 
 
