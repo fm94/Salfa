@@ -84,7 +84,7 @@ def resolve_reasoning_mode(provider_type: str, model_id: str, setting: str = "au
     low = (model_id or "").lower()
     if "deepseek" in low:
         return "deepseek"
-    if any(tag in low for tag in ("gpt-5", "gpt-6", "o1", "o3", "o4", "reasoner", "codex")):
+    if any(tag in low for tag in ("gpt-5", "gpt-6", "gpt-7", "o1", "o3", "o4", "reasoner", "codex", "astra", "grok", "mai-code")):
         return "openai"
     return "none"
 
@@ -100,12 +100,12 @@ def normalize_openai_usage(u: dict[str, Any] | None) -> dict[str, Any]:
     prompt = int(u.get("prompt_tokens") or u.get("input_tokens") or 0)
     completion = int(u.get("completion_tokens") or u.get("output_tokens") or 0)
     cached = 0
-    details = u.get("prompt_tokens_details")
+    details = u.get("prompt_tokens_details") or u.get("input_tokens_details")
     if isinstance(details, dict):
         cached = max(cached, int(details.get("cached_tokens") or 0))
     cached = max(cached, int(u.get("prompt_cache_hit_tokens") or 0), int(u.get("cache_read_input_tokens") or 0))
     reasoning = 0
-    cdetails = u.get("completion_tokens_details")
+    cdetails = u.get("completion_tokens_details") or u.get("output_tokens_details")
     if isinstance(cdetails, dict):
         reasoning = int(cdetails.get("reasoning_tokens") or 0)
     out: dict[str, Any] = {

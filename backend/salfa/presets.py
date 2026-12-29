@@ -65,7 +65,7 @@ PRESETS: list[dict[str, Any]] = [
         "type": "copilot",
         "base_url": "https://api.githubcopilot.com",
         "api_key_env": "",
-        "description": "Your GitHub Copilot subscription — sign in with GitHub (device flow), no API key needed, then Discover models.",
+        "description": "Your GitHub Copilot subscription — connect your GitHub account (device flow, no API key needed) and all available models are imported automatically.",
         "docs": "https://github.com/features/copilot",
         "models": [],
     },

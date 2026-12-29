@@ -772,15 +772,63 @@ test('provider editor offers GitHub Copilot sign-in', async ({ page }) => {
   await page.locator('[data-testid="preset-card"][data-preset="copilot"]').click();
   await expect(page.getByTestId('provider-type')).toHaveValue('copilot');
   await expect(page.getByTestId('provider-base-url')).toHaveValue('https://api.githubcopilot.com');
-  // a new unsaved provider is told to save first; no API-key field for Copilot
-  await expect(page.locator('.modal')).toContainText('Save the provider first, then connect your GitHub account.');
-  await expect(page.getByTestId('provider-api-key')).toHaveCount(0);
-  await page.getByTestId('save-provider').click();
-  await expect(page.locator('.toast', { hasText: 'Provider saved' })).toBeVisible();
-  // reopen the saved provider → device-flow connect button is available
-  await page.locator('[data-testid="provider-row"][data-provider="copilot"] [data-testid="provider-edit"]').click();
+  // New Copilot provider: connect directly (no save/reopen round-trip) and no API-key field.
   await expect(page.getByTestId('copilot-connect')).toBeVisible();
   await expect(page.getByTestId('copilot-connect')).toContainText('Connect GitHub account');
+  await expect(page.locator('.modal')).not.toContainText('Save the provider first');
+  await expect(page.getByTestId('provider-api-key')).toHaveCount(0);
+  // Saving before connecting is disabled: connecting auto-saves the provider.
+  await expect(page.getByTestId('save-provider')).toBeDisabled();
+  await page.locator('.modal button', { hasText: 'Cancel' }).click();
+});
+
+test('GitHub Copilot connect flow: auto-saves, refreshes and imports discovered models', async ({ page }) => {
+  await page.route('**/api/providers/copilot/device', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ device_code: 'dev-e2e', user_code: 'E2E-CODE', verification_uri: 'https://github.com/login/device', verification_uri_complete: '', expires_in: 120, interval: 2 }),
+  }));
+  await page.route('**/api/providers/copilot/poll', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ status: 'ok', user: 'e2e-octocat', provider_id: 'copilot', connected: true }),
+  }));
+  let discoverBody: Record<string, unknown> | null = null;
+  await page.route('**/api/providers/discover', async (route) => {
+    discoverBody = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        count: 3,
+        provider: 'copilot',
+        models: [
+          { id: 'gpt-6-astra', reasoning: 'openai', context_window: 1000000, max_tokens: 128000, api: 'responses', known: false },
+          { id: 'claude-sonnet-5', reasoning: 'none', context_window: 200000, max_tokens: 64000, api: 'messages', known: false },
+          { id: 'gpt-4o', reasoning: 'none', context_window: 128000, max_tokens: 16000, api: 'chat', known: false },
+        ],
+      }),
+    });
+  });
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-providers').click();
+  await page.getByTestId('add-provider').click();
+  await page.locator('[data-testid="preset-card"][data-preset="copilot"]').click();
+  await page.getByTestId('copilot-connect').click();
+  // The provider row appears with the auto-imported models; no manual Discover/Save/reopen needed.
+  const row = page.locator('[data-testid="provider-row"][data-provider="copilot"]');
+  await expect(row).toBeVisible({ timeout: 15000 });
+  await expect(row).toContainText('3 models', { timeout: 15000 });
+  await expect(page.locator('.modal')).toHaveCount(0);
+  expect(discoverBody?.['provider_id']).toBe('copilot');
+  // Reopen: the three model ids (with their stored API routes) are in the editor.
+  await row.locator('[data-testid="provider-edit"]').click();
+  const idInputs = page.getByTestId('model-id-input');
+  await expect(idInputs).toHaveCount(3);
+  await expect(idInputs.nth(0)).toHaveValue('gpt-6-astra');
+  await expect(idInputs.nth(1)).toHaveValue('claude-sonnet-5');
+  await expect(idInputs.nth(2)).toHaveValue('gpt-4o');
   await page.locator('.modal button', { hasText: 'Cancel' }).click();
 });
 

@@ -47,6 +47,9 @@ class ModelSpec(_Model):
     context_window: int = 128_000
     max_tokens: int = 32_000
     reasoning: Literal["auto", "deepseek", "openai", "none"] = "auto"
+    # Copilot models advertise which endpoint family serves them ("chat", "responses"
+    # or "messages"); stored at discovery time so requests use the right route.
+    api: str = ""
     pricing: Pricing | None = None
 
 

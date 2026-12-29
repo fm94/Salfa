@@ -112,13 +112,17 @@ async def discover_models(cfg: ProviderConfig, *, existing: list[dict[str, Any]]
         known = by_id.get(mid) or {}
         info = reported.get(mid) or {}
         cw, mt = default_model_limits(mid)
-        out.append({
+        entry: dict[str, Any] = {
             "id": mid,
-            "reasoning": infer_reasoning("openai_chat" if cfg.type == "copilot" else cfg.type, mid),
+            "reasoning": info.get("reasoning") or infer_reasoning("openai_chat" if cfg.type == "copilot" else cfg.type, mid),
             "context_window": int(known.get("context_window") or info.get("context_window") or cw),
             "max_tokens": int(known.get("max_tokens") or info.get("max_tokens") or mt),
             "known": bool(known),
-        })
+        }
+        api_route = info.get("api") or known.get("api")
+        if api_route:
+            entry["api"] = str(api_route)
+        out.append(entry)
     return out
 
 

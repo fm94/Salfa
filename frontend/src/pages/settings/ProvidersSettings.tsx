@@ -11,7 +11,7 @@ import { useStore } from '../../lib/store';
 import type { CopilotDevice, DiscoveredModel, ProviderSettings } from '../../lib/types';
 import { Badge, Button, Field, InlineError, Input, Modal, SectionCard, Select, Switch, Textarea } from '../../components/ui';
 
-interface ModelDraft { id: string; context_window: number; max_tokens: number; reasoning: 'auto' | 'deepseek' | 'openai' | 'none' }
+interface ModelDraft { id: string; context_window: number; max_tokens: number; reasoning: 'auto' | 'deepseek' | 'openai' | 'none'; api?: string }
 interface Draft {
   id: string;
   isNew: boolean;
@@ -56,13 +56,22 @@ export function ProvidersSettings() {
   const [found, setFound] = useState<DiscoveredModel[] | null>(null);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [discoverFilter, setDiscoverFilter] = useState('');
+  const draftRef = useRef<Draft | null>(null);
+  draftRef.current = draft;
+  const commitDraft = (next: Draft | null) => {
+    draftRef.current = next;
+    setDraft(next);
+  };
+  const withApi = <T extends { id: string; context_window: number; max_tokens: number; reasoning: ModelDraft['reasoning']; api?: string }>(m: T) =>
+    ({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning, ...(m.api ? { api: m.api } : {}) });
 
   const providers = settings?.providers || {};
 
   const openFromSettings = (pid: string, p: ProviderSettings) => {
-    setDraft({
+    commitDraft({
       id: pid, isNew: false, name: p.name || pid, type: p.type, base_url: p.base_url || '', api_key: '',
-      api_key_set: !!p.api_key_set, api_key_hint: p.api_key_hint || '', models: (p.models || []).map((m) => ({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning })),
+      api_key_set: !!p.api_key_set, api_key_hint: p.api_key_hint || '',
+      models: (p.models || []).map((m) => withApi({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning, api: m.api })),
       extra_headers: JSON.stringify(p.extra_headers || {}, null, 2), extra_body: JSON.stringify(p.extra_body || {}, null, 2),
       timeout_s: p.timeout_s || 600, max_tokens_param: p.max_tokens_param || 'max_tokens', enabled: p.enabled !== false,
     });
@@ -73,64 +82,70 @@ export function ProvidersSettings() {
     const preset = (meta?.presets || []).find((p) => p.id === presetId);
     if (!preset || !settings) return;
     const id = presetId === 'custom' ? uniqueId('my-provider', providers) : uniqueId(preset.id, providers);
-    setDraft({
+    commitDraft({
       id, isNew: true, name: preset.name, type: (preset.type as Draft['type']) || 'openai_chat', base_url: preset.base_url || '',
-      api_key: '', api_key_set: false, api_key_hint: '', models: (preset.models || []).map((m) => ({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning })),
+      api_key: '', api_key_set: false, api_key_hint: '',
+      models: (preset.models || []).map((m) => withApi({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning })),
       extra_headers: JSON.stringify(preset.extra_headers || {}, null, 2), extra_body: JSON.stringify(preset.extra_body || {}, null, 2), timeout_s: 600, max_tokens_param: preset.max_tokens_param || 'max_tokens', enabled: true,
     });
     setPresetsOpen(false);
     setError('');
   };
 
-  const saveDraft = async (closeAfter: boolean, thenTest = false): Promise<string | null> => {
-    if (!draft || !settings) return null;
+  const saveDraft = async (closeAfter: boolean, thenTest = false, override?: Draft): Promise<string | null> => {
+    const d = override || draftRef.current || draft;
+    if (!d || !settings) return null;
     setError('');
-    const id = draft.id.trim().toLowerCase();
+    const id = d.id.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(id)) {
       setError('Provider id must be lowercase letters, digits, "-" or "_" (max 40 characters).');
       return null;
     }
-    if (draft.isNew && providers[id]) {
+    if (d.isNew && providers[id]) {
       setError(`A provider with id "${id}" already exists.`);
       return null;
     }
-    if (draft.type === 'copilot' && !draft.base_url.trim()) draft.base_url = 'https://api.githubcopilot.com';
-    if (draft.type !== 'mock' && !draft.base_url.trim()) {
+    const base_url = d.base_url.trim() || (d.type === 'copilot' ? 'https://api.githubcopilot.com' : '');
+    if (d.type !== 'mock' && !base_url) {
       setError('Base URL is required (e.g. https://api.deepseek.com).');
       return null;
     }
-    const models = draft.models.filter((m) => m.id.trim()).map((m) => ({ ...m, id: m.id.trim() }));
-    if (draft.type !== 'mock' && draft.type !== 'copilot' && models.length === 0) {
+    const models = d.models.filter((m) => m.id.trim()).map((m) => ({ ...withApi(m), id: m.id.trim() }));
+    if (d.type !== 'mock' && d.type !== 'copilot' && models.length === 0) {
       setError('Add at least one model id.');
       return null;
     }
     let extra_headers: Record<string, unknown> = {};
     let extra_body: Record<string, unknown> = {};
     try {
-      extra_headers = JSON.parse(draft.extra_headers || '{}');
-      extra_body = JSON.parse(draft.extra_body || '{}');
+      extra_headers = JSON.parse(d.extra_headers || '{}');
+      extra_body = JSON.parse(d.extra_body || '{}');
     } catch (err) {
       setError(`Extra headers / body must be valid JSON: ${(err as Error).message}`);
       return null;
     }
     const body: Record<string, unknown> = {
-      name: draft.name.trim() || id, type: draft.type, base_url: draft.base_url.trim(), models,
-      extra_headers, extra_body, timeout_s: Number(draft.timeout_s) || 600, max_tokens_param: draft.max_tokens_param.trim() || 'max_tokens', enabled: draft.enabled,
+      name: d.name.trim() || id, type: d.type, base_url, models,
+      extra_headers, extra_body, timeout_s: Number(d.timeout_s) || 600, max_tokens_param: d.max_tokens_param.trim() || 'max_tokens', enabled: d.enabled,
     };
-    if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
+    if (d.api_key.trim()) body.api_key = d.api_key.trim();
     const nextProviders: Record<string, unknown> = { ...providers };
     nextProviders[id] = { ...(providers[id] || {}), ...body };
     setSaving(true);
     try {
       await applySettingsPatch({ providers: nextProviders });
       toast('success', 'Provider saved', id);
-      if (thenTest) {
-        setDraft((d) => (d ? { ...d, id, isNew: false, api_key: '', api_key_set: true } : d));
-        const res = await api.testProvider(id, models[0]?.id);
+      const saved: Draft = {
+        ...d, id, isNew: false, base_url,
+        api_key: d.api_key.trim() ? '' : d.api_key,
+        api_key_set: d.api_key_set || !!d.api_key.trim(),
+      };
+      commitDraft(closeAfter ? null : saved);
+      if (thenTest && models[0]?.id) {
+        const res = await api.testProvider(id, models[0].id);
         setTests((t) => ({ ...t, [id]: { ok: res.ok, message: `${res.message}${res.latency_ms ? ` (${res.latency_ms} ms)` : ''}` } }));
         toast(res.ok ? 'success' : 'error', res.ok ? 'Connection works' : 'Connection test failed', res.message);
       }
-      if (closeAfter) setDraft(null);
       return id;
     } catch (err) {
       setError((err as Error).message);
@@ -162,27 +177,39 @@ export function ProvidersSettings() {
     }
   };
 
-  const discover = async () => {
-    if (!draft) return;
+  const runDiscover = async (override?: Draft, opts: { autoAddAll?: boolean } = {}): Promise<void> => {
+    const d = override || draftRef.current || draft;
+    if (!d) return;
     setDiscovering(true);
     try {
       let extra_headers: Record<string, string> | undefined;
       try {
-        const parsed = JSON.parse(draft.extra_headers || '{}');
+        const parsed = JSON.parse(d.extra_headers || '{}');
         if (parsed && typeof parsed === 'object') extra_headers = parsed;
       } catch { /* save validates the JSON; discovery just ignores it */ }
-      const existing = draft.models
+      const existing = d.models
         .filter((m) => m.id.trim())
-        .map((m) => ({ id: m.id.trim(), context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning }));
+        .map((m) => ({ id: m.id.trim(), context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning, ...(m.api ? { api: m.api } : {}) }));
       const res = await api.discoverModels({
-        provider_id: draft.isNew ? undefined : draft.id,
-        name: draft.name,
-        type: draft.type,
-        base_url: draft.base_url,
-        ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
+        provider_id: d.isNew ? undefined : d.id,
+        name: d.name,
+        type: d.type,
+        base_url: d.base_url.trim() || (d.type === 'copilot' ? 'https://api.githubcopilot.com' : ''),
+        ...(d.api_key.trim() ? { api_key: d.api_key.trim() } : {}),
         models: existing,
         ...(extra_headers ? { extra_headers } : {}),
       });
+      if (opts.autoAddAll && existing.length === 0 && res.models.length > 0) {
+        // First-time Copilot connect: import the whole discovered subscription catalog and save
+        // the provider in one step, so no manual "add model + save" is needed.
+        const additions = res.models.map((m) => withApi(m));
+        const next: Draft = { ...d, isNew: false, models: additions };
+        commitDraft(next);
+        const savedId = await saveDraft(false, false, next);
+        if (savedId) commitDraft(null);
+        toast('success', 'Models imported', `${additions.length} Copilot models are ready to use — pick one in the model selector, or remove models you don't need.`);
+        return;
+      }
       const have = new Set(existing.map((m) => m.id));
       const pre: Record<string, boolean> = {};
       for (const m of res.models) pre[m.id] = existing.length === 0 || !have.has(m.id);
@@ -199,12 +226,34 @@ export function ProvidersSettings() {
     }
   };
 
+  const onCopilotConnected = async (user?: string) => {
+    const cur = draftRef.current || draft;
+    if (!cur) return;
+    const saved: Draft = {
+      ...cur, id: cur.id.trim().toLowerCase(), isNew: false, api_key_set: true, api_key: '', api_key_hint: '',
+    };
+    commitDraft(saved);
+    if (saved.models.filter((m) => m.id.trim()).length === 0) {
+      toast('success', 'GitHub Copilot connected', user ? `Signed in as ${user} — fetching models…` : 'Fetching models…');
+      await runDiscover(saved, { autoAddAll: true });
+    } else {
+      toast('success', 'GitHub Copilot connected', user ? `Signed in as ${user}.` : '');
+    }
+  };
+
+  const ensureCopilotSaved = async (): Promise<string | null> => {
+    const cur = draftRef.current || draft;
+    if (!cur) return null;
+    if (!cur.isNew) return cur.id.trim().toLowerCase();
+    return await saveDraft(false, false, cur);
+  };
+
   const addDiscovered = () => {
     if (!draft || !found) return;
     const have = new Set(draft.models.map((m) => m.id.trim()));
     const additions = found
       .filter((m) => picked[m.id] && !have.has(m.id))
-      .map((m) => ({ id: m.id, context_window: m.context_window, max_tokens: m.max_tokens, reasoning: m.reasoning }));
+      .map((m) => withApi(m));
     if (additions.length === 0) {
       toast('info', 'Nothing to add', 'Select models that are not in the list yet.');
       return;
@@ -290,8 +339,13 @@ export function ProvidersSettings() {
           <>
             {draft && !draft.isNew && <Button variant="ghost" icon={FlaskConical} onClick={() => saveDraft(false, true)} loading={saving} data-testid="provider-save-test">Save &amp; test</Button>}
             <span className="grow" />
-            <Button variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
-            <Button variant="primary" icon={Save} loading={saving} onClick={() => saveDraft(true)} data-testid="save-provider">Save provider</Button>
+            <Button variant="ghost" onClick={() => commitDraft(null)}>Cancel</Button>
+            <Button
+              variant="primary" icon={Save} loading={saving} onClick={() => saveDraft(true)}
+              disabled={!!draft && draft.type === 'copilot' && draft.isNew}
+              title={draft && draft.type === 'copilot' && draft.isNew ? 'Use “Connect GitHub account” — it saves the provider and imports the available models automatically.' : undefined}
+              data-testid="save-provider"
+            >Save provider</Button>
           </>
         }
       >
@@ -322,16 +376,13 @@ export function ProvidersSettings() {
               </Field>
               {draft.type === 'copilot' ? (
                 <Field label="GitHub account" hint="Uses GitHub's device flow — Salfa never sees your password. The token is stored in ~/.salfa/.env.">
-                  {draft.isNew ? (
-                    <div className="inline-warn" style={{ margin: 0 }}>Save the provider first, then connect your GitHub account.</div>
-                  ) : (
-                    <CopilotAuth
-                      providerId={draft.id}
-                      key={`${draft.id}:${draft.api_key_set ? 'set' : 'unset'}`}
-                      onConnected={() => setDraft((d) => (d ? { ...d, api_key_set: true, api_key: '' } : d))}
-                      onDisconnected={() => setDraft((d) => (d ? { ...d, api_key_set: false, api_key_hint: '' } : d))}
-                    />
-                  )}
+                  <CopilotAuth
+                    providerId={draft.id.trim().toLowerCase() || 'copilot'}
+                    needsSave={draft.isNew}
+                    onEnsureSaved={ensureCopilotSaved}
+                    onConnected={onCopilotConnected}
+                    onDisconnected={() => { commitDraft(draftRef.current ? { ...draftRef.current, api_key_set: false, api_key_hint: '' } : null); }}
+                  />
                 </Field>
               ) : (
                 <Field label="API key" hint={draft.api_key_set ? 'A key is saved — leave blank to keep it. A new value replaces it.' : 'Stored in ~/.salfa/.env as SALFA_<ID>_API_KEY.'}>
@@ -343,7 +394,7 @@ export function ProvidersSettings() {
             <div>
               <div className="row" style={{ marginBottom: 6 }}>
                 <span className="field__label grow">Models</span>
-                <Button size="xs" variant="secondary" icon={Sparkles} loading={discovering} onClick={discover} data-testid="discover-models" title="Ask the provider for its model list, pick the ones you want">
+                <Button size="xs" variant="secondary" icon={Sparkles} loading={discovering} onClick={() => void runDiscover()} data-testid="discover-models" title="Ask the provider for its model list, pick the ones you want">
                   Discover models
                 </Button>
                 <Button size="xs" variant="secondary" icon={Plus} onClick={() => setDraft({ ...draft, models: [...draft.models, { id: '', context_window: 128000, max_tokens: 32000, reasoning: 'auto' }] })} data-testid="add-model">Add model</Button>
@@ -427,6 +478,7 @@ export function ProvidersSettings() {
                       />
                       <span className="mono truncate grow">{m.id}</span>
                       <Badge tone={m.reasoning === 'deepseek' ? 'blue' : m.reasoning === 'openai' ? 'violet' : 'neutral'}>{m.reasoning}</Badge>
+                      {m.api && m.api !== 'chat' && <Badge tone="blue">{m.api}</Badge>}
                       <span className="discover-row__lim muted">{fmtLim(m.context_window)} ctx · {fmtLim(m.max_tokens)} out</span>
                       {have && <Badge tone="green">in list</Badge>}
                     </label>
@@ -451,87 +503,130 @@ export default ProvidersSettings;
 
 /* ------------------------------------------------------------- GitHub Copilot auth */
 
-function CopilotAuth({ providerId, onConnected, onDisconnected }: {
+function CopilotAuth({ providerId, needsSave, onEnsureSaved, onConnected, onDisconnected }: {
   providerId: string;
-  onConnected: () => void;
+  needsSave: boolean;
+  onEnsureSaved: () => Promise<string | null>;
+  onConnected: (user?: string) => void | Promise<void>;
   onDisconnected: () => void;
 }) {
   const toast = useStore((s) => s.toast);
   const refreshSettings = useStore((s) => s.refreshSettings);
   const [status, setStatus] = useState<{ connected: boolean; user?: string; error?: string } | null>(null);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(!needsSave);
   const [flow, setFlow] = useState<CopilotDevice | null>(null);
   const [polling, setPolling] = useState(false);
   const [flowError, setFlowError] = useState('');
   const [busy, setBusy] = useState(false);
   const cancelledRef = useRef(false);
+  const pollRunRef = useRef(0);
+  const activeIdRef = useRef(providerId);
+  const activeFlowRef = useRef(false);
+  const statusSeqRef = useRef(0);
 
   const check = useCallback(async () => {
+    if (activeFlowRef.current) return;
+    const seq = statusSeqRef.current;
     setChecking(true);
     try {
       const res = await api.copilotStatus(providerId);
-      setStatus(res);
+      if (seq === statusSeqRef.current && !activeFlowRef.current) setStatus(res);
     } catch (err) {
-      setStatus({ connected: false, error: (err as Error).message });
+      if (seq === statusSeqRef.current && !activeFlowRef.current) setStatus({ connected: false, error: (err as Error).message });
     } finally {
       setChecking(false);
     }
   }, [providerId]);
 
+  // A running device flow must survive draft.isNew flipping to false after auto-save, so
+  // the cancellation flag is tied to unmount only (the old key-based remount killed polling).
   useEffect(() => {
     cancelledRef.current = false;
+    return () => { cancelledRef.current = true; pollRunRef.current += 1; };
+  }, []);
+
+  useEffect(() => {
+    if (needsSave) {
+      setChecking(false);
+      setStatus((s) => (s?.connected ? s : null));
+      return;
+    }
     void check();
-    return () => { cancelledRef.current = true; };
-  }, [check]);
+  }, [needsSave, check]);
 
   const start = async () => {
     setFlowError('');
     setBusy(true);
+    activeFlowRef.current = true;
+    statusSeqRef.current += 1;
     try {
+      let pid = providerId;
+      if (needsSave) {
+        const saved = await onEnsureSaved();
+        if (!saved) { activeFlowRef.current = false; return; } // validation error is shown in the editor
+        pid = saved;
+      }
+      activeIdRef.current = pid;
       const dev = await api.copilotDevice();
       setFlow(dev);
       setPolling(true);
-      void pollLoop(dev);
+      pollRunRef.current += 1;
+      void pollLoop(dev, pid, pollRunRef.current);
     } catch (err) {
+      activeFlowRef.current = false;
       toast('error', 'Could not start GitHub sign-in', (err as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const pollLoop = async (dev: CopilotDevice) => {
+  const pollLoop = async (dev: CopilotDevice, pid: string, runId: number) => {
     const deadline = Date.now() + (dev.expires_in || 900) * 1000;
     let interval = Math.max(2, dev.interval || 5) * 1000;
-    while (!cancelledRef.current && Date.now() < deadline) {
+    let transientErrors = 0;
+    while (!cancelledRef.current && pollRunRef.current === runId && Date.now() < deadline) {
       await new Promise((r) => window.setTimeout(r, interval));
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || pollRunRef.current !== runId) return;
       try {
-        const res = await api.copilotPoll(providerId, dev.device_code);
+        const res = await api.copilotPoll(pid, dev.device_code);
+        transientErrors = 0;
         if (res.status === 'ok') {
           setPolling(false);
           setFlow(null);
-          toast('success', 'GitHub Copilot connected', res.user ? `Signed in as ${res.user}. Now click Discover models.` : 'Now click Discover models.');
-          await refreshSettings();
-          onConnected();
-          await check();
+          setFlowError('');
+          activeFlowRef.current = false;
+          statusSeqRef.current += 1;
+          // Update the panel immediately — do not wait for a remount/status refetch.
+          setStatus({ connected: true, user: res.user });
+          try { await refreshSettings(); } catch { /* settings.updated also arrives over WS */ }
+          void onConnected(res.user);
           return;
         }
         if (res.status === 'slow_down') { interval += 5000; continue; }
+        if (res.status === 'pending') { setFlowError(''); continue; }
         if (res.status === 'expired') { setFlowError('The code expired — start again.'); break; }
         if (res.status === 'denied') { setFlowError('Sign-in was cancelled on GitHub.'); break; }
         if (res.status === 'error') { setFlowError(res.error || 'GitHub returned an error.'); break; }
       } catch (err) {
+        // Keep polling through a transient network hiccup instead of failing the sign-in.
+        transientErrors += 1;
         setFlowError((err as Error).message);
-        break;
+        if (transientErrors >= 4) break;
       }
     }
-    if (!cancelledRef.current) setPolling(false);
+    if (!cancelledRef.current && pollRunRef.current === runId) {
+      setPolling(false);
+      activeFlowRef.current = false;
+      setFlowError((prev) => prev || 'The sign-in timed out — start again.');
+    }
   };
 
   const cancel = () => {
-    cancelledRef.current = true;
+    pollRunRef.current += 1;
+    activeFlowRef.current = false;
     setPolling(false);
     setFlow(null);
+    setFlowError('');
   };
 
   const disconnect = async () => {
@@ -539,9 +634,9 @@ function CopilotAuth({ providerId, onConnected, onDisconnected }: {
     try {
       await api.copilotDisconnect(providerId);
       toast('success', 'Disconnected from GitHub');
+      setStatus({ connected: false, error: '' });
       await refreshSettings();
       onDisconnected();
-      await check();
     } catch (err) {
       toast('error', 'Could not disconnect', (err as Error).message);
     } finally {
@@ -549,10 +644,10 @@ function CopilotAuth({ providerId, onConnected, onDisconnected }: {
     }
   };
 
-  if (checking && !status) {
+  if (!needsSave && !flow && checking && !status) {
     return <div className="copilot-auth muted"><Loader2 size={13} className="spin" /> Checking GitHub sign-in…</div>;
   }
-  if (status?.connected) {
+  if (!needsSave && status?.connected) {
     return (
       <div className="copilot-auth is-on" data-testid="copilot-connected">
         <span className="copilot-auth__user"><Github size={14} />Connected{status.user ? <> as <b>{status.user}</b></> : ''}</span>
@@ -575,7 +670,13 @@ function CopilotAuth({ providerId, onConnected, onDisconnected }: {
           {flowError && <InlineError>{flowError}</InlineError>}
           <div className="row" style={{ gap: 6 }}>
             <Button size="xs" variant="ghost" onClick={cancel}>Cancel</Button>
-            {!polling && <Button size="xs" variant="secondary" onClick={() => { setFlowError(''); setPolling(true); void pollLoop(flow); }}>Retry</Button>}
+            {!polling && <Button size="xs" variant="secondary" onClick={() => {
+              setFlowError('');
+              setPolling(true);
+              activeFlowRef.current = true;
+              pollRunRef.current += 1;
+              void pollLoop(flow, activeIdRef.current, pollRunRef.current);
+            }}>Retry</Button>}
           </div>
         </div>
       ) : (

@@ -407,23 +407,61 @@ def _copilot_transport(state: dict):
             return httpx.Response(200, json={"login": "octocat", "name": "The Octocat"})
         if url == "https://api.githubcopilot.com/models":
             assert request.headers["authorization"] == "Bearer copilot-api-token"
+            assert request.headers.get("copilot-integration-id") == "copilot-developer-cli"
+            assert request.headers.get("x-github-api-version") == "2026-08-01"
             return httpx.Response(200, json={
                 "data": [
-                    {"id": "gpt-5.4", "supported_endpoints": ["/chat/completions"], "capabilities": {"limits": {"max_context_window_tokens": 400000, "max_output_tokens": 64000}}},
+                    {"id": "gpt-5.4", "supported_endpoints": ["/chat/completions"], "capabilities": {"supports": {"reasoning_effort": ["low", "medium", "high"]}, "limits": {"max_context_window_tokens": 400000, "max_output_tokens": 64000}}},
+                    {"id": "gpt-6-astra", "supported_endpoints": ["/responses"], "capabilities": {"supports": {"reasoning_effort": ["low", "high"]}, "limits": {"max_context_window_tokens": 1000000, "max_output_tokens": 128000}}},
+                    {"id": "claude-sonnet-5", "supported_endpoints": ["/v1/messages"], "capabilities": {"limits": {"max_context_window_tokens": 200000, "max_output_tokens": 64000}}},
                     {"id": "embeddings-only", "supported_endpoints": ["/embeddings"]},
+                    {"id": "gpt-5.3-codex-disabled", "supported_endpoints": ["/responses"], "policy": {"state": "disabled"}},
                     {"id": "claude-opus-4.6", "supported_endpoints": ["/chat/completions"]},
                 ]
             })
         if url == "https://api.githubcopilot.com/chat/completions":
             assert request.headers["authorization"] == "Bearer copilot-api-token"
-            assert request.headers.get("copilot-integration-id") == "vscode-chat"
-            body = json.dumps({"model": "x"})
-            _ = body
+            assert request.headers.get("copilot-integration-id") == "copilot-developer-cli"
+            assert request.headers.get("x-github-api-version") == "2026-08-01"
+            body = json.loads(request.content.decode())
+            if body["model"] != "gpt-5.4":
+                return httpx.Response(400, json={"error": {"message": f"model_not_supported: {body['model']} is not available on chat completions"}})
             sse = (
                 'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
                 'data: {"choices":[{"delta":{"content":"Copilot"}}]}\n\n'
                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n'
                 'data: [DONE]\n\n'
+            )
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+        if url == "https://api.githubcopilot.com/responses":
+            assert request.headers["authorization"] == "Bearer copilot-api-token"
+            assert request.headers.get("copilot-integration-id") == "copilot-developer-cli"
+            body = json.loads(request.content.decode())
+            assert body["model"] in ("gpt-6-astra", "gpt-6-manual") and body["store"] is False
+            assert body["instructions"] == "s"
+            assert body["input"][0] == {"role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+            assert body["tools"][0]["type"] == "function" and body["tools"][0]["name"] == "read_file"
+            sse = (
+                'data: {"type":"response.reasoning_summary_text.delta","delta":"think "}\n\n'
+                'data: {"type":"response.output_text.delta","delta":"Hello "}\n\n'
+                'data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read_file","arguments":""}}\n\n'
+                'data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\\"path\\":\\"a.txt\\"}"}\n\n'
+                'data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read_file","arguments":"{\\"path\\":\\"a.txt\\"}"}],"usage":{"input_tokens":20,"output_tokens":7,"input_tokens_details":{"cached_tokens":4},"output_tokens_details":{"reasoning_tokens":3}}}} \n\n'
+                'data: [DONE]\n\n'
+            )
+            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+        if url == "https://api.githubcopilot.com/v1/messages":
+            assert request.headers["authorization"] == "Bearer copilot-api-token"
+            assert request.headers.get("copilot-integration-id") == "copilot-developer-cli"
+            body = json.loads(request.content.decode())
+            assert body["model"] == "claude-sonnet-5"
+            sse = (
+                'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n\n'
+                'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+                'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Claude "}}\n\n'
+                'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"here"}}\n\n'
+                'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}\n\n'
+                'event: message_stop\ndata: {"type":"message_stop"}\n\n'
             )
             return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
         raise AssertionError(f"unexpected request: {url}")
@@ -456,8 +494,11 @@ async def test_copilot_device_flow_token_and_client(home: Path):
 
     models = await copilot.copilot_models("ghu_test_token", transport=tr)
     ids = [m["id"] for m in models]
-    assert ids == ["gpt-5.4", "claude-opus-4.6"]  # embeddings-only filtered out
-    assert models[0]["context_window"] == 400000
+    assert ids == ["gpt-5.4", "gpt-6-astra", "claude-sonnet-5", "claude-opus-4.6"]  # embeddings + disabled filtered out
+    by_model = {m["id"]: m for m in models}
+    assert by_model["gpt-5.4"]["context_window"] == 400000 and by_model["gpt-5.4"]["api"] == "chat"
+    assert by_model["gpt-6-astra"]["api"] == "responses" and by_model["gpt-6-astra"]["reasoning"] == "openai"
+    assert by_model["claude-sonnet-5"]["api"] == "messages"
 
     # CopilotClient streams through the exchanged token + editor headers
     from salfa.providers.base import ChatRequest
@@ -467,6 +508,28 @@ async def test_copilot_device_flow_token_and_client(home: Path):
     out = await client.complete(cfg.models[0], ChatRequest(system="s", messages=[{"role": "user", "content": "hi"}], tools=[]))
     assert out["text"] == "Hello Copilot"
     assert out["usage"]["input_tokens"] == 5
+
+    # Models discovered with api="responses" go through POST /responses and map reasoning/text/tool calls/usage.
+    tools = [{"type": "function", "function": {"name": "read_file", "description": "read", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+    cfg.models.append({"id": "gpt-6-astra", "context_window": 1000000, "max_tokens": 128000, "reasoning_mode": "openai", "api": "responses"})
+    out = await client.complete(
+        cfg.models[1],
+        ChatRequest(system="s", messages=[{"role": "user", "content": "hi"}], tools=tools, effort="high"),
+    )
+    assert out["text"] == "Hello " and out["reasoning"] == "think "
+    assert out["tool_calls"] == [{"id": "call_1", "name": "read_file", "arguments": "{\"path\":\"a.txt\"}"}]
+    assert out["usage"]["input_tokens"] == 20 and out["usage"]["cached_tokens"] == 4
+    assert out["usage"]["reasoning_tokens"] == 3 and out["finish_reason"] == "tool_calls"
+
+    # Legacy/manual model spec without `api`: chat is tried first, then Responses for GPT-5+-like ids.
+    manual_model = {"id": "gpt-6-manual", "context_window": 1000000, "max_tokens": 128000, "reasoning_mode": "openai"}
+    out = await client.complete(manual_model, ChatRequest(system="s", messages=[{"role": "user", "content": "hi"}], tools=tools, effort="off"))
+    assert out["text"] == "Hello " and out["tool_calls"][0]["name"] == "read_file"
+
+    # Models discovered with api="messages" go through Copilot's Anthropic /v1/messages endpoint.
+    cfg.models.append({"id": "claude-sonnet-5", "context_window": 200000, "max_tokens": 64000, "reasoning_mode": "none", "api": "messages"})
+    out = await client.complete(cfg.models[2], ChatRequest(system="s", messages=[{"role": "user", "content": "hi"}], tools=[]))
+    assert out["text"] == "Claude here" and out["usage"]["output_tokens"] == 3
 
     # registry discovery path uses the copilot model list (limits preserved) — via the test transport
     from salfa.providers import registry
@@ -479,8 +542,40 @@ async def test_copilot_device_flow_token_and_client(home: Path):
         copilot.clear_token_cache()
     by_id = {m["id"]: m for m in discovered}
     assert by_id["gpt-5.4"]["reasoning"] == "openai"
+    assert by_id["gpt-6-astra"]["api"] == "responses" and by_id["gpt-6-astra"]["reasoning"] == "openai"
+    assert by_id["claude-sonnet-5"]["api"] == "messages"
     assert by_id["claude-opus-4.6"]["context_window"] == 200000
     _ = httpx
+
+
+async def test_copilot_models_falls_back_to_vscode_identity(home: Path):
+    """When the Copilot CLI identity is rejected, /models retries with the VS Code identity."""
+    import httpx
+
+    from salfa.providers import copilot
+
+    copilot.clear_token_cache()
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/copilot_internal/v2/token"):
+            return httpx.Response(200, json={"token": "cp-tok", "expires_at": 9999999999, "endpoints": {"api": "https://api.githubcopilot.com"}})
+        if url == "https://api.githubcopilot.com/models":
+            ident = request.headers.get("copilot-integration-id")
+            seen.append(ident or "")
+            if ident == "copilot-developer-cli":
+                return httpx.Response(403, json={"error": {"message": "integration not allowed"}})
+            assert ident == "vscode-chat"
+            return httpx.Response(200, json={"data": [{"id": "gpt-4o", "supported_endpoints": ["/chat/completions"]}]})
+        raise AssertionError(f"unexpected request: {url}")
+
+    try:
+        models = await copilot.copilot_models("ghu_tok", transport=httpx.MockTransport(handler))
+    finally:
+        copilot.clear_token_cache()
+    assert seen == ["copilot-developer-cli", "vscode-chat"]
+    assert models == [{"id": "gpt-4o", "api": "chat"}]
 
 
 async def test_copilot_auth_endpoints(home: Path):
