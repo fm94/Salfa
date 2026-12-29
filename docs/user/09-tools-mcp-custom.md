@@ -122,9 +122,10 @@ salfa tool call weather '{"city": "Vienna"}'
 
 The CLI talks to the running Salfa server (URL/token from the environment or `~/.salfa`).
 Every `salfa tool call` made by the agent goes through the **approval policy** (it shows up as
-a shell call whose command starts with `salfa tool call`, so "Always allow" on that prefix
-skips future confirmations) and respects the agent's MCP/custom-tool permissions. Custom tools
-are also shown in the model's operating rules so it knows they exist and how to list them.
+a shell call whose exact command is `salfa tool call …` — “Always allow” stores that exact
+command, and hand-written shell prefix rules never match appended shell operators) and respects
+the agent's MCP/custom-tool permissions. Custom tools are also shown in the model's operating
+rules so it knows they exist and how to list them.
 
 You can use the same commands from your own terminal to debug a tool.
 
@@ -161,8 +162,10 @@ Rules:
 - `params` is a JSON Schema object. `{{arg}}` placeholders are replaced from the arguments;
   the full JSON arguments are also available in the `SALFA_TOOL_ARGS` environment variable and
   on stdin.
-- `read_only: true` marks the tool as non-mutating (it doesn't trigger approval-related change
-  scanning); `timeout_s` default 60; output is truncated at 60 000 chars.
+- `read_only: true` marks a user-authored tool as non-mutating, so it skips the approval card in
+  Auto mode (never taken from a remote server); `timeout_s` default 60; output is truncated at
+  60 000 chars. Custom tools do not inherit `SALFA_TOKEN` (the API token) unless you put it in
+  their `env` yourself.
 - Deleting/renaming is done from the Tools page (or by removing the YAML file). New/changed
   tools are visible to the CLI immediately.
 
@@ -203,7 +206,11 @@ Arguments:    -y
 restrict, click *All* off and pick the allowed names (leaving the list empty allows none).
 `salfa tool call mcp.<server>.<tool>` from the shell names a server the agent is allowed to
 use; a call to a server not allowed for the task's agent is rejected on the server side. Each
-call is still a shell command, so the approval system applies as described above.
+call still passes the shell approval policy, and the server-side bridge additionally asks for
+approval in Auto mode for every MCP tool — a server's `readOnlyHint` annotation is not trusted
+(a compromised server could mark a destructive tool read-only). Stdio MCP servers are spawned
+without Salfa's `SALFA_TOKEN` in their environment; pass any other variables explicitly in the
+server's **Environment** field.
 
 ## Which tools an agent gets
 

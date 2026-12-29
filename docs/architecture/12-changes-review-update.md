@@ -43,7 +43,8 @@ immediately while pending (the Changes tab shows *Preparing change tracking…*)
   (`{rel: {hash, size, mtime_ns, ctime_ns}}`; legacy string-hash manifests are still read)
   plus copies of the files that are later needed for hunk context/restore. Walking skips
   `.git`, `node_modules`, caches etc. (dir names matched case-insensitively for Windows) and
-  binary/large files are not copied.
+  binary/large files are not copied. Symlinked files/directories are skipped (they could point
+  outside the workspace); the manifest lives `0600` inside the private `0700` home.
 - Failure to take a baseline is logged and recorded as `{kind: "none", root}` (the Changes tab
   then reports no changes).
 
@@ -202,10 +203,15 @@ Git path — never touches a dirty tree, never creates merge commits:
 Binary path (`apply_release_update`):
 
 1. `check_release_status(mode="binary", fetch=True)`; refuses on fetch failure / up to date /
-   missing platform asset.
+   missing platform asset / **missing checksum** (`reason="missing_checksum"` when the release
+   has neither `SHA256SUMS.txt` nor a GitHub API `digest: "sha256:…"` for the asset).
 2. Stream the asset into a staging file **next to the installed executable**
-   (`.<exe>.new-<ts>`, so the final `os.replace` is atomic on the same filesystem).
-3. Download `SHA256SUMS.txt` and verify the SHA-256 (mismatch → abort, nothing replaced).
+   (`.<exe>.new-<ts>`, so the final `os.replace` is atomic on the same filesystem); downloads
+   larger than `MAX_ASSET_BYTES` (512 MB) are refused.
+3. Verify the SHA-256 **fail-closed** (`_verify_asset_checksum`): fetch `SHA256SUMS.txt` and
+   find the asset entry, or fall back to the GitHub API asset digest; any mismatch, missing
+   file, fetch error or unlisted asset aborts and nothing is replaced (the hash is compared
+   with `secrets.compare_digest`).
 4. Replace the executable: `os.replace(staging, exe)`. If the OS refuses (Windows locks a
    running executable), rename the old file to `<exe>.old-<ts>` first, move the new one in,
    restore the backup if that fails; stale `.old-*` backups are pruned on the next update.
@@ -214,9 +220,12 @@ Binary path (`apply_release_update`):
 5. Return `before = __version__`, `after = latest_version`; the API restarts the server so the
    new binary serves the next request.
 
-Package path (`apply_package_update`): same download + SHA-256 verification in a temp dir,
-then `[sys.executable, "-m", "pip", "install", "-q", "--upgrade", <wheel>]` (step
+Package path (`apply_package_update`): same fail-closed download + SHA-256 verification in a
+temp dir, then `[sys.executable, "-m", "pip", "install", "-q", "--upgrade", <wheel>]` (step
 `pip install --upgrade <wheel>`), temp dir removed afterwards.
+
+The repository slug in `update.repository` is validated as `owner/name` before calling the
+GitHub API.
 
 ### Restart (`spawn_restart(home, host, port)`)
 

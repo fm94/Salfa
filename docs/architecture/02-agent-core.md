@@ -357,19 +357,23 @@ READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web
 def needs_approval(settings, mode, tool, args, *, read_only):
     if mode == "yolo": return False
     if tool in SAFE_TOOLS: return False
-    for rule in settings.approvals.rules:         # {"tool": "shell", "prefix": "npm test"} or {"tool": "write_file"}
+    for rule in settings.approvals.rules:         # {"tool": "write_file"} or {"tool": "shell", "prefix": ...}
         if rule_matches(rule, tool, args): return False
     if mode == "auto" and read_only: return False
     return True
 ```
 
 So: **Manual** (`ask`) asks for every write/edit/shell; **Auto** additionally lets
-read-only tools (`read_file`, `grep`, `glob`, `skill_view`, `web_search`, `web_extract`) through; **YOLO**
-never asks. Both web tools sit in `SAFE_TOOLS`, so they never trigger an approval card in any
-mode — and `GET /api/tools` reports them with `read_only: true` from `READ_ONLY_TOOLS`. `remember_rule_for` derives the
-“Always allow” rule: for `shell` it is `{tool: "shell", prefix: <the exact command>}`, for
-anything else `{tool: <name>}` (this is also how `salfa tool call …` gets whitelisted via its
-shell command prefix).
+built-in read-only tools (`read_file`, `grep`, `glob`, `skill_view`, `web_search`, `web_extract`)
+and user-authored custom tools marked `read_only: true` through; **YOLO** never asks. Both web
+tools sit in `SAFE_TOOLS`, so they never trigger an approval card in any mode — and
+`GET /api/tools` reports them with `read_only: true` from `READ_ONLY_TOOLS`. MCP tools are
+forced to `read_only=false` regardless of the server's `readOnlyHint`. `remember_rule_for`
+derives the “Always allow” rule: for `shell` it is
+`{tool: "shell", prefix: <the exact command>, exact: true}`, for anything else
+`{tool: <name>}`. Hand-written shell prefix rules remain possible in settings but never match
+commands that append shell control operators (`;`, `&`, `|`, `$`, `(`, `)`, `<`, `>`, backticks
+or newlines), so a rule for `npm test` cannot approve `npm test; evil`.
 
 ### Previews (`Runtime.build_preview`)
 

@@ -252,8 +252,17 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   paths with `_display_path` (never `path.relative_to(ctx.workdir)`, which raises for extra
   folders). `grep`/`glob` without `path` search every workspace folder. `Runtime.tool_context`
   fills `ToolContext.extra_roots` from `Runtime.workspace(task)`.
-- **Approval rule derivation**: “Always allow” on a shell tool records the exact command as a
-  prefix — tests expecting a second call to be auto-approved must send the same command text.
+- **Approval rule derivation**: “Always allow” on a shell tool records the exact command with
+  `exact: true` — tests expecting a second call to be auto-approved must send the same command
+  text. Hand-written prefix rules match extra arguments but reject appended shell control
+  operators; MCP server `readOnlyHint` annotations are never trusted for approval.
+- **Secret scoping**: `.env` values are resolved on demand (`resolve_secret`/`sm.env()`) and are
+  not copied into `os.environ`; custom tools and MCP stdio servers do not inherit `SALFA_TOKEN`
+  (the shell tool still gets it for the CLI bridge).
+- **Security tests**: `backend/tests/test_security.py` covers approval-prefix bypasses,
+  traversal-safe custom-tool/agent stores, grep symlink filtering, token isolation and POSIX
+  permissions; `test_api.py` covers Host/DNS-rebinding token injection, CORS, security headers
+  and WebSocket Origin/subprotocol auth; `test_update.py` covers fail-closed checksums.
 - **SQLite + `asyncio.to_thread`**: never hold the DB lock across awaits; all DB calls are
   short synchronous functions.
 - **Windows**: shell tool runs PowerShell (`powershell -NoProfile -NonInteractive -Command`);
@@ -310,11 +319,12 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     and `[sys.executable, "-m", "salfa.web_worker"]` otherwise.
   - `update.py::is_frozen()` switches self-update to the **GitHub Releases** path
     (`check_release_status` / `apply_release_update`: download the platform asset, verify
-    SHA256SUMS.txt, replace the executable in place, restart with `SALFA_RESTART_DELAY`);
-    `cli doctor` prints a `binary:` line instead of `python:`. A non-git pip install uses
-    `apply_package_update` (pip upgrade of the release wheel). The Electron shell sets
-    `SALFA_DESKTOP=1`: the API installs the update but does not kill the backend; the user
-    restarts the app. Details in
+    SHA256SUMS.txt fail-closed or the GitHub asset digest, replace the executable in place,
+    restart with `SALFA_RESTART_DELAY`); `cli doctor` prints a `binary:` line instead of
+    `python:`. A non-git pip install uses `apply_package_update` (pip upgrade of the release
+    wheel). The Electron shell sets `SALFA_DESKTOP=1`: the API installs the update but does
+    not kill the backend; the user restarts the app, and the CLI banner hides the token so
+    desktop logs never contain it. Details in
     [12-changes-review-update.md](12-changes-review-update.md#3-self-update-updatepy).
   - Covered by `backend/tests/test_distribution.py` and `backend/tests/test_update.py` (shim
     content in both modes, hidden command, stdin/stdout worker protocol, release status/apply,
@@ -324,9 +334,13 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     127.0.0.1 --port <p> --no-open` with `SALFA_NO_OPEN=1` + `SALFA_DESKTOP=1` (dev:
     `SALFA_BIN` or `../dist-bin/salfa`), waits for `/api/health` (45 s), opens a
     `BrowserWindow` on `http://127.0.0.1:<p>/` (the server injects the local token), external
-    links open in the system browser, single-instance lock, logs to
-    `<userData>/logs/server.log`. Quitting kills the whole backend process tree (`taskkill
-    /T /F` on Windows, process-group SIGTERM on POSIX).
+    links open in the system browser via an `http/https/mailto` allowlist, navigation and
+    window-open targets are checked by exact URL origin (`will-navigate`, `will-redirect`,
+    `setWindowOpenHandler`), `webviewTag` and insecure content are disabled, all renderer
+    permissions except clipboard writes are denied, single-instance lock, logs to
+    `<userData>/logs/server.log` (`0600` in a `0700` dir, token no longer printed). Quitting
+    kills the whole backend process tree (`taskkill /T /F` on Windows, process-group SIGTERM on
+    POSIX).
   - `package.json` + `build/` icons drive electron-builder: Windows NSIS (`Salfa-Setup-<v>.exe`,
     Start menu + desktop shortcut, per-user), macOS arm64 dmg/zip (`Salfa-<v>-arm64.dmg`),
     Linux AppImage + deb (`Salfa-<v>-x86_64.AppImage`, `Salfa-<v>-amd64.deb` with a desktop
@@ -340,14 +354,20 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     `desktop/package.json` + lockfile together with the other version sources. The CLI and
     the browser UI are unchanged and share `~/.salfa` with the desktop app.
 - **Installers** — `scripts/install-release.sh` (POSIX `sh`, detects linux/macos × x86_64/arm64,
-  downloads `releases/latest/download/salfa-<os>-<arch>`, verifies `SHA256SUMS.txt`, installs
-  to `~/.local/bin/salfa`, clears the macOS quarantine flag), `scripts/install-release.ps1`
-  (Windows: `%LOCALAPPDATA%\Programs\Salfa\salfa.exe`, adds to the user PATH, verifies the
-  checksum, sets TLS 1.2 for Windows PowerShell 5.1) and `scripts/install-release.cmd` — a
-  double-click wrapper that fetches/runs `install.ps1` with `-ExecutionPolicy Bypass`, so a
-  downloaded unsigned script is never blocked by PowerShell ("not digitally signed"). The
-  release job attaches them as `install.sh` / `install.ps1` / `install.cmd`. Both installers accept
-  `SALFA_DOWNLOAD_BASE` (mirror / self-test) and the Unix one `SALFA_BIN_DIR`.
+  downloads `releases/latest/download/salfa-<os>-<arch>`, downloads `SHA256SUMS.txt` and fails
+  closed unless the asset is listed and its SHA-256 verifies, installs to
+  `~/.local/bin/salfa`, clears the macOS quarantine flag), `scripts/install-release.ps1`
+  (Windows: `%LOCALAPPDATA%\Programs\Salfa\salfa.exe`, adds to the user PATH, downloads and
+  requires `SHA256SUMS.txt` with a matching SHA-256, sets TLS 1.2 for Windows PowerShell 5.1)
+  and `scripts/install-release.cmd` — a double-click wrapper that fetches/runs `install.ps1`
+  with `-ExecutionPolicy Bypass`, so a downloaded unsigned script is never blocked by
+  PowerShell ("not digitally signed"). The release job attaches them as `install.sh` /
+  `install.ps1` / `install.cmd`. Both installers accept `SALFA_DOWNLOAD_BASE` (mirror /
+  self-test) and the Unix one `SALFA_BIN_DIR`.
+- **GitHub Actions permissions** — both workflows declare top-level `permissions: contents:
+  read` and check out with `persist-credentials: false`; only the `release` job in
+  `release.yml` gets `contents: write` for publishing. Build jobs therefore cannot push or
+  create tags even if a dependency's install script is malicious.
 - **GitHub Release** — `release` job downloads all artifacts, stages the installers, writes
   `SHA256SUMS.txt` (`sha256sum *`), then `gh release create <tag> artifacts/* --generate-notes`
   (or `gh release upload --clobber` when the release already exists — re-runs are idempotent).

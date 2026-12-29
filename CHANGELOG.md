@@ -48,6 +48,59 @@ for prereleases. The version has a single source of truth — `__version__` in
   Windows no longer waits on dynamic-import/code-split latency. Changes and Review Refresh
   buttons now force a fresh backend scan.
 
+### Security
+
+- **Local API hardening (DNS rebinding, CORS, headers)**: the local token is now injected into
+  `index.html` only when the TCP peer **and** the `Host` header are both loopback, closing the
+  DNS-rebinding path where a malicious site resolved to 127.0.0.1 received the token. The
+  injected script uses a per-response CSP nonce; every response carries `X-Content-Type-Options:
+  nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` and a
+  restrictive CSP. CORS is limited to loopback origins (Vite/localhost; optional exact
+  `SALFA_CORS_ORIGINS`, never `*`) with a limited method/header set.
+- **Token transport**: REST accepts the token only via `x-salfa-token` or `Authorization:
+  Bearer` (query-string tokens rejected); the browser WebSocket authenticates with
+  `Sec-WebSocket-Protocol: salfa, <token>` so the token stays out of URLs/logs (query/header
+  kept for non-browser clients), and WebSocket `Origin` headers are validated against the Host
+  (loopback requires loopback origin). Desktop logs no longer receive the token banner when
+  `SALFA_DESKTOP=1` (or `SALFA_HIDE_TOKEN=1`).
+- **Fail-closed updates and installers**: self-update and `install.sh`/`install.ps1` previously
+  skipped verification when `SHA256SUMS.txt` was missing, unreachable or lacked the asset. They
+  now refuse to install unless an expected SHA-256 matches (constant-time compare), with the
+  GitHub API asset `digest` accepted as a self-update fallback; downloads are capped at 512 MB
+  and the update repository slug is validated.
+- **Skill installation**: zip imports reject path traversal, symlinks, encrypted entries and
+  oversized archives (1000 entries / 50 MB expanded) and extract with an explicit byte cap;
+  folder/tree imports ignore and re-check symlinks (no more local file reads through a
+  symlinked reference) and cap skill size; git imports accept only remote `http(s)://`,
+  `ssh://`, `git://` and `git@host:repo` URLs (option injection, `ext::`/`file::` helpers and
+  local paths rejected) and clone with protocol helpers disabled and prompts disabled.
+- **Approval bypasses**: “Always allow” shell rules are now exact-command matches
+  (`exact: true`), and hand-written shell prefix rules no longer match commands that append
+  shell control/expansion operators (`;`, `&&`, `|`, redirections, `$()`, backticks, newlines).
+  MCP server `readOnlyHint` annotations are ignored for approval (MCP tools always ask in Auto
+  mode, including through the CLI bridge). The settings UI preserves and displays the exact flag.
+- **Path and symlink safety**: agent and custom-tool stores validate ids/names and refuse
+  traversal when reading/saving/deleting; `grep`/`glob` and change snapshots skip symlinked
+  files/dirs that could point outside the workspace (a symlink can no longer copy a local file
+  into the snapshot store or leak it through diffs).
+- **Secret scoping and permissions**: `.env` secrets are resolved on demand instead of being
+  copied into `os.environ`, and custom tools/MCP stdio servers no longer inherit
+  `SALFA_TOKEN`; the Salfa home and subdirectories are `0700` on POSIX and `.env`, `token` and
+  `state.db` are `0600`. `.env` is also re-chmodded on load.
+- **Desktop shell**: navigation and `window.open` use exact URL-origin checks (instead of
+  `startsWith`, which accepted `http://127.0.0.1:<port>@evil.example`), redirects are guarded,
+  `shell.openExternal` allows only `http`/`https`/`mailto`, `webviewTag`/insecure content are
+  disabled, all permissions except clipboard writes are denied, and log files are `0600` in a
+  `0700` directory.
+- **CI/CD**: `ci.yml` and `release.yml` use top-level `permissions: contents: read`,
+  `persist-credentials: false` on every checkout, and grant `contents: write` only to the
+  publishing `release` job.
+- **Dependency audit**: `npm audit --omit=dev` for the frontend/desktop is clean, `npm audit`
+  for the frontend is clean, and `pip-audit` on the backend environment reports no known
+  vulnerabilities. `desktop/` still carries dev-only `electron-builder` tool-chain advisories
+  (`tar` added to the lockfile by `npm audit fix`); they are not shipped in the app and require
+  an upstream electron-builder release.
+
 ### Fixed
 
 - **Windows/work-PC TLS error when adding or testing providers** (`Could not reach Command

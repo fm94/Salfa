@@ -128,17 +128,19 @@ When an action needs permission an **approval card** appears in the chat and the
 (`awaiting approval`):
 
 - **Allow** — allow this one call;
-- **Always allow** — remember it: for `shell` it remembers the exact command as a prefix rule;
-  for other tools it allows that tool from then on. Rules live in Settings → Approvals and can
-  be removed there;
+- **Always allow** — remember it: for `shell` it remembers the **exact command** (not a
+  widening prefix); for other tools it allows that tool from then on. Rules live in
+  Settings → Approvals and can be removed there;
 - **Deny…** — deny the action, optionally with a reason the model will see (it then adjusts
   its approach or asks you).
 
 Read-only tools (`read_file`, `skill_view`, `web_search`, `web_extract`) and `ask_user` /
-`memory` never ask. In **Manual**
-mode `write_file`, `edit_file`, `shell` and the `salfa` CLI bridge ask; in **Auto** mode only
-mutating tools do; in **YOLO** nothing asks (only the same always-safe tools are auto-allowed
-otherwise).
+`memory` never ask. In **Manual** mode `write_file`, `edit_file`, `shell`,
+MCP tools and custom tools ask; in **Auto** mode built-in read-only tools and custom tools
+you marked `read_only: true` run freely, while shell commands, file writes and all MCP tools
+ask (a server's `readOnlyHint` annotation is never trusted); in **YOLO** nothing asks.
+Hand-written shell prefix rules never approve commands that append shell operators
+(`;`, `&&`, `|`, redirections, `$()`…).
 
 ### Questions
 

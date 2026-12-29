@@ -101,8 +101,12 @@ storage; captures are deleted with their task.
 - Explains the three modes (Manual: every side-effect action asks; Auto: reads run freely,
   edits/commands/mutating tools ask; YOLO: everything auto-approved).
 - **Allow rules** — the persistent “Always allow” rules shared by all tasks: a rule with only
-  a tool name auto-approves that tool; a `shell` rule with a prefix auto-approves commands
-  that start with that text. Rules can be added (tool [+ prefix]) and removed here.
+  a tool name auto-approves that tool; a `shell` rule with a prefix auto-approves identical
+  commands and those with extra arguments, but never commands that append shell control
+  operators (`;`, `&&`, `|`, redirections, `$()`…). Rules remembered by “Always allow” are
+  marked **exact** and match only the same command text. Rules can be added (tool [+ prefix])
+  and removed here. MCP tools never become read-only through server annotations; custom tools
+  marked `read_only: true` do skip approval in Auto mode.
 
 ## Context & learning
 
@@ -197,7 +201,9 @@ compaction summary and error/retry cards are visible in every mode.
   and switches back).
 - **Host / Port** (`server.host`, `server.port`, defaults `127.0.0.1:8788`) — where `salfa
   serve` listens when started without `--host/--port` (a setting of the default server). Use
-  `0.0.0.0` to reach it from other devices (clients sign in with the token). Takes effect on
+  `0.0.0.0` to reach it from other devices (clients sign in with the token). The server is
+  plain HTTP: bind it to a trusted network only or put a TLS reverse proxy in front of it;
+  anyone with the token can read files and run commands on the host. Takes effect on
   the next server start.
 - **This connection** card — connection status, default server name (local/remote), backend
   URL, Salfa home, platform, token file and the *Disconnect / connect to another backend*

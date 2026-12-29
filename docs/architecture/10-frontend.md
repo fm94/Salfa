@@ -90,7 +90,8 @@ main.tsx → <App/> → store.boot()
           (POST /api/auth/verify) → connectTo() stores them → loadEverything().
   loadEverything(): Promise.all([GET /api/meta, /api/settings, /api/agents, /api/tasks]) in parallel;
           restores the active task from localStorage 'salfa.activeTask' if it still exists.
-  ws.connect(url + '?token=…'): onopen → wsOpen=true; onmessage → store.handleEvent(ev);
+  ws.connect(url): offers subprotocols ['salfa', token] (falls back to ?token= if the browser
+          rejects the token grammar): onopen → wsOpen=true; onmessage → store.handleEvent(ev);
           onclose → reconnect timer (exponential backoff up to ~10 s); first message after a
           reconnect is the synthetic {type:'__reconnected'} → store refreshes tasks/details.
 ```
@@ -468,7 +469,7 @@ patches the draft through `updateNode` (empty label deletes the key) and can han
 - Component file names PascalCase, hooks `useX.ts`, helpers in `lib/`.
 
 - **Documentation pages** — simple `PageHeader` + cards, no routing library (App state selects pages). Settings is split into sectioned sub-navigation; the Update section lives in `pages/settings/UpdateSection.tsx` and switches between git checkout and GitHub Releases views based on `status.mode`.
-- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears; external links open in the system browser and quitting kills the backend process tree. No frontend code changes are needed for the desktop app.
+- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears. Navigation and `window.open` are guarded by exact URL-origin comparison (`will-navigate`, `will-redirect`, `setWindowOpenHandler`); only `http:`/`https:`/`mailto:` targets reach `shell.openExternal`, `webviewTag`/insecure content are off, and non-clipboard permissions are denied. Logs (`<userData>/logs/server.log`) are `0600` in a `0700` folder and the backend hides the token banner when `SALFA_DESKTOP=1`. Quitting kills the backend process tree. No frontend code changes are needed for the desktop app.
 
 ### Changes tab (`tabs/ChangesTab.tsx`)
 

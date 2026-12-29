@@ -30,8 +30,10 @@ flowchart LR
   `package-lock.json` files.
 - **Trigger** — pushing a tag **`v<version>`** (e.g. `v0.1.0`) runs
   [`.github/workflows/release.yml`](../.github/workflows/release.yml). Nothing is published
-  from ordinary `main` pushes. The workflow uses the built-in `GITHUB_TOKEN`
-  (`permissions: contents: write`) — **no repository secrets are needed** for a public repo.
+  from ordinary `main` pushes. Workflows run with least privilege: top-level
+  `permissions: contents: read`, `persist-credentials: false` on every checkout, and only the
+  `release` job gets `contents: write` for `gh release`. No repository secrets are needed for
+  a public repo.
 - **What gets built**
   | Asset | How | Notes |
   | --- | --- | --- |
@@ -44,7 +46,7 @@ flowchart LR
   | `salfa-<version>-py3-none-any.whl` | `python -m build backend` | pure-Python wheel, **web UI + builtin skills bundled**; `pip install` works anywhere with Python ≥ 3.11 |
   | `salfa-<version>.tar.gz` | sdist | source distribution |
   | `install.sh`, `install.ps1`, `install.cmd` | copies of `scripts/install-release.{sh,ps1,cmd}` | one-line installers that download the right binary from this release (`install.cmd` runs `install.ps1` with `-ExecutionPolicy Bypass`, so downloaded scripts are not blocked) |
-  | `SHA256SUMS.txt` | `sha256sum` of every asset | verified by the installers |
+  | `SHA256SUMS.txt` | `sha256sum` of every asset | required by the installers and self-update (fail-closed; GitHub API asset digests also accepted by self-update) |
 - **Asset names are versionless on purpose** — `releases/latest/download/salfa-linux-x86_64`
   always points at the newest stable release, which is what `install.sh`, `install.ps1` and
   the README one-liners use. Prereleases (`-rc`, `-beta`) are marked *pre-release* and are not

@@ -12,7 +12,7 @@ flowchart LR
         CLI["salfa CLI<br/>tool · skill · learn"]
     end
     GUI -->|"/api/* + token"| API["FastAPI api.py<br/>REST handlers"]
-    GUI <-->|"/ws?token="| WS["app.py WebSocket"]
+    GUI <-->|"/ws (token via subprotocol)"| WS["app.py WebSocket"]
     CLI -->|HTTP + token| API
     API --> RT["Runtime"]
     RT --> BUS["EventBus"]
@@ -29,10 +29,12 @@ flowchart LR
 `build_runtime`:
 
 1. resolves `SALFA_HOME` (`--home` > `SALFA_HOME` > `~/.salfa`), `Paths.from_env().ensure()`
-   (creates `agents/ tools/ skills/ memory/ snapshots/ bin/ logs/`);
-2. builds `SettingsManager(paths)` and `load()`s `config.yaml` + `.env`; obtains the token
-   (`settings.token()` — reads `<home>/token` or creates a random 32-byte hex token);
-3. opens `Database(paths.db)` (creates/migrates tables);
+   (creates `agents/ tools/ skills/ memory/ snapshots/ bin/ logs/` with mode `0700` on POSIX);
+2. builds `SettingsManager(paths)` and `load()`s `config.yaml` + `.env`; secrets from `.env`
+   are resolved on demand and are **not** copied into `os.environ`; obtains the token
+   (`settings.token()` — reads `<home>/token` or creates a random 32-byte URL-safe token with
+   mode `0600`);
+3. opens `Database(paths.db)` (creates/migrates tables, mode `0600`);
 4. builds `Runtime(paths, sm, db, server_url, token)`:
    - constructs stores: `AgentStore`, `MemoryStore` (with limits from settings), `SkillStore`,
      `WorkflowStore`, `ChangeTracker`, `ReviewService`, `McpManager`, `CustomToolStore`,
@@ -48,21 +50,37 @@ flowchart LR
 router, registers SIGTERM/startup/shutdown hooks (`await rt.shutdown()` stops all sessions and
 background tasks), and mounts the WebSocket + SPA routes.
 
-## 2. Authentication
+## 2. Authentication and transport security
 
-- **Token**: `rt.token` (the value in `<home>/token`, printed in the banner).
+- **Token**: `rt.token` (the value in `<home>/token`, mode `0600`). `salfa serve` prints it in
+  the banner except when `SALFA_DESKTOP=1` or `SALFA_HIDE_TOKEN=1`, so the Electron log never
+  contains it.
 - **REST**: every route except `GET /api/health` uses `Depends(require_auth)` →
-  `extract_token(request)` reads `x-salfa-token` header, `Authorization: Bearer …`, or
-  `?token=`; compared with `secrets.compare_digest`. Failure → `401 {"detail": "Unauthorized —
-  a valid Salfa token is required."}`. `GET /api/auth/verify` exists for the SPA to test a
-  token.
-- **WebSocket**: `/ws` checks `?token=` (or `x-salfa-token` header) before accepting; wrong
-  token → connection closed.
-- **Local convenience**: when `index.html` is served to a loopback client
-  (`127.0.0.1`, `::1`, `localhost`, `testclient`), the app injects
-  `<script>window.__SALFA_TOKEN__="…"</script>` into `<head>`; remote clients get the plain
-  HTML and the SPA's connect screen asks for the token (stored in `localStorage`).
-- CORS is not opened (same-origin SPA; the Vite dev server proxies `/api` and `/ws`).
+  `extract_token(request)` reads the `x-salfa-token` header or `Authorization: Bearer …`
+  **only** (query-string tokens are rejected so they cannot leak through history/proxy logs);
+  compared with `secrets.compare_digest`. Failure → `401 {"detail": "Unauthorized — a valid
+  Salfa token is required."}`. `GET /api/auth/verify` exists for the SPA to test a token.
+- **WebSocket**: `/ws` accepts the token from `Sec-WebSocket-Protocol: salfa, <token>` (the
+  browser UI; server selects `salfa`), or for non-browser clients `x-salfa-token` /
+  `?token=`. Browser `Origin` is validated: a loopback Host requires a loopback Origin, a
+  remote Host must match the Origin's host:port. Wrong token → close 4401; bad Origin →
+  close 4403.
+- **Local convenience**: when `index.html` is requested by a loopback **peer and** with a
+  loopback `Host` header (`127.0.0.1`, `::1`, `localhost`), the app injects
+  `<script nonce="…">window.__SALFA_TOKEN__="…"</script>` into `<head>` and allows exactly
+  that nonce via CSP. Requiring a loopback Host closes the DNS-rebinding hole where a
+  malicious origin resolves to 127.0.0.1. Remote clients (and reverse-proxied public Hosts)
+  get the plain HTML and the SPA's connect screen asks for the token (stored in
+  `localStorage`; `#token=…` is also accepted once and stripped from the URL).
+- **CORS**: restricted to loopback origins (`http(s)://localhost[:port]`,
+  `127.0.0.1[:port]`, `[::1][:port]`, e.g. the Vite dev server) and optional exact origins in
+  `SALFA_CORS_ORIGINS` (comma-separated, `*` is ignored); methods/headers are limited to the
+  API's needs and credentials are off. The SPA served by the backend is same-origin.
+- **Security headers** on every HTTP response: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and a CSP
+  (`script-src 'self'` plus the per-page token nonce, `style-src 'self' 'unsafe-inline'`,
+  images/media from self/data/blob/http(s), `connect-src 'self' ws: wss: http: https:`,
+  `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
 
 ## 3. REST API reference
 
@@ -214,7 +232,8 @@ projection. Clients ignore the omitted fields (the SPA `Task` type marks them op
 
 ### WS protocol (`app.py`)
 
-- `ws://host:port/ws?token=<token>` → after auth: `queue = rt.events.subscribe()`.
+- `ws://host:port/ws` (token via `Sec-WebSocket-Protocol: salfa, <token>`, `x-salfa-token`, or
+  `?token=` for non-browser clients) → after Origin + token checks: `queue = rt.events.subscribe()`.
 - Loop: wait for an envelope from the queue with a 15 s timeout; on timeout send
   `{"type": "heartbeat", "ts": …}`; otherwise `send_json(envelope)`. On disconnect:
   `unsubscribe`. Slow clients simply lose events from their bounded queue; the SPA then shows

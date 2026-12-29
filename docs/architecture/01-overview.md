@@ -120,7 +120,7 @@ desktop/                       Electron shell (main.js) + electron-builder confi
   - SQLite calls are synchronous and quick; they run on the loop (one writer, no contention).
   - Small background tasks: title generation, reflection, self-update — tracked in
     `Runtime._bg` / `_reflections`, cancelled on shutdown.
-- **Browser**: one SPA; one WebSocket per tab (`/ws?token=…`). Multiple tabs/devices can
+- **Browser**: one SPA; one WebSocket per tab (`/ws`, token sent via WebSocket subprotocol). Multiple tabs/devices can
   connect; each gets every event (fan-out). Reconnecting triggers a REST resync.
 - **CLI**: `salfa serve` starts the backend; `salfa tool …` / `salfa skill …` run as separate
   short-lived processes (the agent's shell uses `salfa tool …`, which talks HTTP to the
@@ -194,12 +194,14 @@ from the task's `last_usage`/`context_snapshot`.
 
 ## End-to-end flow: GUI startup
 
-1. `GET /` → FastAPI serves `frontend/dist/index.html`; for **loopback** requests it injects
-   `window.__SALFA_TOKEN__` (so local use needs no sign-in); remote requests get the plain page
-   and the SPA shows a token sign-in screen (token also accepted as `#token=…` in the URL or
-   pasted by the user; stored in `localStorage`).
+1. `GET /` → FastAPI serves `frontend/dist/index.html`; for **loopback** peers with a
+   **loopback Host header** it injects a CSP-nonce'd `window.__SALFA_TOKEN__` script (so local
+   use needs no sign-in); remote requests and non-loopback Hosts get the plain page and the SPA
+   shows a token sign-in screen (token also accepted as `#token=…` in the URL or pasted by the
+   user; stored in `localStorage`).
 2. SPA boots (`main.tsx`): `configureApi(token)` → `GET /api/meta`, `/api/settings`,
-   `/api/agents`, `/api/tasks`, `/api/workflows` …; opens `/ws?token=…`.
+   `/api/agents`, `/api/tasks`, `/api/workflows` …; opens `/ws` with `Sec-WebSocket-Protocol:
+   salfa, <token>` (query-token fallback for tokens browsers reject as subprotocol).
 3. Events received over WS are reduced into the zustand store; opening a task fetches
    `GET /api/tasks/{id}` (task + messages + pending approvals/questions + live stream snapshot).
 4. Every user action is a REST call; its effects come back as events (plus the HTTP response
@@ -222,7 +224,10 @@ from the task's `last_usage`/`context_snapshot`.
   tools, workflows, config) is a file; anything transactional (tasks, messages, approvals,
   learnings, usage) is in SQLite.
 - **Secret handling** — provider keys live only in `.env` (`SALFA_<PID>_API_KEY`), referenced
-  from `config.yaml` as `${…}`; the API never returns them (only `api_key_set`).
+  from `config.yaml` as `${…}`; the API never returns them (only `api_key_set`). `.env` and
+  `token`/`state.db` are `0600` inside a `0700` home directory, and `.env` values are resolved
+  on demand rather than copied into `os.environ`, so spawned processes do not inherit every
+  configured key by accident.
 - **Everything testable** — provider clients accept an httpx transport; the mock provider has
   deterministic directives; the e2e suite boots its own backend on an isolated `SALFA_HOME`.
 

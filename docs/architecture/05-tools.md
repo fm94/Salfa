@@ -151,7 +151,10 @@ Two companion modules keep the executor lean:
   `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`, `NO_COLOR=1` — the same set mini-swe-agent ships
   so a pager or credential prompt never hangs a command) + `SALFA_HOME`, `SALFA_TASK_ID`,
   `SALFA_WORKDIR`, `SALFA_SERVER_URL`, `SALFA_TOKEN` (when known) and `PATH` prefixed with
-  `<home>/bin` (contains the `salfa` CLI shim).
+  `<home>/bin` (contains the `salfa` CLI shim). Secrets read from `<home>/.env` are **not**
+  exported into `os.environ`, so only variables actually present in the server's environment
+  are inherited; `SALFA_TOKEN` is injected for `shell` alone because the `salfa` CLI bridge
+  needs it (custom tools and MCP servers get the inherited environment minus `SALFA_TOKEN`).
 - Result: `exit_code: N\n` followed by `stdout` + `stderr` (or `(no output)`), capped **head +
   tail** by `limit_output` with the default 30 000-char budget (`agent.shell.max_output_chars`)
   — the overflow is spilled to `<home>/cache/tool-output/<task_id>/shell-*.txt` and named in
@@ -220,7 +223,8 @@ Two companion modules keep the executor lean:
   `case_sensitive` (default true), `limit` (default 100, max 500).
 - Walks the tree with `os.walk`, skipping `SEARCH_SKIP_DIRS` (`.git`, `.hg`, `.svn`,
   `node_modules`, `.venv`, `venv`, `__pycache__`, `target`, `dist`, `build`, `.next`,
-  `coverage`, …) and symlinked dirs, files > 2 MiB, binary files (NUL byte sniff) and more than
+  `coverage`, …) and symlinked dirs **and symlinked files** (a symlink inside the workspace
+  cannot expose files outside it), files > 2 MiB, binary files (NUL byte sniff) and more than
   20 000 files. Results are formatted grouped per file in OpenCode style:
   `Found N matches` / `<rel>:` / `  Line L: <preview>` (previews clipped around the match at
   2 000 chars), with `(Results are truncated: …)` and `meta.truncated` when `limit` is hit.
@@ -390,12 +394,20 @@ READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}  # au
 needs_approval(settings, mode, tool, args, read_only=…)
     mode == "yolo" → False
     tool in SAFE_TOOLS → False
-    any rule matches ({"tool"} or {"tool": "shell", "prefix": "npm test"}) → False
+    any rule matches ({"tool"}, {"tool": "shell", "prefix": "npm test"},
+                      or {"tool": "shell", "prefix": <cmd>, "exact": true}) → False
     mode == "auto" and read_only → False
     → True
-remember_rule_for(tool, args): shell → {tool:"shell", prefix: command}; else {tool: name}
+remember_rule_for(tool, args): shell → {tool:"shell", prefix: command, exact: true}; else {tool: name}
 add_rule(sm, rule): dedupe-append to settings.approvals.rules and persist config.yaml
 ```
+
+Shell prefix rules are checked strictly: `exact` (what “Always allow” stores) matches only the
+same command text; a hand-written prefix matches an identical command or one with extra
+arguments, but never when the suffix contains shell control/expansion characters
+(`;`, `&`, `|`, `$`, `(`, `)`, `<`, `>`, backticks, newlines). `read_only=true` is trusted only for built-in read-only tools
+and user-authored custom tools; **MCP `readOnlyHint` annotations are ignored** and MCP calls
+always require approval in Auto mode.
 
 `Runtime.build_preview(task, name, args)` produces the human preview shown on the approval
 card (`preview` JSON stored on the approval row): for `shell` the command; for `write_file`
@@ -416,7 +428,8 @@ Custom tools and MCP tools are **not** in the schema list. Instead `Runtime` bui
 
 - `Runtime.extra_tools(agent=None)` → list of `{name, description, origin: "custom"|"mcp",
   server?, read_only}` filtered by the agent's `custom_tools` / `mcp_servers` permissions
-  (`all` or lists);
+  (`all` or lists); MCP tools are always reported non-read-only (server annotations are not
+  trusted for approval);
 - `Runtime.tool_catalog(agent=None)` → the richer catalog for the GUI (builtin list + custom +
   MCP with schemas and connection state);
 - `Runtime.call_extra_tool(name, args, agent=None)` → executes a custom or MCP tool, enforcing
@@ -444,7 +457,9 @@ to `http://127.0.0.1:<port>` + `<home>/token`; `salfa skill …` commands work d
 `<home>/skills` without the server.
 
 Because the agent calls `salfa tool …` through `shell`, each call passes the approval policy
-as a shell command — “Always allow” on the `salfa tool call` prefix is a normal shell rule.
+as a shell command — “Always allow” on `salfa tool call …` stores that exact shell command; the
+server-side bridge then applies the tool's own approval rule (custom tools declared
+`read_only: true` in the user's YAML pass, MCP tools always ask).
 
 HTTP endpoints backing this: `GET /api/tools` (custom tools list + builtins),
 `GET /api/tools/catalog?task_id=` (builtins + custom + MCP tools with schemas and permission
@@ -459,7 +474,7 @@ Files: `<home>/tools/*.yaml`. `CustomToolStore` loads and validates them:
 ```yaml
 name: word_count                       # ^[a-z0-9][a-z0-9_]{0,47}$, not reserved, not mcp*
 description: Count lines and words in a text file     # required (shown by `salfa tool list`)
-read_only: true                        # informational; default false
+read_only: true                        # user-authored config: non-mutating, skips approval in Auto mode (default false)
 argv: ["wc", "-l", "-w", "{{path}}"]   # OR command: "wc -l -w {{path}}"  (shell string)
 params:                                # JSON Schema object (default {"type":"object","properties":{}})
   type: object

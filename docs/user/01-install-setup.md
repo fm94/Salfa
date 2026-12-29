@@ -156,10 +156,12 @@ Start with `--host 0.0.0.0`. The GUI served on a **non-local** hostname shows a 
 asking for the token (printed in the banner and stored in `~/.salfa/token`). Paste it — the
 browser remembers it. On localhost the token is injected automatically.
 
-> **Security:** the token is the only thing protecting the API. Anyone with it can run shell
-> commands in your projects. Only expose the server on networks you trust; if the token ever
-> leaks, delete `~/.salfa/token` and restart Salfa to generate a new one (all browsers will
-> ask for it again).
+> **Security:** the token is the only thing protecting the API. Anyone with it can read files
+> and run shell commands on the backend host. Only expose the server on networks you trust
+> (the API is plain HTTP — use a VPN or a TLS reverse proxy for anything else); the token is
+> stored in `~/.salfa/token` (`0600`, inside a private `0700` home) and is never printed to the
+> desktop app's log. If the token ever leaks, delete `~/.salfa/token` and restart Salfa to
+> generate a new one (all browsers will ask for it again).
 
 ### Multiple servers (local + remote backends)
 
@@ -195,8 +197,10 @@ from this machine (Salfa's API allows cross-origin requests by default).
    **Discover models** to list what the provider offers and add the ones you need.
    (Copilot skips this: connecting imports the available models automatically.)
 
-Keys are stored in `~/.salfa/.env` (never in `config.yaml` and never sent back to the GUI).
-If you prefer, you can also set a key in advance as an environment variable and reference it
+Keys are stored in `~/.salfa/.env` (`0600`, never in `config.yaml` and never sent back to the
+GUI). They are resolved on demand for provider calls and are not exported into the environment
+of every child process (shell/MCP/custom tools); export a key in the environment yourself if a
+tool needs it. If you prefer, you can also set a key in advance as an environment variable and reference it
 as `${MY_VAR}`.
 
 ### GitHub Copilot

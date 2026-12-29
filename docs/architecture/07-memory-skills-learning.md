@@ -118,12 +118,20 @@ metadata`; `files()` lists linked files relative to the skill folder. `parse_fro
   replacement in the body, fails on missing/ambiguous text), `delete(name)` — **only non-builtin**
   skills (`_require_user_skill` raises `SkillError("built-in skills are read-only")`).
 - `install(source_type, value, origin="installed")`:
-  - `path` — a folder: `_install_from_tree` walks it, every directory containing a `SKILL.md`
-    is copied into `<home>/skills/…` (preserving the folder name / category structure);
-  - `zip` — extracted to a temp dir first, then the same walk;
-  - `git` — `git clone --depth 1 <url>` into a temp dir, then the walk.
+  - `path` — a folder: `_install_from_tree` walks it, every directory containing a regular
+    (non-symlink) `SKILL.md` is copied into `<home>/skills/…`; symlinks anywhere in the source
+    tree are skipped/refused, the copied tree is re-checked for symlinks, and a skill folder is
+    capped at 50 MB;
+  - `zip` — validated member-by-member before bounded extraction (path traversal/backslash/
+    drive/absolute paths rejected, symlink and encrypted entries rejected, max 1000 entries and
+    50 MB expanded), then the same walk;
+  - `git` — only remote URLs (`https?://`, `ssh://`, `git://`, `git@host:repo`); option-like
+    values, `ext::`/`file::` transport helpers and local paths are rejected; runs
+    `git clone --depth 1 --no-tags -- <url>` with `protocol.ext.allow=never`,
+    `protocol.file.allow=never` and `GIT_TERMINAL_PROMPT=0`, then the same walk.
   Conflicts are refused or overwritten by policy in `_install_from_tree`; returns the
-  installed skill names.
+  installed skill names. Skill discovery/view also refuses symlinked `SKILL.md` or support
+  files that resolve outside the skill/home directory.
 - The store reads the filesystem on demand — hand-editing a `SKILL.md` is visible immediately
   (and in the next prompt epoch).
 

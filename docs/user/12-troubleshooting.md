@@ -47,9 +47,7 @@ database, config, frontend build, token and reports readable answers.
   repository can be changed in Settings → Update (`update.repository`) for forks. A binary in
   a read-only location (e.g. a mounted AppImage) cannot replace itself — download the new
   asset or re-run the installer; `~/.salfa` stays intact.
-- **`install.sh` fails with “checksum verification failed”** — the download was truncated or a
-  proxy altered it. Re-run; if it persists, download the asset and `SHA256SUMS.txt` manually
-  from the Releases page and verify with `sha256sum -c`.
+- **`install.sh` fails with “checksum verification failed” or “could not download SHA256SUMS.txt”** — the download was truncated or a proxy altered it, or the release is missing its checksum file; Salfa installers refuse to install without verification. Re-run; if it persists, download the asset and `SHA256SUMS.txt` manually from the Releases page and verify with `sha256sum -c`. The same fail-closed check applies to self-update (Settings → Update shows the step and error): a release with neither `SHA256SUMS.txt` nor a GitHub asset digest is refused.
 - **PowerShell refuses `.\install.ps1` (“not digitally signed” / “running scripts is disabled”)** —
   Windows blocks unsigned downloaded scripts by default. Use the one-liner (`irm … | iex`), the
   `install.cmd` wrapper from the release, or run the downloaded file once with
@@ -252,8 +250,11 @@ database, config, frontend build, token and reports readable answers.
   agent's skills selection, over the index limit (Settings → Skills index), or its folder is
   missing a valid `SKILL.md` frontmatter (`name`, `description`). The Skills page shows a
   *learned/user/installed/builtin* badge — check the origin.
-- **Skill install from git fails** — needs `git` on PATH and network access; private repos
-  need credentials available to git. Zip installs expect at least one `SKILL.md` folder.
+- **Skill install from git fails** — needs `git` on PATH and network access; only remote
+  `https://`, `ssh://`, `git://` or `git@host:repo` URLs are accepted (local paths, `file://` and
+  option-like values are rejected); private repos need credentials available to git. Zip
+  installs expect at least one `SKILL.md` folder and reject symlinks/unsafe paths/oversized
+  archives; symlinks in a skill folder are ignored.
 
 ## Tools, MCP and the CLI bridge
 
