@@ -6,9 +6,11 @@ Three features that touch git and the filesystem directly: per-task **change tra
 
 ```mermaid
 flowchart TD
-    A["task created"] --> B["init_baseline<br/>git tree via throwaway index OR snapshot manifest"]
-    B --> C["agent edits: write_file · edit_file · shell"]
-    C --> D["emit_files_changed → tracker.changes(task)"]
+    A["POST /api/tasks"] --> B["task row returned immediately<br/>baseline = {kind: pending}"]
+    B --> B2["background thread: init_baseline<br/>git tree via throwaway index OR snapshot manifest"]
+    B2 --> B3["baseline stored · empty change cache primed<br/>task.updated + files.changed"]
+    B3 --> C["agent edits: write_file · edit_file · shell"]
+    C --> D["emit_files_changed → invalidate cache → tracker.changes(task)"]
     D --> E["diff baseline → worktree<br/>untracked · deletions · renames"]
     E --> F["accepted_hunks filtered out"]
     F --> G["WS files.changed → Changes tab"]
@@ -19,7 +21,17 @@ flowchart TD
 ## 1. Per-task baselines and change tracking (`changes.py`)
 
 Every normal task takes a **baseline** of its main working directory when it is created
-(`ChangeTracker.init_baseline(task_id, workdir)`), stored on `tasks.baseline`:
+(`ChangeTracker.init_baseline(task_id, workdir)`), stored on `tasks.baseline`. The HTTP
+`POST /api/tasks` path calls `Runtime.create_task(..., defer_baseline=True)`: the task row is
+created with `baseline = {kind: "pending", root}` and returned immediately, while a daemon
+thread builds the real baseline. When it finishes, the runtime updates the row, primes the
+change cache with “no changes” (nothing changed between the two), and emits `task.updated` +
+`files.changed`; `ChangeTracker.wait_baseline(task_id)` unblocks any diff/action that needs the
+baseline meanwhile. `GET /api/tasks/{tid}/changes` answers `{baseline_pending: true, files: []}`
+immediately while pending (the Changes tab shows *Preparing change tracking…*), and
+`Runtime.list_dir` skips changed-path lookup until the baseline is ready. Direct
+`Runtime.create_task()` calls (tests/scripts) still build the baseline synchronously unless
+`defer_baseline=True` is passed inside a running event loop.
 
 - **git repository** (`git rev-parse --show-toplevel` from the workdir is a repo — note the
   baseline root is the **git root**, not the subdirectory):
@@ -28,11 +40,12 @@ Every normal task takes a **baseline** of its main working directory when it is 
   `git write-tree` gives a tree hash → `baseline = {kind: "git", root, tree}`. Nothing in the
   user's real index or repo is modified.
 - **plain directory** (no git): a snapshot under `<home>/snapshots/<task_id>/` — a manifest
-  (`{files: {rel: {size, sha256, mtime}}}`) plus copies of the files that are later needed for
-  hunk context/restore. Walking skips `.git`, `node_modules`, caches etc. and binary files
-  are recorded without content copies.
-- Failure to take a baseline is logged and leaves `baseline` empty (the Changes tab then
-  reports “no baseline”).
+  (`{rel: {hash, size, mtime_ns, ctime_ns}}`; legacy string-hash manifests are still read)
+  plus copies of the files that are later needed for hunk context/restore. Walking skips
+  `.git`, `node_modules`, caches etc. (dir names matched case-insensitively for Windows) and
+  binary/large files are not copied.
+- Failure to take a baseline is logged and recorded as `{kind: "none", root}` (the Changes tab
+  then reports no changes).
 
 `ChangeTracker.changes(task, include_accepted=False)` computes the **working directory now
 vs. the baseline**:
@@ -41,7 +54,10 @@ vs. the baseline**:
   `diff-index`) to get added/modified/deleted/renamed paths, then per-file unified diffs
   (`git diff --no-color -U3 <tree> -- <path>` / `--no-index` fallback for untracked); a
   `_git_changes_fallback` handles odd environments.
-- snapshot: per-file compare of hashes, `difflib.unified_diff` for text files.
+- snapshot: scan once; when an entry's `size` + `mtime_ns` + `ctime_ns` still match the
+  baseline manifest the file is **not read at all** (stat fast path — a big win on Windows
+  where Defender scans every file open). Only changed files are read/hashed; changed text is
+  decoded once and reused for `difflib.unified_diff`.
 - The result per file: `{path, status: "modified"|"added"|"deleted"|"renamed", old_path?,
   additions, deletions, binary?, hunks: [...]}`; `summary {files, additions, deletions}`.
 - **Hunks** (`diffutil.parse_hunks`): each `@@ -a,b +c,d @@` section is
@@ -61,9 +77,21 @@ vs. the baseline**:
 | `accept` file | accepts all its current hunk hashes. |
 | `reject` file | restores the file to its exact baseline content: git → `git show <tree>:<path>` written to the path (or delete if it didn't exist at baseline; renames restore `old_path` and remove the new path); snapshot → copy from `snapshots/<task_id>/` (or delete if added). |
 
-`changed_paths(task)` returns the set of paths differing from the baseline — used by the
-Files tab (changed marker) and `emit_files_changed` (after `write_file`/`edit_file`/`shell`,
-the runtime emits `files.changed` so open tabs refresh).
+`changed_paths(task)` returns the set of paths differing from the baseline (derived from the
+same raw diff list, not a second full `changes()` computation) — used by the Files tab
+(changed marker) and `emit_files_changed` (after `write_file`/`edit_file`/`shell`, the runtime
+invalidates caches and emits `files.changed` so open tabs refresh).
+
+**Caching & concurrency:** `ChangeTracker` caches the raw diff list per task for
+`CACHE_TTL_S` (10 s) when callers pass `use_cache=True` (the API endpoints, `Runtime.list_dir`,
+`emit_files_changed`); direct `tracker.changes(task)` calls stay uncached for tests and
+internal correctness. Any mutation through Salfa invalidates the task cache explicitly
+(`emit_files_changed`, `reject`, `reject_file`), the deferred baseline primes an empty cache,
+and `GET /changes?refresh=1` (the Changes/Files **Refresh** buttons) bypasses the cache.
+`git_root()` is cached per workdir for 30 s. The blocking filesystem/git work in the API
+(`/changes`, `/files`, `/file`, hunk/file actions, review endpoints) runs in
+`asyncio.to_thread` so a slow scan never stalls the single event loop and the UI stays
+responsive.
 
 GUI: `ChangesTab.tsx` — file list on the left + full-file view on the right (`DiffView.tsx::FileWithHunks`) with Accept/Reject per hunk (hunk header pinned) and per-file buttons. The GET response and hunk/file action responses include the current file text (`include_content=True`) so the whole file renders around each hunk; lightweight event callers omit it. Accepted hunks are hidden from the pending list, so their lines show up as normal context lines in the full file.
 
@@ -71,28 +99,32 @@ GUI: `ChangesTab.tsx` — file list on the left + full-file view on the right (`
 
 Read-only git inspector for any directory, independent of a task:
 
-- `status(path)` → `{path, is_git, repo_root, error?, branch, detached, head, head_subject,
-  dirty, working_copy: [{path, status, additions, deletions}], branches: [names], stashes:
-  [{ref, message, date}], commits: [{sha, short, subject, author, date}] (last ~25)}`.
-  Uses `git -C <root> rev-parse --show-toplevel`, `status --porcelain=v1 -b`,
-  `branch --format=%(refname:short)`, `stash list`, `log --format=… -n 25`,
-  `diff --numstat HEAD` for counts.
-- `diff(path, kind, file, base, compare, commit, stash)`:
-  - `kind="working"` → `git diff HEAD -- <file>` (or the full `git diff HEAD` when no file);
-  - `kind="compare"` → the file list comes from `git diff --name-status <range>` where
-    `<range>` is `base...compare` when `git merge-base base compare` succeeds (three-dot:
-    changes on `compare` since it diverged from `base`), else `base..compare`; per-file diff
-    `git diff <range> -- <file>`;
-  - `kind="commit"` → `git show --stat --format=… <sha>` / `git show --format= <sha> -- <file>`
-    or `git show --format=… --name-status <sha>` for the file list;
-  - `kind="stash"` → `git stash show -p [-- <file>] <ref>` (full/partial).
+- `status(path, refresh=False)` → `{path, is_git, repo_root, error?, branch, detached, head,
+  head_subject, dirty, working_copy: [...], branches: [...], stashes: [...], commits: [...]}`.
+  `_repo_root` resolves the toplevel once (cached 15 s); the seven independent probes
+  (symbolic-ref, `rev-parse --short HEAD`, `log -1 --format=%s`, `status --porcelain=v1 -z
+  --untracked-files=all`, `for-each-ref refs/heads`, `stash list`, `log -n 60`) run
+  **concurrently** in one `ThreadPoolExecutor` wave (`_git_many`) instead of seven sequential
+  git process spawns (each spawn costs a few hundred ms on Windows).
+- `diff(path, mode, base=…, head=…, ref=…, refresh=False)`:
+  - `mode="working"` → `git diff HEAD --` + `git status` in parallel (falling back to Git's
+    empty tree for an unborn HEAD), untracked files rendered as new-file diffs;
+  - `mode="branch"` → `git diff <base>...<head> --` (or `base..head` if no merge-base) +
+    `git rev-list --count`;
+  - `mode="commit"` → `git show` patch + metadata;
+  - `mode="stash"` → `git stash show -p [--include-untracked]`.
+- **Cache:** status and diff results are cached in `ReviewService` for 6 s
+  (`ReviewService.invalidate()` clears them, called by `emit_files_changed` after Salfa edits);
+  the API accepts `refresh=true` (the Review tab's **Refresh** button passes it) to bypass the
+  cache. Endpoints run in `asyncio.to_thread`.
 - Non-git paths return `is_git: false` and an `error` (“not a git repository”) — the tab
   stays disabled.
 - Limits: diffs are clipped to a max size; huge files/binary handled with a note.
 - Output is plain text diff consumed by `DiffView` (the API returns `{diff, files?}`).
 
 GUI: `ReviewTab.tsx` (repo path picker + Browse, status cards, working copy list + diff,
-branch compare selects, stashes, commits; `compare-run` testid).
+branch compare selects, stashes, commits; `compare-run` testid); explicit Refresh requests
+fresh status + diff, initial tab opens reuse the short-lived cache.
 
 ## 3. Self-update (`update.py`)
 

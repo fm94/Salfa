@@ -63,7 +63,8 @@ backend/salfa/
 │   ├── base.py                ChatRequest, ProviderConfig, ProviderError, usage, cost, error classification
 │   ├── openai_compat.py       OpenAI-compatible streaming client + reasoning dialects
 │   ├── anthropic.py           Anthropic Messages streaming client
-│   ├── copilot.py             GitHub device flow, Copilot token exchange, CopilotClient
+│   ├── copilot.py             GitHub device flow, Copilot token exchange, CopilotClient routing
+│   ├── responses.py           OpenAI Responses API streaming client (Copilot Responses-only models)
 │   ├── mock.py                deterministic test provider (mock:… directives)
 │   └── registry.py            get_client, model resolution, discovery
 ├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), output.py (head+tail cap + spill), repair.py (call repair), custom.py (YAML tools)

@@ -9,6 +9,45 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **One-click GitHub Copilot onboarding** — in **Settings → Providers → Add provider →
+  GitHub Copilot**, **Connect GitHub account** now works immediately on the new provider:
+  it saves the provider automatically, starts the device flow, switches the panel to
+  **Connected as …** the moment GitHub confirms (no reopen/remount and no manual
+  status refresh needed), then automatically discovers your subscription's model catalog
+  and imports every model in one step. Polling survives transient errors; the GitHub user
+  lookup is cached per token. (No more add → save → reopen → authenticate → discover →
+  save loop.)
+- **Full GitHub Copilot model catalog + multi-endpoint routing** — Copilot model discovery
+  now requests the catalog with `X-GitHub-Api-Version: 2026-08-01` and the Copilot CLI
+  identity (`copilot-developer-cli`), falling back to the VS Code identity if rejected,
+  and no longer drops models whose `supported_endpoints` lack `/chat/completions`. Newer
+  GPT/Astra Responses-only models and Claude Messages models are discovered with their
+  limits; each model stores its endpoint family (`ModelSpec.api`: `chat` / `responses` /
+  `messages`). `CopilotClient` routes requests to Chat Completions, a new
+  `providers/responses.py` OpenAI Responses streaming client (`/responses`, stateless
+  `store: false`, instructions/tools/reasoning effort, text + reasoning summary + function
+  call events, cached/reasoning usage), or the Anthropic Messages client with Copilot auth.
+  Legacy/manual GPT-5+-like specs still work via chat-first with a Responses fallback.
+- **Background task baseline + change/file/Review performance** — `POST /api/tasks` now
+  returns immediately and builds the git/snapshot baseline in a background thread (large
+  two-folder tasks used to block ~10 s on Windows); the Changes tab shows *Preparing change
+  tracking…* while pending. Snapshot diffs skip reading unchanged files via `size` +
+  `mtime_ns` + `ctime_ns` manifest metadata, the raw change diff is cached per task
+  (invalidated on Salfa edits; Files listings reuse the cached changed-path set;
+  `?refresh=1`/Refresh forces a rescan), `git_root` is cached, and review status/diff
+  results are cached (6 s). Review git probes run concurrently in one process-spawn wave
+  instead of sequentially, and blocking filesystem/git API work runs in worker threads so
+  the server event loop stops stalling other requests.
+
+### Changed
+
+- **Task tab loading** — lazy tab chunks (Files, Changes, Review, Workflow, Debug) are
+  preloaded on hover/focus and in the background once a task is open, so switching tabs on
+  Windows no longer waits on dynamic-import/code-split latency. Changes and Review Refresh
+  buttons now force a fresh backend scan.
+
 ### Fixed
 
 - **Windows/work-PC TLS error when adding or testing providers** (`Could not reach Command

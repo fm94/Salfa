@@ -190,9 +190,10 @@ from this machine (Salfa's API allows cross-origin requests by default).
 2. Pick a preset (CommandCode, OpenRouter, OpenAI, Anthropic, Gemini,
    **GitHub Copilot**, Ollama, LM Studio) or *Custom*. CommandCode's preset already carries
    the `x-cmd-zdr: 1` zero-data-retention header in *Extra headers*.
-3. Paste the API key (for Copilot you sign in with GitHub instead — see below).
+3. Paste the API key (for Copilot click **Connect GitHub account** instead — see below).
 4. Click **Save**, then **Test** if you want a quick connection check, then
    **Discover models** to list what the provider offers and add the ones you need.
+   (Copilot skips this: connecting imports the available models automatically.)
 
 Keys are stored in `~/.salfa/.env` (never in `config.yaml` and never sent back to the GUI).
 If you prefer, you can also set a key in advance as an environment variable and reference it
@@ -200,10 +201,13 @@ as `${MY_VAR}`.
 
 ### GitHub Copilot
 
-Add provider → **GitHub Copilot** → **Save provider** → **Connect GitHub account**. Salfa
-shows a device code and opens `github.com/login/device`; enter the code there and authorise.
-The GitHub token is saved and exchanged automatically for short-lived Copilot API tokens.
-*Discover models* then lists the models your Copilot subscription can use. **Disconnect**
+Add provider → **GitHub Copilot** → **Connect GitHub account**. No separate Save/reopen step
+is needed: connecting saves the provider automatically, shows a device code and links
+`github.com/login/device`; enter the code there and authorise. The panel switches to
+**Connected as …** as soon as GitHub confirms it, the GitHub token is exchanged for
+short-lived Copilot API tokens, and Salfa automatically imports every model your
+subscription exposes (newer GPT/Astra, Claude and legacy models alike — each saved with
+the right API route). *Discover models* re-runs that scan at any time; **Disconnect**
 removes the stored token. An active Copilot subscription is required.
 
 ### Auxiliary models (optional)

@@ -5,7 +5,8 @@ two abstractions: **`ChatRequest`** (what to send) and the **client protocol** (
 it back).
 
 Files: `providers/base.py` (types, usage, errors, cost), `providers/openai_compat.py`,
-`providers/anthropic.py`, `providers/copilot.py`, `providers/mock.py`,
+`providers/responses.py` (OpenAI Responses API client), `providers/anthropic.py`,
+`providers/copilot.py`, `providers/mock.py`,
 `providers/registry.py` (choosing a client, model specs, discovery, test), `auxiliary.py`
 (auxiliary routing), `presets.py` (provider presets + heuristics), `config.py`
 (`ProviderSettings`, `ModelSpec`).
@@ -16,7 +17,10 @@ flowchart LR
     B --> C{"provider type"}
     C --> D["openai_compat.py<br/>SSE, reasoning dialects"]
     C --> E["anthropic.py<br/>Messages API"]
-    C --> F["copilot.py<br/>token exchange"]
+    C --> F["copilot.py<br/>token exchange + endpoint routing"]
+    F -.-> D
+    F -.-> R["responses.py<br/>OpenAI Responses SSE"]
+    F -.-> E
     C --> G["mock.py<br/>deterministic tests"]
     D --> H["normalise usage<br/>input · cached · output · reasoning"]
     E --> H
@@ -224,22 +228,52 @@ GET  {copilot api}/models   Authorization: Bearer <copilot token> + Copilot head
 - `start_device_flow()` → `{device_code, user_code, verification_uri, expires_in, interval}`;
   `poll_device_flow(device_code)` → `{status: "ok", access_token}` or
   `{status: "pending"|"slow_down"|"expired"|"denied"|"error", message}`;
-  `copilot_user(gh_token)` → GitHub login for display.
+  `copilot_user(gh_token)` → GitHub login for display (cached per token; `clear_token_cache()`
+  drops both token and user caches).
 - `fetch_copilot_token(gh_token, force=False)` caches `{token, expires_at, base_url}` in a
-  module-level dict with a 60 s safety margin; `clear_token_cache()` drops it.
-- **CopilotClient**: looks like any other client. On each call it derives a `ProviderConfig`
-  (`copilot_config(cfg, token, base_url)`: `type="openai"`, base URL from `endpoints.api` or
-  `https://api.githubcopilot.com`, key = short-lived copilot token, extra headers
-  `COPILOT_HEADERS` — `Copilot-Integration-Id`, `Editor-Version`, `Accept`) and delegates to
-  `OpenAICompatClient`. If the delegated stream fails with an auth error it clears the cache,
-  refreshes the token once and retries. `copilot_models(gh_token)` lists models (id,
-  capabilities → reasoning/context hints) for discovery.
+  module-level dict with a 60 s safety margin. The token exchange uses
+  `COPILOT_AUTH_HEADERS` (the VS Code editor identity that has always worked against
+  `api.github.com/copilot_internal/v2/token`).
+- **API identities:** inference and `/models` use `COPILOT_PROFILES["cli"]` first
+  (`Copilot-Integration-Id: copilot-developer-cli`, `Editor-Version: copilot/1.0.70`,
+  `Openai-Intent: conversation-agent`, `X-GitHub-Api-Version: 2026-08-01`) which receives the
+  full subscription model catalog and full long-context limits. `COPILOT_PROFILES["vscode"]`
+  (`vscode-chat`) is the fallback for accounts where the CLI identity is rejected.
+  `api_headers(profile, extra)` merges provider `extra_headers` on top.
+- **Model catalog + routes (`copilot_models`, `_parse_models`):** `GET {api}/models` with
+  `X-GitHub-Api-Version: 2026-08-01`; tries the CLI profile and falls back to VS Code on
+  rejection/empty. Models with `policy.state == "disabled"`, non-chat capabilities, or only
+  unsupported endpoints (e.g. `/embeddings`) are dropped. Each surviving entry keeps
+  `{id, api, context_window?, max_tokens?, reasoning?}` where `api` is chosen from
+  `supported_endpoints` in priority order `/v1/messages` → `/responses` →
+  `/chat/completions` (`route_for_endpoints`). `route_for_model` reads the stored `api` field;
+  legacy model specs without it were always chat-capable and default to `chat`.
+- **`CopilotClient` routing:** on each call it gets the exchanged token and builds the
+  route-specific client:
+  - `chat` → `OpenAICompatClient` via `copilot_config(cfg, token, base_url, profile=…)`;
+  - `responses` → `ResponsesClient` (`providers/responses.py`, base URL = API root) with
+    `store: false`, `instructions` for the system prompt, flat Responses `tools`, input
+    items (`input_text` / `output_text` / `function_call` / `function_call_output`), and
+    `reasoning: {effort, summary}` from `ChatRequest.effort`; it maps
+    `response.output_text.delta`, `response.reasoning_summary_text.delta` /
+    `response.reasoning_text.delta`, `response.function_call_arguments.delta`,
+    `response.output_item.done` and `response.completed` (usage incl. cached/reasoning tokens
+    and Copilot cost) to Salfa's text/reasoning/tool_call_delta/done events;
+  - `messages` → `AnthropicClient` subclass with base URL `{api}/v1`, using
+    `Authorization: Bearer <copilot token>` + Copilot headers instead of `x-api-key`.
+  It retries once with a refreshed token on auth errors (before any event streamed), retries
+  legacy GPT-5+-like specs on `responses` if chat rejects them, and falls back from the CLI to
+  the VS Code identity on retryable HTTP errors.
 - REST: `POST /api/providers/copilot/device`, `POST /api/providers/copilot/poll`
-  (`{device_code}`), `GET /api/providers/copilot/status?pid=`, `POST /api/providers/copilot/disconnect`
-  (clears the key with `api_key: "__clear__"`). The provider key stored in `.env` is the GitHub
-  token (`ghu_…`).
+  (`{device_code, provider_id}`), `GET /api/providers/copilot/status?provider_id=`,
+  `POST /api/providers/copilot/disconnect` (clears the key with `api_key: "__clear__"`). The
+  provider key stored in `.env` is the GitHub token (`ghu_…`). The GUI's **Connect GitHub
+  account** button works on a new unsaved draft: it auto-saves the provider, runs the flow,
+  updates the panel from the poll response, then auto-discovers and imports the model catalog.
 - Tests inject `transport=httpx.MockTransport(...)` into the flow functions or set
-  `copilot._transport_override` so `copilot_models()` in the registry never hits GitHub.
+  `copilot._transport_override` so `copilot_models()` in the registry never hits GitHub;
+  `test_features_batch2.py` covers chat / responses / messages routing, model parsing and the
+  VS Code identity fallback.
 
 ## 6. Mock provider (`mock.py`)
 
@@ -273,13 +307,14 @@ There are no commands for read_file or errors — tests that need those use a fa
   its fixed list. Errors surface as `ProviderError` with a helpful message (e.g. Copilot without
   a connected GitHub account).
 - `discover_models(cfg, existing=None)` → candidate list
-  `[{id, label?, context_window?, max_tokens?, reasoning_mode, reasoning?, added?, ...}]`:
-  calls `fetch_models`, reads reported context windows (fields like `context_length`,
-  `context_window`, `top_provider.context_length` in the raw `/models` payload when present),
+  `[{id, context_window, max_tokens, reasoning, api?, known}]`:
+  calls `fetch_models`, reads reported context windows/limits (Copilot's `capabilities.limits`
+  and `supported_endpoints` → `api` route; generic `/models` payload fields like
+  `context_length`, `context_window`, `top_provider.context_length` when present),
   applies `default_model_limits(model_id)` heuristics, `infer_reasoning`, and marks models
-  already in `existing` (so the GUI picker shows what is already added). The API endpoint
-  `POST /api/providers/discover` accepts a draft or saved provider config, fills the Copilot
-  base URL default, and returns the list.
+  already in `existing`. The `api` route is persisted on `ModelSpec.api` in `config.yaml` and
+  copied into the runtime model dict. The API endpoint `POST /api/providers/discover` accepts
+  a draft or saved provider config, fills the Copilot base URL default, and returns the list.
 - `test_provider(cfg, model_id=None)` → performs a tiny `complete()` (“Reply with OK”,
   max_tokens 5) and returns `{ok, error?}` — backing **Test** in the provider editor.
 - Resolution of the task's model happens in `Runtime.create_task` and `Runtime.set_task_model`

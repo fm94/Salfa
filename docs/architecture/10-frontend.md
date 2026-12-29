@@ -105,7 +105,10 @@ for the session.
 Skills, Memory, Settings); non-chat tabs are lazy inside `TaskView`; CodeMirror grammars are
 dynamic imports per language. The landing/home view therefore loads only the shell
 (~300 KB raw / ~95 KB gzip) instead of the full app, and opening Files fetches only the
-grammar chunk for the active file.
+grammar chunk for the active file. Tab chunks are warmed ahead of time: hovering/focusing a
+tab button preloads its chunk (`preloadTab`), and once a task is open `TaskView` idle-preloads
+Changes/Review/Workflow (700 ms) and Files (2.2 s), so switching tabs pays no dynamic-import
+latency on Windows.
 
 ### Server payload shape
 
@@ -309,7 +312,8 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> �
 - Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
   `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Files/Changes/
   Review/Workflow (+ Debug while capture is on); quick chats have **no tab bar** normally and
-  show **Chat + Debug** while capture is enabled. `effTab` (derived): quick chats force
+  show **Chat + Debug** while capture is enabled. Tab buttons call `preloadTab` on
+  pointer-enter/focus. `effTab` (derived): quick chats force
   `chat` unless the debug tab is selected and capture is on; regular tasks fall back to `chat`
   when the debug tab is open while capture is off. Badges: number of changed files on
   Changes, completed workflow stages on Workflow, pending approvals indicator.
@@ -326,7 +330,9 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> �
 - **Active file vs tree root.** `detail.filePath` + `detail.fileRoot` identify the active
   tab; local `root` state is the folder the tree currently shows. `pointTreeAt(r)` resets and
   reloads the tree for a root; activating a tab from another root points the tree there.
-  `switchRoot` only changes the tree (tabs stay open). An effect watches `detail.fileRoot` so
+  `switchRoot` only changes the tree (tabs stay open). `GET /files` uses the backend's cached
+  changed-path set so switching roots/folders does not re-diff the workspace; the manual
+  refresh button forces `fetchChanges(id, true)`. An effect watches `detail.fileRoot` so
   opening a file from another root (quick open, Changes tab) switches the tree with it.
 - **Tabs.** `detail.openFiles: [{root, path, mode}]` is the tab strip (`files__tabs`,
   `file-tab[data-path][data-root][data-active]`, `file-tab-close`, middle-click closes,
@@ -376,14 +382,20 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> �
 Reads `detail.changes` (fetched with detail, refreshed on `files.changed`):
 file rows (status badge, ± counts, `Accept all` / `Reject all`), expandable `DiffView` per
 file, per-hunk Accept/Reject buttons calling `POST /changes/hunk`
-(`{path, hash, action}`) then refreshing changes.
+(`{path, hash, action}`) then refreshing changes. While the task baseline is still building
+(`changes.baseline_pending`) it shows a *Preparing change tracking…* empty state instead of
+“No pending changes”; the `files.changed` event triggered when the background baseline
+finishes fills it in automatically. The Refresh button calls `fetchChanges(id, true)`
+(`?refresh=1`, bypassing the backend cache).
 
 ### ReviewTab
 
 Local state only: `path` (default task workdir), `data` (`GET /review/status?path=`), sections
-(working copy files + diff, branch compare `base`/`compare` selects → `/review/diff?kind=
-compare&base=&compare=&file=`, stashes → diff, commits → files + diff), a "Run" button and
-auto-run on mount.
+(working copy files + diff, branch compare `base`/`compare` selects → `/review/diff?mode=branch&base=&head=`,
+stashes → diff, commits → files + diff), a "Run" button and auto-run on mount. Status and diff
+results are served from the backend's short-lived ReviewService cache on repeated tab opens;
+the explicit **Refresh** button requests both with `refresh=1` (fresh git probes, parallelized
+on the backend).
 
 ### WorkflowTab
 
@@ -410,8 +422,14 @@ patches the draft through `updateNode` (empty label deletes the key) and can han
   `chat-detail-current`), `Backend`, `Update`, `About`); providers live in
   `settings/ProvidersSettings.tsx` (cards, modal editor, preset grid → prefill including
   preset `extra_headers` / `extra_body`, **Test**, **Discover models** with a filterable
-  picker and merge into the draft's `models`, Copilot connect panel with device-code display,
-  copy button, polling, status and disconnect).
+  picker and merge into the draft's `models` including each model's `api` route (shown as a
+  `responses` / `messages` badge when non-chat), Copilot connect panel with device-code
+  display, copy button, polling, status and disconnect). **Connect GitHub account** works on a
+  new unsaved Copilot draft: `CopilotAuth` auto-saves the provider (`onEnsureSaved`), keeps
+  polling across the draft becoming saved, updates its panel directly from a successful poll,
+  then the parent auto-discovers the full model catalog and imports all models in one step
+  (closing the editor); the device flow survives transient poll errors and no remount/key
+  cycle interrupts it.
 - **MemoryPage**: segmented `MEMORY.md`/`USER.md`, textarea editor with live `used / limit`
   meter (draft state; Save → `PUT /memory/{target}`), entries count, history list with
   Restore, and the Learnings inbox (filter all/pending/applied/dismissed/failed/undone,

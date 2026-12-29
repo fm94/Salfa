@@ -85,12 +85,12 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | --- | --- |
 | `POST /api/providers/{pid}/test` | `{model?}` → `{ok, error?}` (live tiny completion) |
 | `POST /api/providers/{pid}/fetch-models` | → `{models: [ids]}` |
-| `POST /api/providers/discover` | draft or existing provider config (`{provider_id?}` or `{type, base_url, api_key?, id?}`) → `{models: [{id, label?, context_window?, max_tokens?, reasoning_mode, reasoning?, added}]}` |
+| `POST /api/providers/discover` | draft or existing provider config (`{provider_id?}` or `{type, base_url, api_key?, id?}`) → `{models: [{id, context_window, max_tokens, reasoning, api?, known}], count, provider}` (`api` = Copilot route `chat`/`responses`/`messages`) |
 | `GET /api/update/status` | → `{available, behind, ahead, dirty, can_update, reason, enabled, sha, remote_sha, branch, upstream, error?, notes?…}` |
 | `POST /api/update/apply` | `{restart?: bool}` → `{ok, error, steps: [{name, ok, output}], before, after, status, restarting?, restart_note?}` |
 | `POST /api/providers/copilot/device` | → `{device_code, user_code, verification_uri, expires_in, interval}` |
-| `POST /api/providers/copilot/poll` | `{device_code}` → `{status: ok|pending|slow_down|expired|denied|error, access_token?, message?}` (on `ok`, the key is saved to the provider referenced by the poll body / the saved provider) |
-| `GET /api/providers/copilot/status?pid=` | → `{connected, login?, error?}` |
+| `POST /api/providers/copilot/poll` | `{device_code, provider_id?}` → `{status: ok|pending|slow_down|expired|denied|error, user?, provider_id, connected, message?}` (on `ok`, verifies the token, stores the GitHub token as the provider key + `type=copilot` + default base URL, emits `settings.updated`) |
+| `GET /api/providers/copilot/status?provider_id=` | → `{connected, user?, base_url?, error?}` (user lookup cached per token) |
 | `POST /api/providers/copilot/disconnect` | `{provider_id}` → clears the stored key |
 
 ### Agents, tools, MCP
@@ -115,7 +115,7 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | Method & path | Body → Response |
 | --- | --- |
 | `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
-| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?, workflow_id?}` → `{task}`; quick chats skip workdir checks; non-quick tasks take a change baseline; first epoch built |
+| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?, workflow_id?}` → `{task}`; quick chats skip workdir checks; non-quick tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
 | `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
 | `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, workflow_id?, extra_dirs?}` → `{task}` (workflow/extra_dirs rebuild the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode` are plain updates — no epoch bump, applied from the next request) |
 | `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
@@ -150,13 +150,21 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `GET /api/tasks/{tid}/search?q=&case_sensitive=&regex=&whole_word=&limit=` | → `{results: [{path, root?, matches: [{line, text, col?, len?}]}], total, files, truncated?}` across all roots |
 | `GET /api/tasks/{tid}/file-index` | → `{files: [relative paths across roots, capped 20 000], truncated}` |
 | `GET /api/tasks/{tid}/symbols?q=&file=&limit=` | → `{symbols: [{name, kind, line, file}]}` for `@file#symbol` completion |
-| `GET /api/tasks/{tid}/changes` | → `{baseline, files: [{path, status, old_path?, additions, deletions, hunks: [{hash, header, old_start, old_lines, new_start, new_lines, lines, accepted?}], accepted?}], summary: {files, additions, deletions}}` |
+| `GET /api/tasks/{tid}/changes?refresh=` | → `{task_id, baseline_kind, baseline_pending?, files: [{path, status, old_path?, adds, dels, binary, hunks: [{hash, header, old_start, old_count, new_start, new_count, section, lines}], content?, content_truncated?, content_error?}], summary: {files, adds, dels}}`; while the baseline is `pending` answers `{baseline_pending: true, files: []}` immediately; `refresh=1` bypasses the tracker cache |
 | `POST /api/tasks/{tid}/changes/hunk` | `{path, hash, action: "accept"|"reject"}` |
 | `POST /api/tasks/{tid}/changes/file` | `{path, action: "accept"|"reject"}` |
-| `GET /api/review/status?path=` | → `{is_git, repo_root, error?, branch, detached, head, head_subject, dirty, working_copy: [file…], branches: [names], stashes: [{ref, message, date}], commits: [{sha, subject, author, date}…]}` |
-| `GET /api/review/diff?path=&kind=&file=&base=&compare=&commit=&stash=` | → `{diff, files?}` per kind (working file, branch comparison file list/diff, commit, stash) |
+| `GET /api/review/status?path=&refresh=` | → `{is_git, repo_root, error?, branch, detached, head, head_subject, dirty, working_copy: [file…], branches: [names], stashes: [{ref, message, date}], commits: [{sha, subject, author, date}…]}` (parallel git probes, 6 s cache; `refresh=1` bypasses) |
+| `GET /api/review/diff?path=&mode=&base=&head=&ref=&refresh=` | → `{ok, label, mode, files: [DiffFile…], summary?, error?}` per mode (working, branch, stash, commit); cached like status, `refresh=1` bypasses |
 | `GET /api/fs/browse?path=` | directory browser for pickers → `{path, parent, entries: [{name, path}], roots?}` |
 | `GET /api/fs/recent` | → `{dirs: [recent working directories]}` |
+
+**Event-loop hygiene & caching:** the filesystem/git endpoints above (`/files`, `/file`,
+`/search`, `/file-index`, `/symbols`, `/changes`, hunk/file actions, `/review/*`) run their
+blocking work via `asyncio.to_thread`, so a slow directory scan or git process never stalls
+other requests or the WebSocket. Change tracking caches the raw diff per task (invalidated on
+Salfa edits, `?refresh=1` bypasses; Files listings reuse the cached changed-path set), and
+`ReviewService` caches status/diffs for 6 s. Release metadata and other blocking operations
+elsewhere follow the same pattern where they can be slow.
 
 ### Skills, memory, learning, workflows
 

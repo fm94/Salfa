@@ -93,15 +93,21 @@ the answer text.
 
 ### GitHub Copilot
 
-- Add provider → **GitHub Copilot** preset → **Save provider** → **Connect GitHub account**.
-- A device code and `https://github.com/login/device` are shown/linked; enter the code in the
-  browser, authorise, and come back — Salfa polls until the flow completes, stores the GitHub
-  token as the provider key, and verifies it can obtain a Copilot API token. **Copy code** is
-  in the card; errors (expired code, access denied, no Copilot subscription) are shown
-  inline.
-- Requests then go to `https://api.githubcopilot.com` with a short-lived Copilot token
-  (cached and refreshed automatically, including the Copilot request headers).
-- *Discover models* lists the models available to your subscription.
+- Add provider → **GitHub Copilot** preset → **Connect GitHub account**. The button saves
+  the provider, shows a device code and opens `github.com/login/device`; enter the code in the
+  browser, authorise, and come back. Salfa polls until the flow completes, stores the GitHub
+  token as the provider key, verifies it can obtain a Copilot API token, switches the panel to
+  **Connected as …** immediately, and imports every model your subscription exposes (newer
+  GPT/Astra, Claude and legacy models) with their context limits and API routes. No separate
+  save/reopen or manual discovery step is needed.
+- Requests go to `https://api.githubcopilot.com` with a short-lived Copilot token (cached and
+  refreshed automatically) and the right endpoint per model: Chat Completions, the OpenAI
+  **Responses** API for Responses-only models (e.g. newer GPT/Astra), or Anthropic **Messages**
+  for Claude models. The model list is fetched with the full-catalog Copilot API identity and a
+  VS Code identity fallback, so subscription models that older clients missed show up.
+- *Discover models* re-runs the scan at any time (useful after a subscription upgrade or for a
+  previously saved provider); models with a non-chat endpoint carry a small `responses` /
+  `messages` badge in the discovery dialog.
 - **Disconnect** removes the stored token (`api_key: "__clear__"` on save).
 
 ## Models & auxiliary: per-purpose routing
@@ -142,7 +148,9 @@ default.
 
 1. Settings → Providers → **Add provider**.
 2. Click a preset card (or Custom). Set name/type/base URL.
-3. Paste the API key (or, for Copilot: save, then Connect GitHub account).
-4. **Discover models** → tick the models you want → add → **Save**.
+3. Paste the API key (or, for Copilot: click **Connect GitHub account** — it saves the
+   provider, signs in and imports the available models for you).
+4. **Discover models** → tick the models you want → add → **Save** (not needed for Copilot's
+   automatic first import; *Discover models* remains available to refresh later).
 5. Settings → Models & auxiliary → set **Default model** (or an agent's model).
 6. Optional: **Test**.

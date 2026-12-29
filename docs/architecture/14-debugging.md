@@ -61,7 +61,7 @@ What each client records:
 | `OpenAICompatClient.stream_chat` | the exact dict passed to `httpx` (`build_body`: model, stream, stream_options, messages, tools, max_tokens, reasoning_effort / thinking extras) | `{http_status, raw_events, finish_reason, usage, tool_calls, text, reasoning}` — `raw_events` is every parsed SSE `data` chunk in order (strings for non-JSON lines), capped at 5 000 entries |
 | `OpenAICompatClient.stream_chat` errors | — | HTTP ≥ 400 → `{http_status, error: <body ≤ 4 000 chars>}`; stream `error` chunk → `{http_status, raw_events, error}`; timeout / connection → `{error}`; `ProviderError` raised afterwards as usual |
 | `AnthropicClient.stream_chat` | `build_body` output (Anthropic messages/tools/thinking) | same envelope with the Anthropic SSE events (`message_start`, `content_block_delta`, …) |
-| `CopilotClient.stream_chat` | passes `capture` straight to the inner `OpenAICompatClient` (the derived Copilot base URL + token-redacted header appear in the capture) | same |
+| `CopilotClient.stream_chat` | routes by model `api` to `OpenAICompatClient`, `ResponsesClient`, or the Copilot Anthropic client (the derived Copilot base URL/token + redacted Copilot headers appear in the capture) | same |
 | `MockClient.stream_chat` | synthetic `{provider: "mock", model, stream, effort, max_tokens, purpose, system, messages, tools: [names]}` | `{http_status: 200, raw_events, finish_reason, usage, tool_calls, text, reasoning}` (the mock wraps `_stream_chat` to tee every yielded event) |
 | `complete(...)` (all clients) | same as streaming (aux calls) | same |
 

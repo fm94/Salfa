@@ -112,6 +112,17 @@ database, config, frontend build, token and reports readable answers.
 - **Copilot: sign-in says no subscription / token exchange failed** — the GitHub account needs
   an active Copilot subscription. Otherwise sign out (Disconnect) and connect again; the
   device code must be entered at `github.com/login/device` before it expires.
+- **Copilot: some models are missing** — click **Discover models** in the provider editor
+  (after a subscription change or for a provider added with an older Salfa). Discovery now
+  fetches the full catalog and includes Responses-only models (newer GPT/Astra) and Claude
+  models instead of silently dropping them; each discovered model stores the endpoint family
+  Salfa will use.
+- **First task / Files or Changes tab feels slow on a large folder (especially Windows)** —
+  task creation returns immediately and the baseline snapshot builds in the background; the
+  Changes tab shows *Preparing change tracking…* for a moment and refreshes automatically.
+  Folder listings reuse the cached changed-path set, change scanning skips unchanged files via
+  stat metadata, and the Review tab runs its git probes in parallel and caches the result.
+  Use **Refresh** (Files/Changes/Review) to force a fresh scan after edits outside Salfa.
 - **Discover models finds nothing** — the endpoint doesn't implement `/models`; add the model
   id manually in the provider editor.
 - **Wrong thinking behaviour** — set the model's *reasoning mode* correctly (`deepseek`,
