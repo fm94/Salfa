@@ -146,6 +146,10 @@ Useful `serve` options:
 | `--no-open` | do not open a browser |
 | `--log-level info` | more server logging |
 
+Corporate proxy / TLS inspection: Salfa trusts the OS certificate store automatically; if your
+proxy's root CA is not installed there, set `SALFA_CA_BUNDLE` to its `.pem` file before
+starting Salfa (see [Troubleshooting → Providers and models](12-troubleshooting.md#providers-and-models)).
+
 ### Opening the GUI from another device
 
 Start with `--host 0.0.0.0`. The GUI served on a **non-local** hostname shows a sign-in screen

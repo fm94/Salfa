@@ -22,6 +22,7 @@ import httpx
 
 from .config import is_commandcode_provider
 from .providers.base import ProviderConfig
+from .tls import httpx_verify
 
 logger = logging.getLogger("salfa.pricing")
 
@@ -149,7 +150,7 @@ class PricingCatalog:
         """Fetch models.dev and rewrite the compact cache. Never raises; keeps the old cache on failure."""
         try:
             if client is None:
-                async with httpx.AsyncClient(timeout=20.0) as c:
+                async with httpx.AsyncClient(timeout=20.0, verify=httpx_verify()) as c:
                     resp = await c.get(MODELS_DEV_URL, headers={"Accept": "application/json"})
             else:
                 resp = await client.get(MODELS_DEV_URL, headers={"Accept": "application/json"})

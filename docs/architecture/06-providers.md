@@ -303,6 +303,28 @@ aux_complete(settings, purpose, task, system, user_text, max_tokens):
 Callers: title generation (`max_tokens=40`), compaction (`summary_max_tokens`), reflection
 (`2500`).
 
+### Outbound TLS trust (`salfa/tls.py`)
+
+`httpx` defaults to certifi's fixed public-CA bundle, which ignores corporate root CAs
+installed in the OS store on work machines → `[SSL: CERTIFICATE_VERIFY_FAILED] certificate
+verify failed: unable to get local issuer certificate (_ssl.c:1006)`. Every Salfa httpx client
+now passes `verify=httpx_verify()` (providers, `fetch_models`, Copilot device flow, update
+checks/downloads, web extraction/SearXNG, pricing refresh, CLI bridge):
+
+1. `SALFA_INSECURE_TLS=1` → `CERT_NONE` context (logs a warning).
+2. `SALFA_CA_BUNDLE` / `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` → stdlib
+   `ssl.create_default_context()` plus `load_verify_locations(cafile=…)`.
+3. Otherwise `truststore.SSLContext(PROTOCOL_TLS_CLIENT)` → OS trust store (Windows CryptoAPI,
+   macOS Keychain, Linux system OpenSSL), cached per environment config; `True`
+   (httpx/certifi) only if `truststore` cannot be imported.
+
+`ssl_hint(exc)` walks the exception chain for `SSLCertVerificationError` / issuer errors and
+appends corporate-proxy guidance to `ProviderError` messages. `packaging/salfa.spec` explicitly
+lists truststore's conditional OS backend modules (`_windows`, `_macos`, `_openssl`) so the
+frozen binaries include them. `tests/test_tls.py` covers the default OS-store context, env
+precedence/caching, a real private-CA HTTPS handshake (openssl + local server), the provider
+SSL hint, and an AST guard requiring `verify=` on every `httpx.*` call.
+
 ## 8. Presets (`presets.py`)
 
 `PRESETS`: CommandCode, OpenRouter, OpenAI, Anthropic, Gemini, GitHub Copilot

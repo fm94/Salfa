@@ -9,7 +9,7 @@
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 234 backend tests + 39 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflows.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 244 backend tests + 39 Playwright e2e specs. |
 
 ## Tech stack
 

@@ -79,6 +79,20 @@ database, config, frontend build, token and reports readable answers.
 
 ## Providers and models
 
+- **`SSL: CERTIFICATE_VERIFY_FAILED … unable to get local issuer certificate`
+  (`_ssl.c:1006`) on a work PC / behind a corporate proxy** — Salfa trusts the **operating
+  system certificate store** (Windows *Trusted Root Certification Authorities*, macOS
+  Keychain, Linux system store) for every outbound HTTPS request — provider calls (Command
+  Code, OpenAI-compatible, Anthropic, Copilot), model discovery, update checks/downloads, web
+  extraction and pricing refresh. A corporate root CA installed by IT therefore works without
+  extra configuration. If it still fails, install the proxy's root CA in the OS store, or
+  export it as a `.pem` file and point Salfa at it before starting the app/server:
+  `SALFA_CA_BUNDLE=C:\certs\corp-root.pem` (PowerShell:
+  `$env:SALFA_CA_BUNDLE = 'C:\certs\corp-root.pem'`; or add it permanently under *System
+  Properties → Environment Variables*). `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` work too.
+  **Last resort:** `SALFA_INSECURE_TLS=1` disables certificate verification (it also exposes
+  your API keys to the proxy — prefer trusting the CA). Restart Salfa after changing these
+  variables. TLS failures now show a hint with these options in the error message.
 - **“No model configured” / empty model list** — set a default model (or give the agent/task a
   provider+model); first add a provider with at least one model. *Discover models* fills the
   list when the endpoint supports `/models`; the model's context window drives the context

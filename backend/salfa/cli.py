@@ -64,9 +64,11 @@ def _bridge_env() -> tuple[str, str, str]:
 def _bridge_request(method: str, path: str, body: dict | None = None, *, timeout: float = 1800.0) -> dict:
     import httpx
 
+    from .tls import httpx_verify
+
     base, token, _ = _bridge_env()
     try:
-        resp = httpx.request(method, base + path, headers={"x-salfa-token": token}, json=body, timeout=timeout)
+        resp = httpx.request(method, base + path, headers={"x-salfa-token": token}, json=body, timeout=timeout, verify=httpx_verify())
     except httpx.HTTPError as exc:
         print(f"salfa: could not reach the Salfa server at {base}: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc

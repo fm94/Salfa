@@ -32,6 +32,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 import httpx
 
 from .config import WebSettings
+from .tls import httpx_verify
 
 # --- limits -------------------------------------------------------------------------------
 MAX_EXTRACT_URLS = 5
@@ -656,7 +657,7 @@ async def extract_url(
     clipped = False
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout), follow_redirects=False, transport=transport, headers=headers
+            timeout=httpx.Timeout(timeout), follow_redirects=False, transport=transport, headers=headers, verify=httpx_verify()
         ) as client:
             for hop in range(MAX_REDIRECTS + 1):
                 async with client.stream("GET", current) as resp:
@@ -908,7 +909,7 @@ async def _searxng_search(
     base = base_url.rstrip("/")
     timeout = float(max(3, min(int(cfg.timeout_s or 20), 120)))
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout), transport=transport) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout), transport=transport, verify=httpx_verify()) as client:
             resp = await client.get(
                 f"{base}/search",
                 params={"q": query, "format": "json", "pageno": 1},

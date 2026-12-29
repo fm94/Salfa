@@ -11,6 +11,7 @@ from typing import Any, AsyncIterator
 
 import httpx
 
+from ..tls import httpx_verify, with_ssl_hint
 from .base import (
     ChatRequest,
     ProviderConfig,
@@ -155,7 +156,7 @@ class OpenAICompatClient:
         http_status: int | None = None
 
         try:
-            async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
+            async with httpx.AsyncClient(timeout=timeout, transport=self._transport, verify=httpx_verify()) as client:
                 async with client.stream("POST", self._url(), headers=self._headers(), json=body) as resp:
                     http_status = resp.status_code
                     if resp.status_code >= 400:
@@ -226,7 +227,7 @@ class OpenAICompatClient:
             ) from exc
         except httpx.HTTPError as exc:
             capture_response(capture, {"error": f"connection error: {exc}"})
-            raise ProviderError(f"Could not reach {self.cfg.name}: {exc}", code="connection", retryable=True, detail=str(exc)) from exc
+            raise ProviderError(with_ssl_hint(f"Could not reach {self.cfg.name}: {exc}", exc), code="connection", retryable=True, detail=str(exc)) from exc
 
         tool_calls = []
         for idx in sorted(tool_acc):

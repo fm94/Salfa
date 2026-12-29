@@ -49,7 +49,19 @@ hiddenimports = (
     _salfa_modules()
     + _collect("uvicorn")
     + _collect("ddgs")
-    + ["mcp", "mcp.client.streamable_http"]
+    + [
+        "mcp",
+        "mcp.client.streamable_http",
+        # truststore picks its OS backend via conditional imports (Windows CryptoAPI, macOS
+        # Keychain, Linux OpenSSL); list them explicitly so the frozen binaries can trust
+        # corporate root CAs installed in the system store.
+        "truststore",
+        "truststore._api",
+        "truststore._ssl_constants",
+        "truststore._openssl",
+        "truststore._macos",
+        "truststore._windows",
+    ]
 )
 
 datas = [

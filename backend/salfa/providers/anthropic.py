@@ -7,6 +7,7 @@ from typing import Any, AsyncIterator
 
 import httpx
 
+from ..tls import httpx_verify, with_ssl_hint
 from .base import (
     ChatRequest,
     ProviderConfig,
@@ -140,7 +141,7 @@ class AnthropicClient:
         reasoning_parts: list[str] = []
         usage = empty_usage()
         finish_reason = "stop"
-        async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=self._transport, verify=httpx_verify()) as client:
             try:
                 async with client.stream("POST", self._url(), headers=self._headers(), json=body) as resp:
                     http_status = resp.status_code
@@ -211,7 +212,7 @@ class AnthropicClient:
                 raise ProviderError(f"{self.cfg.name} timed out. The request may be too large.", code="timeout", retryable=True, detail=str(exc)) from exc
             except httpx.HTTPError as exc:
                 capture_response(capture, {"error": f"connection error: {exc}"})
-                raise ProviderError(f"Could not reach {self.cfg.name}: {exc}", code="connection", retryable=True, detail=str(exc)) from exc
+                raise ProviderError(with_ssl_hint(f"Could not reach {self.cfg.name}: {exc}", exc), code="connection", retryable=True, detail=str(exc)) from exc
 
         tool_calls = []
         for idx in sorted(blocks):

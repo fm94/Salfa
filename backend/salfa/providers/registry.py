@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from ..tls import httpx_verify, with_ssl_hint
 from .anthropic import AnthropicClient
 from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error, resolve_reasoning_mode
 from .copilot import CopilotClient, copilot_models
@@ -55,11 +56,16 @@ async def fetch_models(cfg: ProviderConfig) -> list[str]:
         if cfg.api_key:
             headers["Authorization"] = f"Bearer {cfg.api_key}"
     headers.update(cfg.extra_headers or {})
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(url, headers=headers)
-        if resp.status_code >= 400:
-            raise classify_http_error(resp.status_code, resp.text, cfg.name)
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=30.0, verify=httpx_verify()) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.TimeoutException as exc:
+        raise ProviderError(f"{cfg.name} model list timed out: {exc}", code="timeout", retryable=True, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise ProviderError(with_ssl_hint(f"Could not reach {cfg.name}: {exc}", exc), code="connection", retryable=True, detail=str(exc)) from exc
+    if resp.status_code >= 400:
+        raise classify_http_error(resp.status_code, resp.text, cfg.name)
+    data = resp.json()
     items = data.get("data") if isinstance(data, dict) else None
     ids: list[str] = []
     for it in items or []:

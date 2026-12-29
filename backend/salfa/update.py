@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .tls import httpx_verify
 
 MAX_STEP_OUTPUT = 4000
 DEFAULT_REPOSITORY = "fm94/Salfa"
@@ -198,6 +199,7 @@ def _http_get_json(url: str, *, timeout: float = 20.0) -> Any:
             timeout=timeout,
             follow_redirects=True,
             headers={"Accept": "application/vnd.github+json", "User-Agent": f"salfa/{__version__}"},
+            verify=httpx_verify(),
         )
     except httpx.HTTPError as exc:
         raise UpdateHttpError(f"could not reach GitHub: {exc}") from exc
@@ -215,7 +217,7 @@ def _http_get_text(url: str, *, timeout: float = 20.0) -> str:
     import httpx
 
     try:
-        resp = httpx.get(url, timeout=timeout, follow_redirects=True, headers={"User-Agent": f"salfa/{__version__}"})
+        resp = httpx.get(url, timeout=timeout, follow_redirects=True, headers={"User-Agent": f"salfa/{__version__}"}, verify=httpx_verify())
     except httpx.HTTPError as exc:
         raise UpdateHttpError(f"could not download {url}: {exc}") from exc
     if resp.status_code != 200:
@@ -234,6 +236,7 @@ def _download_asset(url: str, dest: Path, *, timeout: float = 300.0) -> tuple[in
         with httpx.stream(
             "GET", url, timeout=timeout, follow_redirects=True,
             headers={"User-Agent": f"salfa/{__version__}"},
+            verify=httpx_verify(),
         ) as resp:
             if resp.status_code != 200:
                 raise UpdateHttpError(f"download failed: HTTP {resp.status_code} for {url}")

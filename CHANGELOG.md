@@ -9,7 +9,21 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
-_No unreleased changes yet._
+### Fixed
+
+- **Windows/work-PC TLS error when adding or testing providers** (`Could not reach Command
+  Code: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer
+  certificate (_ssl.c:1006)`) — Salfa's httpx clients defaulted to certifi's fixed public-CA
+  bundle, so corporate root CAs installed in the Windows/macOS certificate store (TLS-inspecting
+  proxies on work machines) were rejected. All outbound HTTP clients (OpenAI-compatible,
+  Anthropic, Copilot, model discovery, update checks/downloads, web extraction/SearXNG, pricing
+  refresh, CLI bridge) now use `salfa.tls.httpx_verify()`: the OS trust store via `truststore`
+  by default, an optional extra CA PEM via `SALFA_CA_BUNDLE` / `SSL_CERT_FILE` /
+  `REQUESTS_CA_BUNDLE`, and an explicit `SALFA_INSECURE_TLS=1` last resort. Certificate
+  verification errors now include an actionable hint, `packaging/salfa.spec` bundles
+  truststore's platform backends in the frozen binaries, and `tests/test_tls.py` guards that
+  every `httpx` call passes `verify=` (including a real private-CA HTTPS handshake test).
+  **Note:** existing 0.3.0 installs need the next release (or a source run) to get the fix.
 
 ## [0.3.0] - 2026-12-29
 

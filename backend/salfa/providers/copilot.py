@@ -16,6 +16,7 @@ from typing import Any, AsyncIterator
 
 import httpx
 
+from ..tls import httpx_verify, with_ssl_hint
 from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error, collect_completion
 
 GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98"
@@ -43,7 +44,7 @@ def clear_token_cache() -> None:
 
 
 def _client(transport: httpx.AsyncBaseTransport | None = None, timeout: float = 30.0) -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=timeout, transport=transport or _transport_override)
+    return httpx.AsyncClient(timeout=timeout, transport=transport or _transport_override, verify=httpx_verify())
 
 
 async def start_device_flow(*, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
@@ -56,7 +57,7 @@ async def start_device_flow(*, transport: httpx.AsyncBaseTransport | None = None
                 headers={"Accept": "application/json", "User-Agent": "Salfa/0.1"},
             )
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Could not reach GitHub: {exc}", code="connection", retryable=True) from exc
+        raise ProviderError(with_ssl_hint(f"Could not reach GitHub: {exc}", exc), code="connection", retryable=True) from exc
     if resp.status_code >= 400:
         raise ProviderError(f"GitHub device flow failed: {resp.text[:300]}", code="auth", status=resp.status_code)
     data = resp.json()
@@ -86,7 +87,7 @@ async def poll_device_flow(device_code: str, *, transport: httpx.AsyncBaseTransp
                 headers={"Accept": "application/json", "User-Agent": "Salfa/0.1"},
             )
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Could not reach GitHub: {exc}", code="connection", retryable=True) from exc
+        raise ProviderError(with_ssl_hint(f"Could not reach GitHub: {exc}", exc), code="connection", retryable=True) from exc
     if resp.status_code >= 400:
         return {"status": "error", "error": resp.text[:300]}
     data = resp.json()
@@ -117,7 +118,7 @@ async def fetch_copilot_token(gh_token: str, *, transport: httpx.AsyncBaseTransp
         async with _client(transport) as client:
             resp = await client.get(COPILOT_TOKEN_URL, headers=headers)
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Could not reach GitHub Copilot: {exc}", code="connection", retryable=True) from exc
+        raise ProviderError(with_ssl_hint(f"Could not reach GitHub Copilot: {exc}", exc), code="connection", retryable=True) from exc
     if resp.status_code in (401, 403):
         raise ProviderError(
             "GitHub rejected the Copilot token request. Your GitHub account may not have an active Copilot subscription, or the sign-in expired — reconnect in Settings → Providers.",
@@ -145,7 +146,7 @@ async def copilot_user(gh_token: str, *, transport: httpx.AsyncBaseTransport | N
         async with _client(transport) as client:
             resp = await client.get(GITHUB_USER_URL, headers={"Authorization": f"Bearer {gh_token}", "Accept": "application/vnd.github+json", "User-Agent": "Salfa/0.1"})
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Could not reach GitHub: {exc}", code="connection", retryable=True) from exc
+        raise ProviderError(with_ssl_hint(f"Could not reach GitHub: {exc}", exc), code="connection", retryable=True) from exc
     if resp.status_code in (401, 403):
         raise ProviderError("GitHub rejected the stored token — sign in again.", code="auth", status=resp.status_code)
     if resp.status_code >= 400:
@@ -182,7 +183,7 @@ async def copilot_models(gh_token: str, *, transport: httpx.AsyncBaseTransport |
         async with _client(transport) as client:
             resp = await client.get(f"{tok['base_url'].rstrip('/')}/models", headers=headers)
     except httpx.HTTPError as exc:
-        raise ProviderError(f"Could not reach GitHub Copilot: {exc}", code="connection", retryable=True) from exc
+        raise ProviderError(with_ssl_hint(f"Could not reach GitHub Copilot: {exc}", exc), code="connection", retryable=True) from exc
     if resp.status_code in (401, 403):
         raise ProviderError("GitHub Copilot rejected the request — reconnect your GitHub account.", code="auth", status=resp.status_code, detail=resp.text[:300])
     if resp.status_code >= 400:
