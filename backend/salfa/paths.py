@@ -80,4 +80,9 @@ class Paths:
             self.logs_dir,
         ):
             d.mkdir(parents=True, exist_ok=True)
+            if os.name != "nt":
+                try:
+                    os.chmod(d, 0o700)  # state, snapshots and config live here — keep it private
+                except OSError:
+                    pass
         return self

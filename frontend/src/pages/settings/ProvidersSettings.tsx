@@ -662,7 +662,7 @@ function CopilotAuth({ providerId, needsSave, onEnsureSaved, onConnected, onDisc
           <div className="copilot-flow__code" data-testid="copilot-user-code">{flow.user_code}</div>
           <div className="copilot-flow__hint">
             Open{' '}
-            <a href={flow.verification_uri_complete || flow.verification_uri} target="_blank" rel="noreferrer" className="link">
+            <a href={flow.verification_uri_complete || flow.verification_uri} target="_blank" rel="noreferrer noopener" className="link">
               {flow.verification_uri.replace(/^https?:\/\//, '')} <ExternalLink size={11} />
             </a>{' '}
             and enter the code above. Waiting for you to authorize{polling ? '…' : ''}

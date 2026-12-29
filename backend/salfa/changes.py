@@ -160,10 +160,16 @@ class ChangeTracker:
     def _walk_files(self, root: Path) -> list[Path]:
         out: list[Path] = []
         skip = SNAPSHOT_SKIP_DIRS
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = sorted(d for d in dirnames if d.lower() not in skip)
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            # Symlinks are not workspace content: following them would snapshot/read files outside.
+            dirnames[:] = sorted(
+                d for d in dirnames if d.lower() not in skip and not os.path.islink(os.path.join(dirpath, d))
+            )
             for fn in sorted(filenames):
-                out.append(Path(dirpath) / fn)
+                p = Path(dirpath) / fn
+                if p.is_symlink():
+                    continue
+                out.append(p)
                 if len(out) >= SNAPSHOT_MAX_FILES:
                     return out
         return out

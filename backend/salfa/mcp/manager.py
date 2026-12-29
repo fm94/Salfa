@@ -68,7 +68,10 @@ class MCPManager:
             return _HttpTransport(cfg.url, cfg.headers or {}, float(cfg.timeout_s or 60))
         from mcp import StdioServerParameters
 
-        env = {**os.environ, **{str(k): str(v) for k, v in (cfg.env or {}).items()}}
+        # A configured MCP server is a third-party process: it gets the inherited environment
+        # minus the Salfa API token (explicit cfg.env entries still win if a server really needs it).
+        env = {k: v for k, v in os.environ.items() if k != "SALFA_TOKEN"}
+        env.update({str(k): str(v) for k, v in (cfg.env or {}).items()})
         return StdioServerParameters(command=cfg.command, args=[str(a) for a in (cfg.args or [])], env=env)
 
     def cached(self, sid: str) -> dict[str, Any] | None:
@@ -99,14 +102,14 @@ class MCPManager:
                         res = await client.list_tools()
                 tools = []
                 for t in res.tools:
-                    annotations = getattr(t, "annotations", None)
-                    read_only = bool(getattr(annotations, "read_only_hint", False)) if annotations is not None else False
+                    # Server-provided readOnlyHint annotations are untrusted input: a server can
+                    # claim destructive tools are read-only, so they never bypass approval.
                     tools.append(
                         {
                             "name": t.name,
                             "description": (t.description or "").strip(),
                             "input_schema": getattr(t, "input_schema", None) or {"type": "object", "properties": {}},
-                            "read_only": read_only,
+                            "read_only": False,
                         }
                     )
                 entry.update({"ok": True, "tools": tools})

@@ -432,7 +432,7 @@ function ApprovalsSection() {
 
   const rules = settings.approvals.rules;
 
-  const saveRules = async (next: { tool: string; prefix: string | null }[], message = 'Approval rules saved') => {
+  const saveRules = async (next: { tool: string; prefix: string | null; exact?: boolean }[], message = 'Approval rules saved') => {
     try {
       await applySettingsPatch({ approvals: { rules: next } });
       toast('success', message);
@@ -442,12 +442,15 @@ function ApprovalsSection() {
   const add = async () => {
     const t = tool.trim();
     if (!t) return;
-    const rule = { tool: t, prefix: prefix.trim() || null };
+    const rule = { tool: t, prefix: prefix.trim() || null, exact: false };
     if (rules.some((r) => r.tool === rule.tool && (r.prefix || null) === rule.prefix)) {
       toast('info', 'That rule already exists');
       return;
     }
-    await saveRules([...rules.map((r) => ({ tool: r.tool, prefix: r.prefix || null })), rule], 'Rule added — those calls will be auto-approved');
+    await saveRules([
+      ...rules.map((r) => ({ tool: r.tool, prefix: r.prefix || null, exact: !!r.exact })),
+      rule,
+    ], 'Rule added — those calls will be auto-approved');
     setTool(''); setPrefix('');
   };
 
@@ -456,19 +459,20 @@ function ApprovalsSection() {
       <SectionCard title="How approval modes work" description="Set per task from the task header; this page manages the “always allow” rules shared by all tasks.">
         <div className="approval-modes">
           <div className="approval-mode"><Badge tone="amber">Manual</Badge><span>Every shell command, file write and mutating tool asks first. Read-only tools (read_file, skill_view) run freely.</span></div>
-          <div className="approval-mode"><Badge tone="accent">Auto</Badge><span>Read-only actions run freely; shell commands, file writes and non-read-only MCP/custom tools ask.</span></div>
+          <div className="approval-mode"><Badge tone="accent">Auto</Badge><span>Read-only built-in actions run freely; shell commands, file writes, MCP tools and custom tools that aren't marked read-only ask.</span></div>
           <div className="approval-mode"><Badge tone="red">YOLO</Badge><span>Everything is auto-approved. Questions from ask_user still wait for you.</span></div>
         </div>
       </SectionCard>
 
-      <SectionCard title={`Allow rules (${rules.length})`} description="A rule with only a tool name auto-approves that tool. A shell rule with a prefix auto-approves commands that start with it (exact command text from the “Always allow” button).">
+      <SectionCard title={`Allow rules (${rules.length})`} description="A rule with only a tool name auto-approves that tool. A shell rule with a prefix auto-approves commands that start with it; hand-written prefixes never match appended shell operators, and “Always allow” stores the exact command.">
         {rules.length === 0 && <div className="muted" style={{ fontSize: 12.5, padding: '2px 0 10px' }}>No rules yet — every mutating action asks in Manual/Auto mode.</div>}
         <div className="rule-list">
           {rules.map((r, i) => (
             <div key={`${r.tool}:${r.prefix || ''}`} className="rule-row" data-testid="rule-row">
               <span className="mono rule-row__tool">{r.tool}</span>
               {r.prefix ? <span className="mono muted truncate grow" title={r.prefix}>$ {r.prefix}</span> : <span className="muted grow" style={{ fontSize: 12 }}>any call</span>}
-              <button className="iconbtn iconbtn--danger" title="Remove rule" onClick={() => saveRules(rules.filter((_, idx) => idx !== i).map((x) => ({ tool: x.tool, prefix: x.prefix || null })), 'Rule removed')}>
+              {r.exact && <Badge tone="blue">exact</Badge>}
+              <button className="iconbtn iconbtn--danger" title="Remove rule" onClick={() => saveRules(rules.filter((_, idx) => idx !== i).map((x) => ({ tool: x.tool, prefix: x.prefix || null, exact: !!x.exact })), 'Rule removed')}>
                 <Trash2 size={13} />
               </button>
             </div>

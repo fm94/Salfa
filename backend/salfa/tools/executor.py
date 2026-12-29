@@ -745,6 +745,9 @@ def _iter_files(root: Path, ctx: ToolContext):
         dirnames[:] = sorted(d for d in dirnames if d not in SEARCH_SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d)))
         for fname in sorted(filenames):
             path = Path(dirpath) / fname
+            # Never read through a symlinked file: it could point outside the workspace.
+            if os.path.islink(path):
+                continue
             rel = _display_path(ctx, path)
             yield path, PurePosixPath(rel.replace(os.sep, "/")).as_posix()
             count += 1

@@ -206,7 +206,7 @@ export function McpPage() {
             );
           })}
           <div className="muted" style={{ fontSize: 12, lineHeight: 1.55 }}>
-            Tips: stdio examples — <span className="mono">npx -y @modelcontextprotocol/server-filesystem /path</span>. Tools marked read-only by the server (readOnlyHint) run without approval in Auto mode; others ask. Restarting a server is automatic per call; tool lists are cached for two minutes.
+            Tips: stdio examples — <span className="mono">npx -y @modelcontextprotocol/server-filesystem /path</span>. MCP tools always ask for approval in Auto mode — a server's readOnlyHint annotation is not trusted. Restarting a server is automatic per call; tool lists are cached for two minutes.
           </div>
         </div>
       </div>

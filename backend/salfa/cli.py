@@ -246,9 +246,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     print(BANNER)
     print(f"  Salfa {__version__} — backend {rt.paths.home}")
     print(f"  Open:  {local_url}")
-    print(f"  Token: {token}")
+    if os.environ.get("SALFA_DESKTOP") or os.environ.get("SALFA_HIDE_TOKEN"):
+        # The desktop shell redirects stdout/stderr into its log file; never write the token there.
+        print(f"  Token: (hidden — stored in {rt.paths.token_file})")
+    else:
+        print(f"  Token: {token}")
     if host not in ("127.0.0.1", "localhost", "::1"):
         print(f"  Listening on {host}:{port} (remote clients sign in with the token above)")
+        print("  Security: this is plain HTTP — use a trusted network/VPN or a TLS reverse proxy;")
+        print("            anyone with the token can read files and run commands on this host.")
     print()
     if not args.no_open and not os.environ.get("SALFA_NO_OPEN"):
         try:

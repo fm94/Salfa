@@ -80,7 +80,12 @@ class CustomToolStore:
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def _path(self, name: str) -> Path:
-        return self.dir / f"{name}.yaml"
+        if not isinstance(name, str) or not _NAME_RE.match(name):
+            raise CustomToolError("tool name must be lowercase letters, digits or '_' (max 48 chars)")
+        path = (self.dir / f"{name}.yaml").resolve()
+        if path.parent != self.dir.resolve():
+            raise CustomToolError("invalid tool name")
+        return path
 
     def list(self) -> list[dict[str, Any]]:
         out = []
@@ -118,7 +123,10 @@ class CustomToolStore:
         return self.get(tool_name)  # type: ignore[return-value]
 
     def delete(self, name: str) -> bool:
-        p = self._path(name)
+        try:
+            p = self._path(name)
+        except CustomToolError:
+            return False
         if p.exists():
             p.unlink()
             return True
@@ -155,7 +163,9 @@ async def run_custom_tool(tool: dict[str, Any], args: dict[str, Any], *, workdir
     started = time.time()
     try:
         _check_required(tool, args)
-        env = {**os.environ, **tool.get("env", {})}
+        # Custom tools never need the master API token; don't hand it to them implicitly.
+        env = {k: v for k, v in os.environ.items() if k != "SALFA_TOKEN"}
+        env.update(tool.get("env", {}))
         env["SALFA_TOOL_ARGS"] = json.dumps(args, ensure_ascii=False)
         timeout = float(tool.get("timeout_s") or 60)
         if tool.get("argv"):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from pathlib import Path
@@ -204,6 +205,11 @@ class Database:
             for col, ddl in migrations.items():
                 if col not in cols:
                     self._conn.execute(ddl)
+        if os.name != "nt":
+            try:
+                os.chmod(self.path, 0o600)  # chats, snapshots and debug captures are private
+            except OSError:
+                pass
 
     def close(self) -> None:
         with self._lock:

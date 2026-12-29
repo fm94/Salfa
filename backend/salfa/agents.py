@@ -28,6 +28,8 @@ import yaml
 from .tools.schemas import BUILTIN_TOOL_NAMES
 from .util import atomic_write_text, parse_frontmatter, slugify
 
+_AGENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
 # Re-exported for callers that filter agents' tool allowlists (builtins only).
 
 DEFAULT_SOUL = (
@@ -102,7 +104,12 @@ class AgentStore:
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def _path(self, agent_id: str) -> Path:
-        return self.dir / f"{agent_id}.md"
+        if not isinstance(agent_id, str) or not _AGENT_ID_RE.match(agent_id):
+            raise ValueError("invalid agent id")
+        path = (self.dir / f"{agent_id}.md").resolve()
+        if path.parent != self.dir.resolve():
+            raise ValueError("invalid agent id")
+        return path
 
     def ensure_default(self) -> None:
         if not any(self.dir.glob("*.md")):
@@ -143,21 +150,29 @@ class AgentStore:
         )
 
     def get(self, agent_id: str) -> Agent | None:
-        path = self._path(agent_id)
+        try:
+            path = self._path(agent_id)
+        except ValueError:
+            return None
         if not path.exists():
             return None
         return self._load(path)
 
     def save(self, agent: Agent) -> Agent:
-        agent.id = agent.id or slugify(agent.name)
-        agent.id = re.sub(r"[^a-z0-9_-]", "-", agent.id.lower())
+        raw = (agent.id or slugify(agent.name)).lower()
+        agent.id = re.sub(r"[^a-z0-9_-]+", "-", raw).strip("-_")[:64] or slugify(agent.name, max_len=64)
+        if not _AGENT_ID_RE.match(agent.id):
+            raise ValueError("invalid agent id")
         atomic_write_text(self._path(agent.id), dump_agent(agent))
         return agent
 
     def delete(self, agent_id: str) -> bool:
         if agent_id == "default":
             return False
-        path = self._path(agent_id)
+        try:
+            path = self._path(agent_id)
+        except ValueError:
+            return False
         if path.exists():
             path.unlink()
             return True

@@ -52,7 +52,8 @@ async def test_mcp_discover_and_call_readonly_tool(home: Path, tmp_path: Path, m
     assert entry["ok"] is True, entry.get("error")
     tools = {t["name"]: t for t in entry["tools"]}
     assert {"add", "lookup"} <= set(tools)
-    assert tools["lookup"]["read_only"] is True and tools["add"]["read_only"] is False
+    # The server's readOnlyHint is displayed information only and never bypasses approval.
+    assert tools["lookup"]["read_only"] is False and tools["add"]["read_only"] is False
     assert "Add two numbers" in tools["add"]["description"]
 
     task = rt.create_task(workdir=str(tmp_path), approval_mode="auto")
@@ -60,12 +61,16 @@ async def test_mcp_discover_and_call_readonly_tool(home: Path, tmp_path: Path, m
     names = {t["name"] for t in catalog}
     assert {"mcp.demo.add", "mcp.demo.lookup"} <= names
 
-    # read-only annotation → no approval needed
-    res = await rt.call_extra_tool(task, "mcp.demo.lookup", {"key": "abc"})
+    # even a tool that claims readOnlyHint=True asks for approval in Auto mode
+    lookup_call = asyncio.create_task(rt.call_extra_tool(task, "mcp.demo.lookup", {"key": "abc"}))
+    approval = await wait_until(lambda: (rt.db.pending_approvals(task["id"]) or [None])[0])
+    assert approval["tool"] == "mcp.demo.lookup"
+    rt.resolve_approval(approval["id"], "allow")
+    res = await lookup_call
     assert res["ok"] is True and "value:abc" in res["content"]
     assert rt.db.pending_approvals(task["id"]) == []
 
-    # mutating tool (no read_only hint) → approval gate, then executes
+    # mutating tool → approval gate, then executes
     call = asyncio.create_task(rt.call_extra_tool(task, "mcp.demo.add", {"a": 2, "b": 3}))
     approval = await wait_until(lambda: (rt.db.pending_approvals(task["id"]) or [None])[0])
     assert approval["tool"] == "mcp.demo.add"

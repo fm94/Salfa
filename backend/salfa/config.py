@@ -127,6 +127,7 @@ class AgentSettings(_Model):
 class ApprovalRule(_Model):
     tool: str
     prefix: str | None = None  # e.g. shell command prefix "npm test"
+    exact: bool = False  # "Always allow" on a shell command stores the exact command, not a widening prefix
 
 
 class ApprovalsSettings(_Model):
@@ -337,8 +338,14 @@ class SettingsManager:
     def load(self) -> Settings:
         paths = self.paths.ensure()
         self._env_cache = read_env_file(paths.env_file)
-        for k, v in self._env_cache.items():
-            os.environ[k] = v
+        # Secrets loaded from .env are resolved on demand (resolve_secret / sm.env) and are NOT
+        # copied into os.environ: child processes (shell, MCP servers, custom tools, web worker)
+        # must not inherit every provider key just by being spawned by Salfa.
+        if paths.env_file.exists():
+            try:
+                os.chmod(paths.env_file, 0o600)
+            except OSError:
+                pass
         if paths.config.exists():
             try:
                 raw = yaml.safe_load(paths.config.read_text(encoding="utf-8")) or {}
@@ -395,7 +402,8 @@ class SettingsManager:
 
     # --- secrets ---------------------------------------------------------
     def env(self) -> dict[str, str]:
-        return {**read_env_file(self.paths.env_file), **{k: v for k, v in os.environ.items() if k in self._env_cache}}
+        # The .env file is authoritative so a freshly saved secret wins over a stale process env.
+        return {**{k: v for k, v in os.environ.items() if k in self._env_cache}, **read_env_file(self.paths.env_file)}
 
     def resolve_secret(self, value: str | None) -> str:
         """Resolve a config value that may be a literal or ``${VAR}`` reference."""
@@ -412,7 +420,6 @@ class SettingsManager:
 
     def _store_secret(self, env_var: str, value: str) -> None:
         write_env_var(self.paths.env_file, env_var, value)
-        os.environ[env_var] = value
         self._env_cache[env_var] = value
 
     # --- patching --------------------------------------------------------

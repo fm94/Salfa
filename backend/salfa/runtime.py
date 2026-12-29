@@ -1887,10 +1887,8 @@ class Runtime:
                 return {"ok": False, "content": f"MCP server '{sid}' is not configured or disabled."}
             if not agent.allows_mcp(sid):
                 return {"ok": False, "content": f"MCP server '{sid}' is not enabled for agent '{agent.name}'."}
-            entry = await self.mcp.discover(sid, cfg)
-            spec = next((t for t in entry.get("tools", []) if t["name"] == tool_name), None) if entry.get("ok") else None
-            read_only = bool(spec.get("read_only")) if spec else False
-            if needs_approval(self.settings, task["approval_mode"], tool, args, read_only=read_only):
+            # Never trust a server's read_only hint for the approval decision.
+            if needs_approval(self.settings, task["approval_mode"], tool, args, read_only=False):
                 decision = await self.request_approval(task, new_id("cli", 4), tool, args, {"kind": "tool", "name": tool, "args": args})
                 if decision["decision"] != "allow":
                     reason = (decision.get("reason") or "").strip()

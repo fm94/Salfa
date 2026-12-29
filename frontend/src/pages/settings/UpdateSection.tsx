@@ -212,8 +212,8 @@ export function UpdateSection() {
                     {status.behind > 0 && <Badge tone="accent">{status.behind} release behind</Badge>}
                   </div>
                   <div className="update-status__repo mono" title={status.repo}>
-                    <a href={status.repo_url || status.repo} target="_blank" rel="noreferrer">{status.repository || 'fm94/Salfa'}</a>
-                    {status.release_url ? <>  →  <a href={status.release_url} target="_blank" rel="noreferrer">{status.latest_tag || 'releases'}</a></> : null}
+                    <a href={status.repo_url || status.repo} target="_blank" rel="noreferrer noopener">{status.repository || 'fm94/Salfa'}</a>
+                    {status.release_url ? <>  →  <a href={status.release_url} target="_blank" rel="noreferrer noopener">{status.latest_tag || 'releases'}</a></> : null}
                     {'  ·  GitHub Releases (latest)'}
                   </div>
                   {mode === 'binary' && status.executable && (

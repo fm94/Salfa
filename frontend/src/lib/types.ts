@@ -73,7 +73,7 @@ export interface SettingsData {
     compaction: CompactionSettings;
     shell: { timeout_s: number; max_output_chars: number };
   };
-  approvals: { rules: { tool: string; prefix: string | null }[] };
+  approvals: { rules: { tool: string; prefix: string | null; exact?: boolean }[] };
   learning: { mode: 'auto' | 'suggest' | 'off'; trigger: 'turn_end' | 'task_end' | 'manual'; max_writes_per_task: number };
   memory: { enabled: boolean; memory_char_limit: number; user_char_limit: number; refresh: 'next_task' | 'new_epoch' };
   skills: { enabled: boolean; disabled: string[]; max_index_items: number; index_desc_limit: number };
