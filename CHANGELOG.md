@@ -7,7 +7,7 @@ for prereleases. The version has a single source of truth — `__version__` in
 `backend/salfa/__init__.py` — bumped with `python3 scripts/bump_version.py` (see
 [RELEASING.md](docs/RELEASING.md)).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-29
 
 ### Added
 
@@ -260,7 +260,8 @@ First public release.
   and any Python ≥ 3.11 platform); one-line installers
   (`install.sh` / `install.ps1`); GitHub Actions CI and release workflows.
 
-[Unreleased]: https://github.com/fm94/Salfa/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/fm94/Salfa/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/fm94/Salfa/releases/tag/v0.4.0
 [0.3.0]: https://github.com/fm94/Salfa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/fm94/Salfa/releases/tag/v0.2.0
 [0.1.0]: https://github.com/fm94/Salfa/releases/tag/v0.1.0

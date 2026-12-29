@@ -1,7 +1,7 @@
 {
   "name": "salfa-desktop",
   "productName": "Salfa",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Salfa desktop app — native window around the local Salfa server (CLI and web UI stay available)",
   "private": true,
   "main": "main.js",
