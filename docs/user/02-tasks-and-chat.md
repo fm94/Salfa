@@ -57,8 +57,9 @@ while debug capture is enabled in Settings — **Debug** (see
 [Debugging](13-debugging.md)). Quick chats only have Chat. The selected tab (and the open
 file / search state) is remembered per task for the session.
 
-Footer (status bar) shows server health, task status, context usage, cache rate, **cache
-state** (cold / hot), tokens in/out, **session cost** and latency. The cost segment is present
+Footer (status bar) shows task status, context usage, cache rate, **cache
+state** (cold / hot), tokens in/out, **session cost** and latency (the active backend is in
+the sidebar connection chip). The cost segment is present
 for every task and quick chat: `$…` when a cost is known, `—` when the provider reports none
 and no pricing is configured (hover it for the source and token totals). The chat meta line
 under an answer shows the model, tokens, that call's cost (when reported) and latency — cache

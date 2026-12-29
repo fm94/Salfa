@@ -73,7 +73,16 @@ database, config, frontend build, token and reports readable answers.
   (`Ctrl+Shift+R`).
 - **GUI shows “Reconnecting…”** — the backend stopped or restarted; check the terminal
   running `salfa serve` and the logs in `<home>/logs/`. When it is back the page reconnects
-  and resyncs by itself.
+  and resyncs by itself. If the chip stays on “Reconnecting…” while the server menu shows both
+  servers green, the WebSocket was blocked — fixed for remote servers on LAN/VPN (loopback GUI
+  origins are now accepted by the remote backend's WebSocket handshake).
+- **Update not detected / settings or remote servers missing after an update** — opening
+  Settings → Update now always performs a fresh check, and the app checks once a day in the
+  background. Remote server profiles moved to `~/.salfa/servers.json` on the local backend
+  (`0600`) so a desktop update/restart on a new local port no longer loses them; other
+  settings live in `~/.salfa/config.yaml` and tasks/memory in `~/.salfa/state.db` as before.
+  After a self-update the backend restarts itself on the same port; the page waits and
+  reloads automatically.
 
 ## Providers and models
 

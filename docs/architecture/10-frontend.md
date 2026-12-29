@@ -502,12 +502,18 @@ pane on the right for the selected file (`changes-file-view`).
   creation and quick-chat fallback. `ws.ts` keeps reading `getApiBase()` / `getToken()` of the
   active target.
 - Profiles (`ServerProfile { id, name, baseUrl, token, isLocal, status, version, error }`) are
-  persisted in localStorage under `salfa.servers.v1` (`{activeId, profiles}`); the local
-  profile has `id: "local"`, `baseUrl: ""` (this page's origin) and is always present.
-  Pre-multi-server installs migrate their single remote (`salfa.baseUrl` + `salfa.token`) into
-  a profile on first boot; the local token is refreshed from `window.__SALFA_TOKEN__` when the
-  page is served by the local backend. The legacy `salfa.token` / `salfa.baseUrl` keys mirror
-  the active profile.
+  persisted twice: in localStorage (`salfa.servers.v1`, `{activeId, profiles}`) and on the
+  local backend via `GET/PUT /api/client-servers` → `<home>/servers.json` (`0600`, remote
+  profiles only; schema/URL/id validation in `client_servers.py`). The server copy is
+  authoritative across origins: the desktop shell picks a new local port on every launch (and
+  after updates), which changes the browser origin and wipes localStorage, so `boot()` fetches
+  the registry from the local backend first, merges any localStorage-only profiles (migration)
+  and restores `active_id`. Every server mutation calls `persistServers` → localStorage +
+  best-effort PUT. The local profile has `id: "local"`, `baseUrl: ""` (this page's origin) and
+  is always present. Pre-multi-server installs migrate their single remote (`salfa.baseUrl` +
+  `salfa.token`) into a profile on first boot; the local token is refreshed from
+  `window.__SALFA_TOKEN__` when the page is served by the local backend. The legacy
+  `salfa.token` / `salfa.baseUrl` keys mirror the active profile.
 - Store actions: `addServer` (verifies with `apiFor(...).verify()` then stores it online
   without changing the default), `removeServer` (remote only; falls back to local when it was
   active), `switchServer` (verifies, closes the WS, resets tasks/details/meta/settings/agents,
@@ -517,15 +523,20 @@ pane on the right for the selected file (`changes-file-view`).
   switches and opens the task) and `createQuickChat` (always the local profile: creates the
   quick chat through `apiFor(local)` while a remote server is active, then switches back and
   opens it).
-- UI: `components/ServerSwitcher.tsx` renders the active server in the status bar (the
-  `backend` segment and the task-less footer) and as the sidebar `Live · <name>` chip; its
-  portal-rendered popover lists every server with status dot, URL/version, active check,
+- UI: `components/ServerSwitcher.tsx` renders only the sidebar `Live · <name>` chip (the
+  status-bar backend segment was removed and `drop-statusbar-backend` migrates old configs);
+  its portal-rendered popover lists every server with status dot, URL/version, active check,
   click-to-switch and *Manage servers…*. Settings → Backend lists the servers (status,
   *local*/*default* badges, *Use as default*, *Remove*), *Check connections* and the
   *Add & connect* form. `NewTaskDialog` has a Server `<select>`: for the active server it
   reuses store settings/agents, otherwise it fetches `getSettings()`, `agents()` and
   `recentDirs()` through `apiFor(profile)` (clearing folders when the server changes), passes
   the target to `DirBrowser` (new `target` prop) so *Browse…* lists that machine's filesystem,
-  and creates through `createTaskOnServer`.
+  and creates through `createTaskOnServer`. The store also holds `updateStatus`: `loadEverything`
+  reads the cached status (`GET /api/update/status?fetch=false`), the sidebar brand shows an
+  update badge when `can_update`, a WebSocket `update.status` event (from the daily background
+  check) updates it and shows a one-time toast, and `UpdateSection` always requests a fresh
+  `fetch=true` check when opened (after painting the cached result) so a stale "up to date"
+  can never hide a new release.
 
 Next: [Persistence →](11-persistence.md)

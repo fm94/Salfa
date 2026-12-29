@@ -62,9 +62,10 @@ background tasks), and mounts the WebSocket + SPA routes.
   Salfa token is required."}`. `GET /api/auth/verify` exists for the SPA to test a token.
 - **WebSocket**: `/ws` accepts the token from `Sec-WebSocket-Protocol: salfa, <token>` (the
   browser UI; server selects `salfa`), or for non-browser clients `x-salfa-token` /
-  `?token=`. Browser `Origin` is validated: a loopback Host requires a loopback Origin, a
-  remote Host must match the Origin's host:port. Wrong token → close 4401; bad Origin →
-  close 4403.
+  `?token=`. Browser `Origin` is validated: a loopback Host requires a loopback Origin; a
+  remote Host accepts the matching Host origin, loopback GUI origins (a local desktop/browser
+  UI switching its default backend to a remote LAN/VPN server — matching the CORS policy) and
+  exact `SALFA_CORS_ORIGINS`. Wrong token → close 4401; bad Origin → close 4403.
 - **Local convenience**: when `index.html` is requested by a loopback **peer and** with a
   loopback `Host` header (`127.0.0.1`, `::1`, `localhost`), the app injects
   `<script nonce="…">window.__SALFA_TOKEN__="…"</script>` into `<head>` and allows exactly
@@ -96,6 +97,8 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `GET /api/meta` | → `{version, home, paths, python, platform, provider_presets?, counts…}` (About page) |
 | `GET /api/settings` | → settings object with providers' keys reduced to `api_key_set` |
 | `PATCH /api/settings` | partial settings merge (any section) → saved settings; emits `settings.updated`; `__clear__` clears a key |
+| `GET /api/client-servers` | → `{active_id, profiles: [{id, name, baseUrl, token, isLocal: false}]}` from `<home>/servers.json` (`Cache-Control: no-store`; remote server profiles/tokens so desktop port changes lose nothing) |
+| `PUT /api/client-servers` | `{active_id, profiles}` → validated/normalized saved registry (`0600`, remote ids `[A-Za-z0-9_-]{1,64}`, http(s) URLs only, tokens ≤ 4096 chars without newlines; 400 on invalid input) |
 
 ### Providers & update
 
@@ -104,8 +107,8 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `POST /api/providers/{pid}/test` | `{model?}` → `{ok, error?}` (live tiny completion) |
 | `POST /api/providers/{pid}/fetch-models` | → `{models: [ids]}` |
 | `POST /api/providers/discover` | draft or existing provider config (`{provider_id?}` or `{type, base_url, api_key?, id?}`) → `{models: [{id, context_window, max_tokens, reasoning, api?, known}], count, provider}` (`api` = Copilot route `chat`/`responses`/`messages`) |
-| `GET /api/update/status` | → `{available, behind, ahead, dirty, can_update, reason, enabled, sha, remote_sha, branch, upstream, error?, notes?…}` |
-| `POST /api/update/apply` | `{restart?: bool}` → `{ok, error, steps: [{name, ok, output}], before, after, status, restarting?, restart_note?}` |
+| `GET /api/update/status?fetch=` | `fetch=false` serves the persisted cache (`<home>/cache/update_status.json`, invalidated when `version`/repository/remote differ) without network; `fetch=true` (default) runs a live check and persists it → `{available, behind, ahead, dirty, can_update, reason, enabled, auto_restart, auto_check, sha, remote_sha, branch, upstream, error?, latest_tag?, …}` |
+| `POST /api/update/apply` | `{restart?: bool}` → `{ok, error, steps: [{name, ok, output}], before, after, status, restarting?, restart_note?, restart_error?}`; on success stamps `last_update_at`, updates the status cache and emits ephemeral `update.status`; with restart it spawns the replacement on the same port and exits the old process with code 0 after 0.8 s (desktop watchdog in `<home>/logs/restart.log`) |
 | `POST /api/providers/copilot/device` | → `{device_code, user_code, verification_uri, expires_in, interval}` |
 | `POST /api/providers/copilot/poll` | `{device_code, provider_id?}` → `{status: ok|pending|slow_down|expired|denied|error, user?, provider_id, connected, message?}` (on `ok`, verifies the token, stores the GitHub token as the provider key + `type=copilot` + default base URL, emits `settings.updated`) |
 | `GET /api/providers/copilot/status?provider_id=` | → `{connected, user?, base_url?, error?}` (user lookup cached per token) |

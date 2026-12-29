@@ -172,19 +172,22 @@ GUI — on the desktop app and localhost it signs in automatically) is always pr
    (`salfa serve --host 0.0.0.0`, e.g. `http://192.168.1.20:8788`) and its token
    (`cat ~/.salfa/token` on that machine). *Add & connect* verifies the connection and adds
    it to the list with an online dot and its version — the default stays what it was.
-2. Switch the default server from the **status bar dropdown** (the server name next to the
-   server icon) or the sidebar `Live · <server>` chip; *Use as default* in Settings does the
-   same. The sidebar/status bar always show the active server's name, and the dropdown lists
-   every server with live status dots.
+2. Switch the default server from the sidebar `Live · <server>` chip (or *Use as default*
+   in Settings). The chip always shows the active server's name, and its dropdown lists
+   every server with live status dots. (The old duplicate switcher in the status bar was
+   removed.)
 3. **New task** has a **Server** field: pick any server there and its agents, providers,
    models, recent folders and *Browse…* directory picker are loaded from that machine.
    Starting the task switches the default server to it and opens the task.
 4. **Quick chats always use the local server** — there is no server picker for them; starting
    one while a remote server is active creates the quick chat locally and switches back.
 
-Tokens are stored in the browser's localStorage for this origin. The browser talks directly
-to remote servers, so all connections must be http(s) and the remote server must be reachable
-from this machine (Salfa's API allows cross-origin requests by default).
+Remote server profiles (including their tokens) are persisted by the local backend in
+`~/.salfa/servers.json` (`0600`) and cached in the browser's localStorage. That keeps them
+across restarts and updates — the desktop app picks a new local port on each launch, which
+would otherwise wipe localStorage. The browser talks directly to remote servers, so all
+connections must be http(s) and the remote server must be reachable from this machine
+(Salfa's API allows cross-origin requests from localhost/LAN by default).
 
 ## First run: add a provider
 

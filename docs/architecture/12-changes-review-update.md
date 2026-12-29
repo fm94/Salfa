@@ -134,7 +134,22 @@ Settings → Update (`update` section): `enabled` (default true), `repository`
 (empty → auto-detect the checkout Salfa runs from: walks up from the package file to a
 directory with .git), `remote` (origin), `branch` (empty = current branch),
 `install_command` / `build_command` (empty = auto), `restart` (default true),
+`auto_check` (default true: background check at most once a day),
 `last_update_at` (stamped on success).
+
+### Checking & caching
+
+`Runtime.get_update_status(fetch)` wraps `update_mod.check_status` under a lock. A check with
+`fetch=true` persists the result to `<home>/cache/update_status.json` (`0600`); `fetch=false`
+serves that cache when its `version` matches `__version__` and its repository/remote still
+match the config (so a result from an older build or different repo is ignored). Opening
+Settings → Update paints the cached status then **always** requests `fetch=true`, so a cached
+"up to date" can never hide a newer release. `Runtime.start_auto_update()` (started from the
+FastAPI lifespan) wakes every 5 minutes but runs `maybe_auto_check_update()` only when
+`enabled && auto_check` and the cached `checked_at` is older than 24 h (1 h retry after
+`fetch_failed`). Background checks emit an ephemeral `update.status` WebSocket event; the SPA
+shows a sidebar update badge (next to the version) and a one-time toast. Manual/failed checks
+behave the same way and update the same cache.
 
 Every install stays **connected to the repository**: a git checkout tracks its remote branch;
 a standalone binary (`sys.frozen`) or a pip wheel install (no `.git`) tracks the GitHub
@@ -227,7 +242,7 @@ temp dir, then `[sys.executable, "-m", "pip", "install", "-q", "--upgrade", <whe
 The repository slug in `update.repository` is validated as `owner/name` before calling the
 GitHub API.
 
-### Restart (`spawn_restart(home, host, port)`)
+### Restart (`spawn_restart(home, host, port, *, desktop=False, watch_parent_pid=None)`)
 
 The API handler (`POST /api/update/apply {restart}`) runs `apply_update` in a thread; if it
 succeeded and `restart` is allowed (`update.restart` and the request flag) it schedules
@@ -237,20 +252,27 @@ succeeded and `restart` is allowed (`update.restart` and the request flag) it sc
 "--no-open"]`, with `SALFA_RESTART_DELAY=2.0` and stdout/stderr appended to
 `<home>/logs/restart.log`. `cli.main()` sleeps for `SALFA_RESTART_DELAY` seconds before doing
 anything, so the fresh process (binary included — no Python launcher) waits for the old server
-to exit; the current process is signalled (`SIGTERM`) 0.8 s after the HTTP response so uvicorn
-releases the port. The host/port are the ones the server was started with
-(`rt.serve_host_port`, remembered in `cmd_serve`). The GUI reconnects automatically; the
-response carries `restarting: true` and a `restart_note`.
+to exit. The API then runs `_finish_update_restart(rt)`: after 0.8 s (response flushed) it
+awaits `rt.shutdown()` and exits with `os._exit(0)`. Host/port are the ones the server was
+started with (`rt.serve_host_port`, remembered in `cmd_serve`). The GUI polls `/api/health`
+and reloads automatically; the response carries `restarting: true` and a `restart_note`.
 
-**Desktop app (`SALFA_DESKTOP=1`)**: the Electron shell owns the server child process, so the
-API installs the update but does **not** restart/kill the backend — `restart_note` tells the
-user to restart the Salfa app, which then launches the new binary.
+**Desktop app (`SALFA_DESKTOP=1`)**: the same in-place restart is used. The old Electron shell
+treats a clean child exit (code 0) silently, so the window stays open while the new server
+takes over the same port and the page reconnects/reloads with the new embedded UI. New shells
+also pass `SALFA_ELECTRON_PID`; for older shells `desktop_parent_pid()` walks the process
+ancestry (skipping PyInstaller's same-binary bootloader) to find the Electron main process.
+The replacement server gets `SALFA_DESKTOP=1` and `SALFA_WATCH_PARENT_PID`; the parent
+watchdog started in `Runtime.startup()` (`update.start_parent_watchdog`) polls every 2 s and
+exits the replacement when Electron is gone, so quitting the desktop app never leaves an
+orphan backend behind.
 
 Tests (`test_update.py`) build scratch git repositories (`origin` bare + clones) and run
 `check_status`/`apply_update` with `run_install=False/run_build=False` or trivial custom
 commands; release tests monkeypatch `_http_get_json` / `_download_asset` / `_http_get_text` /
 `_run` to cover up-to-date, update-available, unsupported-platform, fetch failure, binary
-replacement, checksum mismatch, pip upgrade and the desktop restart note.
+replacement, checksum mismatch, pip upgrade, the daily check cache, and the desktop restart
+watchdog env (spawn + PID detection).
 
 ## 4. Related GUI pieces
 
@@ -259,9 +281,10 @@ replacement, checksum mismatch, pip upgrade and the desktop restart note.
   `Runtime.build_preview`, not via `changes.py`).
 - Settings → Update (`frontend/src/pages/settings/UpdateSection.tsx`): git mode shows commit
   badges, dirty files, commits-to-pull list and step results; release mode shows the connected
-  repository, current version, latest release tag, platform asset and release notes, and
-  auto-checks GitHub Releases on open. Both share the apply result table, restart note and
-  update-settings card (release mode swaps the git remote/branch/custom-command fields for
-  `repository` + the read-only `GitHub Releases · latest` channel).
+  repository, current version, latest release tag, platform asset and release notes. Opening
+  the section paints the cached result and always fires a fresh status check; both modes share
+  the apply result table, restart note and update-settings card (`auto_check` switch included;
+  release mode swaps the git remote/branch/custom-command fields for `repository` + the
+  read-only `GitHub Releases · latest` channel).
 
 Next: [Development guide →](13-development.md)
