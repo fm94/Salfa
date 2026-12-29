@@ -3,10 +3,12 @@
 import type { ReactElement } from 'react';
 import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Snowflake, Timer, Zap } from 'lucide-react';
 import { useStore, useActiveTask } from '../lib/store';
+import { BranchSwitcher } from './BranchSwitcher';
 import { cls, fmtCost, fmtNumber, fmtPercent, fmtTokens, shortModel, statusLabel } from '../lib/format';
 
 export const STATUS_ITEMS: { id: string; label: string }[] = [
   { id: 'status', label: 'Task status' },
+  { id: 'branches', label: 'Workspace branches' },
   { id: 'model', label: 'Model' },
   { id: 'context', label: 'Context usage' },
   { id: 'tokens', label: 'Tokens in / out' },
@@ -26,7 +28,7 @@ export function StatusBar() {
   const task = useActiveTask();
   const settings = useStore((s) => s.settings);
   const wsOpen = useStore((s) => s.wsOpen);
-  const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency'];
+  const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'branches', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency'];
 
   if (!task) {
     return (
@@ -63,6 +65,7 @@ export function StatusBar() {
         {statusLabel(task.status)}
       </span>
     ),
+    branches: task.kind === 'quick' ? null : <BranchSwitcher key="branches" task={task} />,
     model: (
       <span key="model" className="sb-item" title={`${task.provider_id} / ${task.model}`}>
         <Cpu size={12} />

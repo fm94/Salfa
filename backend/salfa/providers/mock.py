@@ -6,6 +6,9 @@ Directives understood in the *last* user message:
 - ``mock:shell <command>``         → shell tool call
 - ``mock:ask <question>``          → ask_user tool call
 - ``mock:memory <text>``           → memory add tool call
+- ``mock:wfplan goal :: step | step`` → workflow_plan tool call
+- ``mock:wfupdate s1 done note``    → workflow_update tool call (or JSON args)
+- ``mock:wfadd s1 :: new step``     → workflow_update add_steps tool call
 - ``mock:slow <seconds> <text>``   → streams ``text`` slowly for N seconds
 - anything else                    → "Mock reply: <text>"
 
@@ -23,6 +26,14 @@ from typing import Any, AsyncIterator
 
 from ..util import dumps, estimate_messages_tokens, estimate_tokens, new_id
 from .base import ChatRequest, ProviderConfig, capture_request, capture_response, collect_completion
+
+
+def json_loads_safe(raw: str) -> dict[str, Any]:
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except (TypeError, ValueError):
+        return {}
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -218,11 +229,35 @@ class MockClient:
         elif last.get("role") == "tool":
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
             text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"
-        elif last_user.startswith("mock:workflow "):
-            rest = last_user[len("mock:workflow ") :].strip()
-            rest = rest.split("<workflow-status>")[0].strip().splitlines()[0] if rest.strip() else ""
-            stage_id, _, summary = rest.partition(" ")
-            tool_calls = [{"id": new_id("call", 4), "name": "workflow_complete", "arguments": dumps({"stage_id": stage_id.strip(), "summary": summary.strip()})}]
+        elif last_user.startswith("mock:wfplan "):
+            rest = last_user[len("mock:wfplan "):].split("<workflow-status>")[0].strip()
+            goal, _, steps_raw = rest.partition("::")
+            steps = [{"title": s.strip()} for s in steps_raw.split("|") if s.strip()]
+            tool_calls = [{"id": new_id("call", 4), "name": "workflow_plan", "arguments": dumps({"goal": goal.strip() or "Task plan", "steps": steps})}]
+        elif last_user.startswith("mock:wfupdate "):
+            rest = last_user[len("mock:wfupdate "):].split("<workflow-status>")[0].strip()
+            if rest.startswith("{"):
+                args = json_loads_safe(rest)
+                tool_calls = [{"id": new_id("call", 4), "name": "workflow_update", "arguments": dumps(args)}]
+            else:
+                parts = rest.split(None, 2)
+                args: dict[str, Any] = {}
+                if parts:
+                    args["step_id"] = parts[0]
+                if len(parts) > 1:
+                    args["status"] = parts[1]
+                if len(parts) > 2:
+                    args["note"] = parts[2]
+                tool_calls = [{"id": new_id("call", 4), "name": "workflow_update", "arguments": dumps(args)}]
+        elif last_user.startswith("mock:wfadd "):
+            rest = last_user[len("mock:wfadd "):].split("<workflow-status>")[0].strip()
+            after, _, steps_raw = rest.partition("::")
+            steps = [{"title": s.strip()} for s in steps_raw.split("|") if s.strip()]
+            args = {"add_steps": steps}
+            after = after.strip()
+            if after and after != "-":
+                args["insert_after"] = after
+            tool_calls = [{"id": new_id("call", 4), "name": "workflow_update", "arguments": dumps(args)}]
         elif last_user.startswith("mock:edit "):
             rest = last_user[len("mock:edit ") :]
             path, _, content = rest.partition(" ")

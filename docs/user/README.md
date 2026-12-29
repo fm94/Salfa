@@ -10,7 +10,7 @@ No programming required — though Salfa is aimed at people who work on code.
 | 3 | [Quick chats](03-quick-chats.md) | The context-free chat mode (with web search and page reading) |
 | 4 | [Files, editor & search](04-files-editor-search.md) | Browsing, editing, searching and quick-opening files; the Changes tab; the Review tab |
 | 5 | [Workspace folders & @references](05-workspace-references.md) | Adding extra project folders, `@file#symbol` mentions, project standards files |
-| 6 | [Workflows](06-workflows.md) | Designing stage graphs and having the agent follow them |
+| 6 | [Workflows](06-workflows.md) | The live task plan: planning, progress, added steps and the full timeline |
 | 7 | [Agents, providers & models](07-agents-models-providers.md) | Agents, provider setup, model discovery, GitHub Copilot sign-in, reasoning effort, per-purpose models |
 | 8 | [Skills, memory & learning](08-skills-memory-learning.md) | Skills (incl. the skill creator assistant), memory files & history, the learning inbox |
 | 9 | [Tools, custom tools & MCP](09-tools-mcp-custom.md) | Built-in tools, **free web search & page extraction** (`web_search`, `web_extract`, SearXNG), the `salfa` CLI bridge, custom YAML tools, MCP servers |

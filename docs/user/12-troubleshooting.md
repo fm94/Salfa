@@ -157,8 +157,8 @@ database, config, frontend build, token and reports readable answers.
 - **Step limit reached (max steps)** — a turn hit `agent.max_steps` (default 100). It no
   longer shows an error: the agent gets a final wrap-up step without tools and the task ends
   idle with a summary of what is done and what is left. Send “continue” to keep going, split
-  the work into smaller requests, raise the limit, or bind a [workflow](06-workflows.md) to
-  keep the agent focused.
+  the work into smaller requests, raise the limit, or let the agent plan with the
+  [Workflow](06-workflows.md) tab to keep it focused.
 - **The agent keeps ending right after editing without running tests** — the verify nudge
   (`agent.verify_nudge`, on by default) usually catches this; if the model still skips tests,
   mention the exact test command in your request. Verification detection covers pytest,
@@ -174,8 +174,9 @@ database, config, frontend build, token and reports readable answers.
   enter at prompt-epoch boundaries: press **Reload context** (or start a new task), or set
   Memory refresh to `new_epoch`.
 - **Cache rate dropped after an action** — anything that changes the system prompt starts a
-  new epoch: *Reload context*, switching model, binding/editing a workflow, changing workspace
-  folders, model switch, compaction with `new_epoch` refresh. Normal chatting does not.
+  new epoch: *Reload context*, switching model, changing workspace folders, changing the agent,
+  compaction with `new_epoch` refresh. Normal chatting does not. (The task workflow plan updates
+  live without a new epoch.)
   Changing the **reasoning effort** does not either (it is only a request parameter).
 - **Cache rate stays at 0%** — usually not a bug: providers only cache prompts above a
   minimum size (a few hundred tokens; tiny quick chats and first greetings legitimately
@@ -189,11 +190,17 @@ database, config, frontend build, token and reports readable answers.
   served from cache. A cold first answer followed by hot follow-ups is the expected pattern;
   cold on every turn means the prefix keeps changing (new `prompt_epoch`) or the provider
   isn't reusing the cache for that model/upstream.
-- **A workflow node's edit didn't seem to do anything** — click the node's **pencil** (or
-  double-click the node, or select it and press **Edit node** in the bar under the canvas):
-  an **Edit node** dialog opens with the label, the stage selector and a shortcut to the stage
-  definition. Changes are part of the draft — press **Save** to persist them.
-- **My steered message didn't take effect immediately** — steers are injected at the *next
+- **Branches dropdown shows no branch / "not a git repository"** — branch info is resolved per
+  workspace folder with `git` on PATH. Non-git folders are listed as *not git*; detached HEADs
+  show `detached @<sha>`. Click the refresh icon in the dropdown after external checkouts. A
+  GitHub branch link appears only when the folder has a `github.com` remote.
+- **PR list is empty after reload** — PR links are saved on the task the moment you press
+  *Add PR link* (`tasks.prs`); check you are looking at the same task and that the URL starts
+  with `http://` or `https://`. Quick chats have no PR button.
+- **Statistics show 0 tokens for the period** — usage is recorded per model call; check the
+  selected period (try *All time*) and that the provider reports usage. Old calls outside the
+  window are excluded by design.
+- **A steered message didn't take effect immediately** — steers are injected at the *next
   step* (after the current model call finishes). If the model is in a long tool call, wait or
   press Stop. Queued messages wait for the run to end.
 - **A shell command hangs** — the shell tool times out after `agent.shell.timeout_s`
@@ -229,30 +236,36 @@ database, config, frontend build, token and reports readable answers.
 - **A diff is huge or truncated** — very large files/changes are capped by the API; inspect
   them in a terminal.
 
-## Workflows
+## Workflows (task plan)
 
-- **Stages don't turn green** — the workflow must be bound under *Task workflow* in the
-  Workflow tab, and the agent must call `workflow_complete` with the stage id from the plan
-  (`[n1]` etc.). Check the tool cards in the chat; the tool's result lists the remaining
-  stages. Editing a bound workflow rebuilds the prompt epoch, so the new plan is used from
-  the next step.
-- **The agent skips ahead** — the `<workflow-status>` block and the tool reply tell it what
-  is next; labels that clearly describe each node help. You can also steer: “finish the Build
-  stage before moving on”.
-- **A stage is missing from the palette** — built-in stages you deleted are hidden; use *New
-  stage* to add your own, or restore `workflows.json` from a backup.
-- **Workflow changes not visible on a running task** — the epoch rebuild happens on save
-  (idle) or on the next message (running); if the task is awaiting approval, the change
-  applies after that step.
+- **The Workflow tab says the agent is waiting to plan** — the first agent turn creates the
+  plan with `workflow_plan`. If your task was created before 0.6.0 and its existing prompt
+  epoch has no workflow instructions, start a new task (or use *Reload context*) so the agent
+  gets them; otherwise check the chat for a tool error (plan already exists → the agent must
+  use `workflow_update`; quick chats cannot have a plan).
+- **A step stays "in progress"** — the agent updates the plan with `workflow_update`. You can
+  steer it: “mark the current workflow step done and continue”. Marking a step `done` or
+  `skipped` starts the next pending one automatically.
+- **The agent got stuck and did something else** — it should add the new work with
+  `workflow_update(add_steps=…, insert_after=…)`; the step appears with the **Added later**
+  badge and in *Planned vs. executed* / the timeline. Steer it to call `workflow_update` if
+  it forgets.
+- **Workflow missing after switching from an older version** — `workflows.json` and the old
+  binding are no longer used; they can be deleted. Plans live on tasks (`tasks.workflow`) and
+  are created fresh by the agent.
+- **No planning tools in the request** — check the Tools/Debug tab: the two workflow tools are
+  appended to every regular task's tool list regardless of the agent's tool selection; quick
+  chats never get them.
 
 ## Memory, skills, learning
 
 - **Memory save rejected (budget)** — the file is over its character budget (defaults 2 200 /
   1 375). Consolidate or remove an entry (entries are separated by a line `§`), or raise the
   budget in Settings → Context & learning → Memory.
-- **Reflection never runs** — check Mode isn't *Off* and *When to reflect* isn't *Only when I
-  ask*; then look for an error toast/learning row. Reflection needs a working auxiliary model
-  (or the task's model). Use the ✨ **Learn now** button to force it.
+- **Reflection never runs** — by design it only runs when you click ✨ **Learn now** (or run
+  `salfa learn`); nothing is learned automatically after a turn or task. If the run fails,
+  check *What the Learn button does* is not *Off*, then look for an error toast/learning row.
+  Reflection needs a working auxiliary model (or the task's model).
 - **A learning was applied that I don't want** — open the Memory & learning page, find it in
   the Learnings list and press **Undo**; or restore the previous memory version from history.
 - **Skill not visible to the agent** — it may be disabled on the Skills page, excluded by the
@@ -321,8 +334,9 @@ database, config, frontend build, token and reports readable answers.
   `--log-level info` or `debug`). A task's provider error is also stored on the task and shown
   in the chat banner.
 - **Backup everything** — copy the home dir (default `~/.salfa`): `config.yaml`, `.env`,
-  `state.db`, `memory/`, `skills/`, `agents/`, `tools/`, `workflows.json`, `snapshots/`,
-  `token`. Restore while Salfa is stopped.
+  `state.db`, `memory/`, `skills/`, `agents/`, `tools/`, `snapshots/`, `token`. Restore while
+  Salfa is stopped. (`workflows.json` from versions before 0.6.0 is no longer used and need not
+  be backed up.)
 - **Clean reset** — stop Salfa and delete `~/.salfa` (this deletes tasks, memory, skills you
   created, agents, keys and the token). New token and fresh config are generated on the next
   start. `frontend/dist` and the database can also be rebuilt: `pip install -e backend`,

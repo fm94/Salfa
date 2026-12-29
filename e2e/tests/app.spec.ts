@@ -248,6 +248,12 @@ test('learning: reflection updates memory, user profile and skills; undo works',
     page,
     'Please save: LEARN: e2e npm test runs the suite\nLEARN_USER: e2e prefers short answers\nSKILL: e2e-check | E2E quick check',
   );
+  await expect(page.locator('.chat__inner')).toContainText('Mock reply:');
+  await expect(page.getByTestId('statusbar')).toContainText('Idle');
+  await page.waitForTimeout(300);
+  // learning is manual-only: nothing was learned automatically — click the Learn button
+  await page.getByTestId('learn-now').click();
+  await expect(page.locator('.toast', { hasText: 'Reflection complete' })).toBeVisible({ timeout: 20_000 });
 
   await page.locator('.navitem', { hasText: 'Memory & learning' }).click();
   await expect(page.locator('[data-testid="learning-row"]')).toHaveCount(3, { timeout: 20_000 });
@@ -741,60 +747,93 @@ test('@ mentions reference files and symbols like Copilot', async ({ page }) => 
   await expect(page.locator('.chat__inner')).toContainText('Mock reply:');
 });
 
-test('workflow tab: bind a plan, colour stages green as they complete, author workflows and stages', async ({ page }) => {
+test('workflow tab: agent plans the task, steps turn green, added steps and full timeline are shown', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E workflow');
   await page.getByTestId('tab-workflow').click();
-  await expect(page.getByTestId('workflow-tab')).toBeVisible();
-  await expect(page.locator('[data-testid="wf-stage"]')).toHaveCount(11);
+  const wf = page.getByTestId('workflow-tab');
+  await expect(wf).toBeVisible();
+  await expect(wf).toHaveAttribute('data-has-plan', '0');
+  await expect(wf).toContainText('Waiting for the agent to plan this task');
+  await expect(page.locator('[data-testid="wf-stage"]')).toHaveCount(0); // old palette is gone
 
-  // bind the premade "Quick fix" workflow (implement → test)
-  await page.getByTestId('wf-bind').selectOption('quick-fix');
-  await expect(page.locator('.toast', { hasText: 'Workflow bound' })).toBeVisible();
-  const node1 = page.locator('[data-testid="wf-node"][data-node-id="n1"]');
-  const node2 = page.locator('[data-testid="wf-node"][data-node-id="n2"]');
-  await expect(node1).toHaveAttribute('data-next', '1');
-
-  // complete the first stage from chat
+  // the agent creates the plan when the task starts
   await page.getByTestId('tab-chat').click();
-  await send(page, 'mock:workflow n1 implemented the feature');
-  await expect(page.locator('.chat__inner')).toContainText('Stage \'Implement\' marked complete');
-  await expect(page.locator('.chat__inner')).toContainText('Next stage: Test');
+  await send(page, 'mock:wfplan Build the feature :: Inspect code | Implement | Run tests');
+  await expect(page.locator('.chat__inner')).toContainText('Workflow plan created');
   await page.getByTestId('tab-workflow').click();
-  await expect(node1).toHaveAttribute('data-done', '1');
-  await expect(node1).toHaveClass(/is-done/);
-  await expect(node2).toHaveAttribute('data-next', '1');
-  await expect(page.getByTestId('workflow-badge')).toHaveText('1');
+  await expect(wf).toHaveAttribute('data-has-plan', '1');
+  await expect(page.getByTestId('wf-goal')).toHaveText('Build the feature');
+  const steps = page.getByTestId('wf-step');
+  await expect(steps).toHaveCount(3);
+  await expect(steps.nth(0)).toHaveAttribute('data-step-id', 's1');
+  await expect(steps.nth(0)).toHaveAttribute('data-status', 'in_progress');
+  await expect(steps.nth(0)).toHaveAttribute('data-origin', 'planned');
+  await expect(steps.nth(1)).toHaveAttribute('data-status', 'pending');
+  await expect(page.getByTestId('workflow-badge')).toHaveText('0/3');
+  await expect(page.getByTestId('wf-diagram')).toBeVisible();
 
-  // create a new workflow and build it from the palette (linear chain auto-connects)
-  await page.getByTestId('wf-new').click();
-  await expect(page.locator('.toast', { hasText: 'Workflow created' })).toBeVisible();
-  await expect(page.getByTestId('wf-name')).toHaveValue('New workflow');
-  await expect(page.getByTestId('wf-node')).toHaveCount(0);
-  await page.getByTestId('wf-name').fill('E2E flow');
-  await page.locator('[data-testid="wf-stage"][data-stage="plan"] [data-testid="wf-add-stage"]').click();
-  await page.locator('[data-testid="wf-stage"][data-stage="test"] [data-testid="wf-add-stage"]').click();
-  await page.locator('[data-testid="wf-stage"][data-stage="build"] [data-testid="wf-add-stage"]').click();
-  await expect(page.getByTestId('wf-node')).toHaveCount(3);
-  await expect(page.getByTestId('wf-edge')).toHaveCount(2);
-  // manual connection: node 1 → node 3
-  await page.locator('[data-testid="wf-node"]').first().getByTestId('wf-link').click();
-  await expect(page.getByTestId('wf-linking-hint')).toBeVisible();
-  await page.locator('[data-testid="wf-node"]').nth(2).click();
-  await expect(page.getByTestId('wf-edge')).toHaveCount(3);
-  await page.getByTestId('wf-save').click();
-  await expect(page.locator('.toast', { hasText: 'Workflow saved' })).toBeVisible();
-  await expect(page.getByTestId('wf-select').locator('option', { hasText: 'E2E flow' })).toHaveCount(1);
+  // finishing step 1 turns it green and activates step 2
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:wfupdate s1 done read the code');
+  await expect(page.locator('.chat__inner')).toContainText('Workflow updated.');
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s1"]')).toHaveAttribute('data-status', 'done');
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s1"]')).toHaveClass(/is-done/);
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s1"]')).toContainText('read the code');
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s2"]')).toHaveAttribute('data-status', 'in_progress');
+  await expect(page.getByTestId('workflow-badge')).toHaveText('1/3');
+  await expect(page.getByTestId('wf-progress')).toContainText('1/3');
 
-  // create a custom stage from the stage editor
-  await page.getByTestId('wf-new-stage').click();
-  await page.getByTestId('wf-stage-id').fill('e2e-lint');
-  await page.getByTestId('wf-stage-name').fill('Lint');
-  await page.getByTestId('wf-stage-instructions').fill('Run the linter and fix every warning.');
-  await page.getByTestId('wf-stage-save').click();
-  await expect(page.locator('.toast', { hasText: 'Stage saved' })).toBeVisible();
-  await expect(page.locator('[data-testid="wf-stage"][data-stage="e2e-lint"]')).toBeVisible();
-  await expect(page.locator('[data-testid="wf-stage"][data-stage="e2e-lint"]')).toContainText('Lint');
+  // getting stuck: an unplanned step is added after s2 and labelled as added later
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:wfadd s2 :: Fix flaky test');
+  await expect(page.locator('.chat__inner')).toContainText('Workflow updated.');
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.getByTestId('wf-step')).toHaveCount(4);
+  const added = page.locator('[data-testid="wf-step"][data-origin="added"]');
+  await expect(added).toHaveCount(1);
+  await expect(added).toContainText('Fix flaky test');
+  await expect(added).toContainText('Added later');
+  await expect(page.getByTestId('wf-added-step')).toHaveCount(1);
+  await expect(page.getByTestId('wf-planned-step')).toHaveCount(3);
+  await expect(page.getByTestId('wf-timeline')).toContainText('Step added');
+  await expect(page.getByTestId('wf-breakdown')).toContainText('Added while executing (1)');
+
+  // complete the rest: the final workflow records planned, added, skipped and the timeline
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:wfupdate s2 done implemented');
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s2"]')).toHaveAttribute('data-status', 'done');
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s4"]')).toHaveAttribute('data-status', 'in_progress');
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:wfupdate s4 done fixed');
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s4"]')).toHaveAttribute('data-status', 'done');
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s3"]')).toHaveAttribute('data-status', 'in_progress');
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:wfupdate s3 skipped no test suite');
+  await page.getByTestId('tab-workflow').click();
+  await expect(wf).toHaveAttribute('data-completed', '1');
+  await expect(page.locator('[data-testid="wf-step"][data-step-id="s3"]')).toHaveAttribute('data-status', 'skipped');
+  await expect(page.locator('[data-testid="wf-step"][data-status="done"]')).toHaveCount(3);
+  await expect(page.getByTestId('wf-progress')).toContainText('3/4');
+  await expect(page.getByTestId('workflow-badge')).toHaveText('3/4');
+  await expect(page.locator('.wf__stats')).toContainText('Workflow complete');
+  await expect(page.getByTestId('wf-breakdown')).toContainText('Completed');
+  await expect(page.locator('[data-testid="wf-event"][data-action="added"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="wf-event"][data-action="skipped"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="wf-event"][data-action="done"]').first()).toBeVisible();
+
+  // reload keeps the whole plan and progress
+  await page.reload();
+  await expect(page.locator('.app')).toBeVisible();
+  const item = page.locator('[data-testid="task-item"]', { hasText: 'E2E workflow' });
+  await item.click();
+  await page.getByTestId('tab-workflow').click();
+  await expect(page.getByTestId('wf-goal')).toHaveText('Build the feature');
+  await expect(page.locator('[data-testid="wf-step"]')).toHaveCount(4);
+  await expect(page.locator('[data-testid="wf-step"][data-origin="added"]')).toHaveCount(1);
 });
 
 test('skill creator assistant drafts a skill and saves it', async ({ page }) => {
@@ -1019,7 +1058,9 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   // Tools page lists the two free web tools as read-only, never-gated built-ins
   await page.locator('.navitem', { hasText: 'Tools' }).click();
   const tiles = page.getByTestId('builtin-tool');
-  await expect(tiles).toHaveCount(11);
+  await expect(tiles).toHaveCount(13);
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="workflow_plan"]')).toBeVisible();
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="workflow_update"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="grep"]')).toContainText('read-only');
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="grep"]')).toContainText('Search file contents');
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="glob"]')).toContainText('Find files by glob pattern');
@@ -1143,42 +1184,119 @@ test('debug tab: captures requests (system prompt, history) and responses when e
   await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/debug:\s*\n\s+enabled: false/);
 });
 
-test('workflow tab: the node editor modal edits label and stage (default workflow = single Implement node)', async ({ page }) => {
+test('task states and PR links: lifecycle pills, sidebar icons and PR list persist', async ({ page }) => {
   await boot(page);
-  await createTask(page, 'E2E node editor');
-  await page.getByTestId('tab-workflow').click();
-  await expect(page.getByTestId('workflow-tab')).toBeVisible();
-  // the Default workflow comes first and is a single Implement node
-  const sel = page.getByTestId('wf-select');
-  await expect(sel.locator('option').first()).toContainText('Default');
-  await sel.selectOption('default');
-  const node = page.locator('[data-testid="wf-node"]').first();
-  await expect(page.locator('[data-testid="wf-node"]')).toHaveCount(1);
-  await expect(node).toHaveAttribute('data-stage', 'implement');
-  await expect(sel).toHaveValue('default');
+  await createTask(page, 'E2E lifecycle & PRs');
+  const item = page.locator('[data-testid="task-item"]', { hasText: 'E2E lifecycle & PRs' });
 
-  // click the pencil → a real editor modal opens (this used to show only a tiny bottom strip)
-  await node.hover();
-  await node.getByTestId('wf-edit-node').click();
-  const editor = page.getByTestId('wf-node-editor');
-  await expect(editor).toBeVisible();
-  await expect(page.getByTestId('wf-node-stage')).toHaveValue('implement');
-  await expect(page.getByTestId('wf-node-stage-info')).toContainText('Implement the changes');
-  await page.getByTestId('wf-node-label').fill('Ship the feature');
-  await expect(node).toContainText('Ship the feature');
-  await page.getByTestId('wf-node-stage').selectOption('test');
-  await expect(node).toHaveAttribute('data-stage', 'test');
-  await expect(page.getByTestId('wf-node-stage-info')).toContainText('Run the project');
-  await page.getByTestId('wf-node-done').click();
-  await expect(editor).toHaveCount(0);
+  // add a PR link for the primary workspace folder
+  await page.getByTestId('pr-button').click();
+  await expect(page.getByTestId('pr-dialog')).toBeVisible();
+  await expect(page.getByTestId('pr-root')).toHaveValue('.repo');
+  await page.getByTestId('pr-url').fill('https://github.com/acme/e2e/pull/9');
+  await page.getByTestId('pr-title').fill('E2E PR');
+  await page.getByTestId('pr-submit').click();
+  await expect(page.getByTestId('pr-item')).toHaveCount(1);
+  await expect(page.getByTestId('pr-item')).toContainText('E2E PR');
+  await expect(page.getByTestId('pr-item')).toContainText('.repo');
+  await expect(page.getByTestId('pr-link')).toHaveAttribute('href', 'https://github.com/acme/e2e/pull/9');
+  await expect(page.getByTestId('pr-count')).toHaveText('1');
+  await expect(item.getByTestId('task-pr-count')).toHaveText('1');
 
-  // "Edit stage definition…" jumps from the node editor to the stage editor
-  await node.hover();
-  await node.getByTestId('wf-edit-node').click();
-  await page.getByTestId('wf-edit-stage-from-node').click();
-  await expect(page.getByTestId('wf-stage-instructions')).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByTestId('wf-stage-instructions')).toHaveCount(0);
+  // validation error stays inside the form
+  await page.getByTestId('pr-url').fill('not-a-url');
+  await page.getByTestId('pr-submit').click();
+  await expect(page.getByTestId('pr-error')).toContainText('http://');
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  // persists across reload
+  await page.reload();
+  await expect(page.locator('.app')).toBeVisible();
+  await item.click();
+  await expect(page.getByTestId('pr-count')).toHaveText('1');
+  await page.getByTestId('pr-button').click();
+  await expect(page.getByTestId('pr-item')).toContainText('E2E PR');
+  await page.getByTestId('pr-remove').click();
+  await expect(page.getByTestId('pr-dialog')).toContainText('No PR links yet');
+  await expect(page.getByTestId('pr-count')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  // mark done → green check + Done tag in the sidebar
+  await page.getByTestId('task-state-pill').click();
+  await page.getByTestId('task-state-option-done').click();
+  await expect(item).toHaveAttribute('data-lifecycle', 'done');
+  await expect(item).toHaveClass(/task-life-done/);
+  await expect(item.getByTestId('task-state-tag')).toHaveText('Done');
+  await expect(item.locator('.task-life-icon.is-done')).toBeVisible();
+  await expect(page.getByTestId('task-state-pill')).toContainText('Done');
+
+  // abandoned → dimmed/struck-through with X icon
+  await page.getByTestId('task-state-pill').click();
+  await page.getByTestId('task-state-option-abandoned').click();
+  await expect(item).toHaveAttribute('data-lifecycle', 'abandoned');
+  await expect(item).toHaveClass(/task-life-abandoned/);
+  await expect(item.getByTestId('task-state-tag')).toHaveText('Abandoned');
+  await expect(item.locator('.task-life-icon.is-abandoned')).toBeVisible();
+
+  // back to active
+  await page.getByTestId('task-state-pill').click();
+  await page.getByTestId('task-state-option-active').click();
+  await expect(item).toHaveAttribute('data-lifecycle', 'active');
+  await expect(item.getByTestId('task-state-tag')).toHaveCount(0);
+});
+
+test('status bar branch dropdown shows each workspace folder, branch and GitHub link', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E branches');
+  const switcher = page.getByTestId('branch-switcher');
+  await expect(switcher).toBeVisible();
+  await expect(switcher).toContainText('main');
+  await switcher.click();
+  await expect(page.getByTestId('branch-menu')).toBeVisible();
+  const row = page.getByTestId('branch-row');
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute('data-root', '.repo');
+  await expect(row).toHaveAttribute('data-branch', 'main');
+  await expect(row).toHaveAttribute('data-git', '1');
+  await expect(row).toContainText('.repo');
+  await expect(row).toContainText('primary');
+  await expect(row).toContainText('main');
+  await expect(page.getByTestId('branch-github-link')).toHaveAttribute('href', 'https://github.com/e2e/salfa-fixture/tree/main');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('branch-menu')).toHaveCount(0);
+  // quick chats have no workspace branch segment
+  await page.getByTestId('quick-chat').click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  await expect(page.getByTestId('branch-switcher')).toHaveCount(0);
+});
+
+test('settings statistics page shows token, cost, cache, model and task stats with period switching', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-stats').click();
+  const stats = page.getByTestId('stats-section');
+  await expect(stats).toBeVisible();
+  await expect(page.getByTestId('stats-kpis')).toBeVisible();
+  await expect(page.locator('[data-testid="stat-total-tokens"] .stats-kpi__value')).not.toHaveText('0');
+  await expect(page.getByTestId('stat-cache-hit')).toContainText('%');
+  await expect(page.getByTestId('stat-cost')).toContainText('$');
+  await expect(page.getByTestId('stats-models')).toContainText('mock');
+  await expect(page.getByTestId('stats-purposes')).toContainText('Tasks (main loop)');
+  await expect(page.locator('[data-testid="stats-chart"] svg rect').first()).toBeVisible();
+  await expect(page.getByTestId('stats-top-tasks')).toBeVisible();
+
+  await page.getByTestId('stats-period-7').click();
+  await expect(page.getByTestId('stats-section')).toContainText('last 7 days');
+  await expect(page.locator('[data-testid="stat-total-tokens"] .stats-kpi__value')).not.toHaveText('0');
+  await page.getByTestId('stats-period-0').click();
+  await expect(page.getByTestId('stats-section')).toContainText('all recorded usage');
+  await expect(page.getByTestId('stats-tasks')).toContainText('Created');
+
+  // clicking a top task opens it
+  const top = page.getByTestId('stats-top-task').first();
+  await expect(top).toBeVisible();
+  await top.click();
+  await expect(page.getByTestId('task-view')).toBeVisible();
 });
 
 test('files tab: several files open as tabs; the tree follows and highlights the active file', async ({ page }) => {

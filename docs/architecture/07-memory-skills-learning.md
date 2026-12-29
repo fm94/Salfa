@@ -143,7 +143,7 @@ Who calls it:
 | REST | `GET /api/skills` (with `disabled`, counts, builtin dir), `POST /api/skills` (create), `GET/PUT/DELETE /api/skills/{name}`, `POST /api/skills/install {source_type, value}` |
 | CLI | `salfa skill list|view|create|patch|delete|install` (direct file access, no server needed) |
 | learning | `apply_learning` kinds `skill_create` (create with origin `learned`) and `skill_patch` (patch) |
-| workflow stage (kind `skill`) | plan text tells the model to `skill_view(<skill>)` |
+| task workflow (agent adds a step for it) | `workflow_update` notes can point to `skill_view(<skill>)` |
 | prompt | index at epoch build; standards-style gating by `skills.enabled`, `context.skills`, `skills.disabled`, `agent.skills` |
 
 ### Skill-creator assistant (`skills/assist.py`)
@@ -168,16 +168,16 @@ Who calls it:
 
 `agent/learning.py` implements **propose → apply → undo** over memory and skills.
 
-### Reflection run: `run_reflection(rt, task, *, scope="turn", explicit=False)`
+### Reflection run: `run_reflection(rt, task, *, explicit=False)`
 
-1. **Gating**: skip silently if neither memory nor skills is enabled; if `mode == "off"` and
-   not explicit; if `trigger == "manual"` and not explicit (automatic calls are skipped — the
-   `Learn now`/`salfa learn` path passes `explicit=True`).
-2. **Message window**: `scope == "task"` or explicit → all messages; otherwise messages with
-   `seq > task.last_reflection_seq` (only what happened since the last reflection). If there is
-   no substantive assistant message in the window → `{skipped: "nothing new to learn"}`.
-   `last_reflection_seq` is advanced to the newest seq before parsing the reply (so a failed
-   parse doesn't retry the same window forever).
+Reflection is **manual only** — it runs exclusively through `rt.learn_now(task_id)` /
+`POST /api/tasks/{tid}/learn` / the *Learn now* button / `salfa learn`. There is no automatic
+trigger and no `last_reflection_seq` or `_reflections` scheduler anymore.
+
+1. **Gating**: skip if neither memory nor skills is enabled; if `mode == "off"` (even manual
+   calls return a skipped/off response); memory or skills disabled.
+2. **Message window**: all active messages of the task (whole task). If there is
+   no substantive assistant message → `{skipped: "nothing new to learn"}`.
 3. **Prompt** (`REFLECT_SYSTEM` + assembled user text): existing `MEMORY.md` and `USER.md`
    with their budgets and current sizes, the existing skill index, and a rendered transcript
    (users/steering messages ≤ 2 000 chars, assistant text ≤ 1 500 + `[calls] name(args≤120)`,
@@ -211,12 +211,11 @@ Who calls it:
      on `applied`, `learned_writes` is incremented.
 7. Returns `{proposals, results: [{id, status, summary}], usage, model}`.
 
-**Automatic trigger**: `Runtime.after_worker` schedules `_reflection_bg` (deduplicated per
-task in `_reflections`) when the task ended `idle`, was not stopped, `mode != "off"` and
-`trigger != "manual"` — i.e. at the end of every completed run/turn (the `task_end` option
-behaves the same; `manual` disables automatic runs). **Explicit trigger**:
-`POST /api/tasks/{tid}/learn` → `rt.learn_now(task_id)` → `run_reflection(..., scope="task",
-explicit=True)`; also `salfa learn` inside the task's shell.
+**Explicit trigger (the only path)**: `POST /api/tasks/{tid}/learn` → `rt.learn_now(task_id)`
+→ `run_reflection(..., explicit=True)`; also `salfa learn` inside the task's shell. `mode`
+controls whether a manual run applies immediately (`auto`) or leaves proposals pending
+(`suggest`); `off` disables it. `max_writes_per_task` caps how many proposals one manual run
+applies.
 
 ### `apply_learning(rt, learning, task=None)`
 

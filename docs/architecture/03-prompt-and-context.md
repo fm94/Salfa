@@ -45,11 +45,11 @@ ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash`
 1. resolves the agent and task kind;
 2. for a quick chat: empty memory snapshot, no standards, no skills, no workflow, no git;
 3. otherwise reads **fresh** inputs: `memory.snapshot()` (both files), `workspace(task)`,
-   git root/branch via `tracker.git_root` + `_read_git_branch`, the bound workflow's
-   `plan_text(completed)`;
+   git root/branch via `tracker.git_root` + `_read_git_branch`, and the static
+   `workflow.PROMPT_INSTRUCTIONS` for regular tasks;
 4. calls `build_epoch_payload(...)` → `{system_prompt, tools_hash, tool_count}` where the
    prompt is `build_system_prompt(...)` and the tools are `tools_for_task(agent, kind,
-   workflow_active=bool(workflow_text) and not quick)`;
+   web_enabled=...)` (workflow tools are appended for regular tasks);
 5. stores `system_prompt`, `tools_hash`, `context_window` (from the model spec, default
    128 000) and, when `bump=True`, increments `prompt_epoch`;
 6. writes `epoch_meta:<task_id>` = hashes of the memory snapshot and the skill index;
@@ -61,7 +61,7 @@ ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash`
 | --- | --- |
 | task creation (`create_task`) | `bump=False` (epoch stays 1) |
 | **Reload context** (`POST /tasks/{tid}/reload-context`) | `bump=True` |
-| binding / editing / deleting a bound workflow, changing `extra_dirs` (non-quick) | `bump=True` |
+| changing `extra_dirs` (non-quick) | `bump=True` |
 | switching model/provider (`POST /tasks/{tid}/model`) | `bump=True` (via update path) |
 | compaction with `refresh = new_epoch`? — compaction keeps the epoch; see below | — |
 | memory/skills drift with `memory.refresh = "new_epoch"` | `bump=True` before the next request (`send_message` → `_epoch_drifted`) |
@@ -93,7 +93,7 @@ and `tools_for_task(kind="quick", web_enabled=True)` returns **only the web tool
 allowlist still applies); with `web.enabled` false it returns `[]`. No identity line, no agent
 profile, no rules, no environment/location, no standards, no memory, no skills, no workflow, no
 custom instructions. `_epoch_drifted` is always False for quick chats, and `update_task`
-refuses `workflow_id`/`extra_dirs` on them. The default `context.quick_chat_prompt` mentions
+refuses `extra_dirs` on them and ignores workflow fields. The default `context.quick_chat_prompt` mentions
 the web tools; configs that stored the pre-web-tools default verbatim are upgraded on load
 (`SettingsManager.load` compares against `OLD_QUICK_CHAT_PROMPT`), and custom prompts that
 don't mention `web_search` get `QUICK_WEB_NOTE` appended at build time. Because the prompt
@@ -114,7 +114,7 @@ Every section is deterministic given its inputs. Order and gates:
 | 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` |
 | 4 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
 | 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
-| 6 | `## Workflow plan: <name>` + description + instruction paragraph + numbered `[ ]/[x] [n1] Label — instruction` lines | `workflows.plan_text(wf, completed)` | a workflow is bound and has nodes |
+| 6 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` | `workflow.PROMPT_INSTRUCTIONS` | regular tasks (not quick chats); the live plan is NOT in the epoch |
 | 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
 | 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
 | 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
@@ -274,7 +274,7 @@ the cached prefix before it is untouched:
 | Injected text | Where | Produced by | Stored in |
 | --- | --- | --- | --- |
 | `<referenced-context>` with `@path` / `@path#symbol` code blocks | appended to the user message when it is sent | `runtime.expand_references` (`agent/refs.py` parses, `runtime` resolves & formats) | the message `content`; `meta.refs = [{path, root, symbol, line, missing?}]` |
-| `<workflow-status>` progress block | appended to every user message sent while a workflow is bound | `send_message` → `workflows.status_text(wf, completed)` | the message `content` |
+| `<workflow-status>` progress block | appended at the tail of every user message when the task has a plan | `send_message` → `workflow.status_text(task.workflow)` | the message `content` |
 | `## Context summary (earlier conversation compacted)` | a new `user` message, inserted at compaction time; older rows become `active=0` | `compact_task` | `content`, `meta = {kind: "summary", removed, fallback, model, manual}` |
 | `User answered: …` / approval outcomes / tool output | `tool` role messages | `_handle_tool_call.finish()` | `content`, `meta = {ok, denied?, cancelled?, interrupted?, …}` |
 | `(interrupted)` partial assistant text | assistant message on Stop | `_step_once` cancellation handler | `meta.interrupted = true` |
@@ -328,10 +328,11 @@ reset to an estimate after a compaction and updated by `record_usage`. See
    `<workflow-status>`).
 4. **Deterministic serialisation.** `build_chat_request` produces the same JSON for the same
    inputs — no random ids, no dict-order drift, stable tool order (`BUILTIN_TOOLS` order —
-   web tools skipped while `web.enabled` is false — plus `workflow_complete` last), stable
-   message key sets.
+   web tools skipped while `web.enabled` is false — plus `WORKFLOW_TOOLS` last for regular
+   tasks), stable message key sets.
 5. **Volatile facts are stamped once** (date/time, git branch, host, memory, skills,
-   standards, workflow plan). They change only on `Reload context` or another epoch bump.
+   standards, execution-plan instructions). They change only on `Reload context` or another
+   epoch bump. The live task plan is kept out of the epoch on purpose.
 6. **Tools never live in the system prompt** — they are the separate `tools` parameter, which
    providers cache together with the system prompt prefix.
 

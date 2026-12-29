@@ -18,13 +18,15 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 
 ## What you get
 
-- **Cache-first agent loop** — frozen prompt epoch, append-only history, late compaction, a tiny fixed tool schema (`shell`, file tools, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`) and parallel read-only tool calls.
+- **Cache-first agent loop** — frozen prompt epoch, append-only history, late compaction, a tiny fixed tool schema (`shell`, file tools, `ask_user`, `memory`, `skill_view`, web tools, `workflow_plan`, `workflow_update`) and parallel read-only tool calls.
 - **Approvals & steering** — Manual / Auto / YOLO approval modes with exact command or diff previews; queue follow-ups or steer the running turn; every task runs in its own background worker.
 - **Changes review** — pick a changed file on the left and see the **whole file** with each hunk inline; accept or reject per hunk or per file (rejected hunks are reverted on disk). Git control stays out of the way, with a separate Review tab for branches, stashes and history.
 - **Files, search & quick open** — tabbed CodeMirror editor, project-wide search (`Ctrl+Shift+F`), fuzzy quick open (`Ctrl+Shift+P`), workspace folders and `@file#symbol` references.
-- **Agents, providers & workflows** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, stage-graph workflows, skills, memory and reflection learning.
+- **Task states, PRs & workspace branches** — mark tasks Active / Done / Abandoned with distinct sidebar icons and colours; attach PR links per workspace repository; see the current branch of every workspace folder (with GitHub link and dirty count) in the status-bar dropdown.
+- **Live workflow plan & statistics** — the agent plans each task with `workflow_plan`, updates steps as it executes (green when done), adds later steps with an *Added later* badge, and the Workflow tab shows the full timeline; Settings → Statistics aggregates tokens, cache rate, cost, models, purposes and task/learning counts per period.
+- **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
 - **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
-- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the status bar dropdown or sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
+- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
 
@@ -91,10 +93,10 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 244 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 273 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 39 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 43 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/

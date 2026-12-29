@@ -10,7 +10,7 @@ implementations), `web.py` + `web_worker.py` (free web search & page extraction)
 flowchart LR
     A["assistant message: tool_calls[]"] --> B{"_run_tool_batch"}
     B -->|"consecutive read-only calls<br/>read_file · grep · glob · skill_view · web_*"| C["_handle_parallel_reads<br/>asyncio.gather — rows persisted in call order"]
-    B -->|"shell · write/edit · memory<br/>ask_user · workflow_complete · MCP/custom"| D["_handle_tool_call<br/>sequential barrier"]
+    B -->|"shell · write/edit · memory<br/>ask_user · workflow_plan/update · MCP/custom"| D["_handle_tool_call<br/>sequential barrier"]
     C --> P["_prepare_call: JSON parse<br/>+ repair_tool_call (+ note)"]
     D --> P
     P --> Q{"guardrail: identical call<br/>already returned same result 3×?"}
@@ -27,8 +27,8 @@ flowchart LR
 
 `shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ask_user`, `memory`,
 `skill_view`, `web_search`, `web_extract` — the web pair is filtered out whenever
-`settings.web.enabled` is false (`WEB_TOOL_NAMES`) — plus `WORKFLOW_COMPLETE_TOOL`, appended
-last only while a workflow is bound.
+`settings.web.enabled` is false (`WEB_TOOL_NAMES`) — plus `WORKFLOW_TOOLS` (`workflow_plan`,
+`workflow_update`), appended last for every regular task.
 
 `grep` (regex/literal content search with `include` glob filters) and `glob` (path search) are
 first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozens of
@@ -36,8 +36,9 @@ first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozen
 (`.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, …), cap previews at 2 000
 chars per line and are auto-approved in *auto* mode because they sit in `READ_ONLY_TOOLS`.
 
-**Why the file tools stay (token budget).** The whole eleven-tool schema set serialises to
-~8.0 KB of JSON (≈ 2.0k tokens) — identical bytes on every request, so it is a cache hit;
+**Why the file tools stay (token budget).** The eleven base schemas serialise to ~8.0 KB of
+JSON; with the two workflow tools the full set is ~11–12 KB (≈ 3k tokens) — identical bytes on
+every request, so it is a cache hit;
 `read_file` + `write_file` + `edit_file` + `grep` + `glob` are ~5.7 KB. Dropping the file tools
 in favour of shell would save only a cached prefix slice while costing more in practice: every
 `cat`/`sed`/`python` edit adds an extra model round trip (extra latency + a fresh uncached
@@ -48,12 +49,10 @@ act instead of narrating) — fewer steps is both faster and cache-friendlier, b
 re-sends a prefix that is mostly cached.
 
 ```python
-def tools_for_task(agent, *, kind="task", workflow_active=False, web_enabled=True):
+def tools_for_task(agent, *, kind="task", web_enabled=True):
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
-    tools = tools_for_agent(agent, web_enabled=web_enabled)
-    if workflow_active: tools = tools + [WORKFLOW_COMPLETE_TOOL]
-    return tools
+    return tools_for_agent(agent, web_enabled=web_enabled) + WORKFLOW_TOOLS
 
 def tools_for_agent(agent, *, web_enabled=True, only=None):
     out = []
@@ -67,7 +66,7 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
 
 - **Quick chats** pass `only=WEB_TOOL_NAMES`, so they get `web_search` + `web_extract` (while
   `web.enabled` and the agent allows them) and nothing else — no shell, files, memory, skills
-  or `workflow_complete`.
+  or workflow tools.
 
 - **Agent filter**: `agent.tools` is `"all"` (default) or a list of names
   (`agent.allows_tool`); the same `_allows` logic governs `mcp_servers`, `custom_tools` and
@@ -368,9 +367,10 @@ parsing/403/non-JSON, auto fallback order, worker envelope parsing, executor JSO
 disabled-setting errors, schema/approval/prompt gating. Live-network behaviour was verified
 manually (real ddgs search + docs.python.org extraction).
 
-### `workflow_complete`
+### `workflow_plan` / `workflow_update`
 
-Handled by `TaskSession._handle_workflow_complete` (see [08](08-workflows-engine.md)).
+Handled by `TaskSession._handle_workflow_plan` / `_handle_workflow_update` (see
+[08](08-workflows-engine.md)).
 
 ### Returned shape & persistence
 
@@ -389,7 +389,7 @@ tabs reload.
 MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                       # approval.py
 # both sets live in tools/schemas.py (imported by approval.py and server/api.py):
 SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory",
-              "workflow_complete", "web_search", "web_extract"}             # never ask
+              "workflow_plan", "workflow_update", "web_search", "web_extract"}             # never ask
 READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}  # auto mode lets these through
 needs_approval(settings, mode, tool, args, read_only=…)
     mode == "yolo" → False

@@ -1,15 +1,16 @@
 /* Task view: header (title, agent, model, workdir, approval mode, actions) + tabs. */
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  Bot, Bug, Check, ChevronDown, FileDiff, Folder, FolderTree, GitCompareArrows, MessageSquare, Minimize2, RefreshCw, Shield, ShieldAlert,
-  ShieldCheck, Sparkles, Workflow as WorkflowIcon,
+  Bot, Bug, Check, CheckCircle2, ChevronDown, Circle, ExternalLink, FileDiff, Folder, FolderTree, GitCompareArrows, GitPullRequest,
+  MessageSquare, Minimize2, Plus, RefreshCw, Shield, ShieldAlert,
+  ShieldCheck, Sparkles, Trash2, Workflow as WorkflowIcon, XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { approvalLabel, cls, shortenPath } from '../lib/format';
 import { emptyDetail, useStore } from '../lib/store';
-import type { ApprovalMode, TabId } from '../lib/types';
-import { useDismissable } from '../components/ui';
+import type { ApprovalMode, TabId, Task, TaskLifecycle } from '../lib/types';
+import { Badge, Button, Modal, useDismissable } from '../components/ui';
 import { EffortPicker } from '../components/EffortPicker';
 import { ModelPicker } from '../components/ModelPicker';
 import { QuickOpen } from '../components/QuickOpen';
@@ -47,6 +48,21 @@ const APPROVAL_INFO: Record<ApprovalMode, { label: string; desc: string; icon: t
   yolo: { label: 'YOLO mode', desc: 'Everything is auto-approved without asking. Use with care.', icon: ShieldCheck },
 };
 
+const LIFECYCLE_INFO: Record<TaskLifecycle, { label: string; desc: string; icon: typeof Circle }> = {
+  active: { label: 'Active', desc: 'Open task — still in progress or waiting for you.', icon: Circle },
+  done: { label: 'Done', desc: 'Completed — kept in the list with a green check.', icon: CheckCircle2 },
+  abandoned: { label: 'Abandoned', desc: 'Stopped without finishing — dimmed in the list.', icon: XCircle },
+};
+
+function TaskStateIcon({ life, size = 13 }: { life: TaskLifecycle; size?: number }) {
+  const Icon = (LIFECYCLE_INFO[life] || LIFECYCLE_INFO.active).icon;
+  return <Icon size={size} />;
+}
+
+function applyTaskToStore(task: Task): void {
+  useStore.setState((s) => ({ tasks: { ...s.tasks, [task.id]: task } }));
+}
+
 export function TaskView({ taskId }: { taskId: string }) {
   const task = useStore((s) => s.tasks[taskId]);
   const detail = useStore((s) => s.details[taskId]);
@@ -56,12 +72,20 @@ export function TaskView({ taskId }: { taskId: string }) {
   const toast = useStore((s) => s.toast);
   const refreshDetail = useStore((s) => s.refreshDetail);
   const [approvalOpen, setApprovalOpen] = useState(false);
+  const [stateOpen, setStateOpen] = useState(false);
+  const [prOpen, setPrOpen] = useState(false);
+  const [prRoot, setPrRoot] = useState('');
+  const [prUrl, setPrUrl] = useState('');
+  const [prTitle, setPrTitle] = useState('');
+  const [prError, setPrError] = useState('');
+  const [prBusy, setPrBusy] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [filesIntent, setFilesIntent] = useState<FilesIntent | null>(null);
   const approvalRef = useDismissable<HTMLDivElement>(approvalOpen, () => setApprovalOpen(false));
+  const stateRef = useDismissable<HTMLDivElement>(stateOpen, () => setStateOpen(false));
   const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -125,11 +149,73 @@ export function TaskView({ taskId }: { taskId: string }) {
   const tab = d.tab;
   const changeCount = d.changes?.summary.files || 0;
   const approval = APPROVAL_INFO[task.approval_mode] || APPROVAL_INFO.auto;
+  const lifecycle: TaskLifecycle = task.lifecycle || 'active';
+  const lifeInfo = LIFECYCLE_INFO[lifecycle] || LIFECYCLE_INFO.active;
+  const prs = task.prs || [];
+  const workflowSteps = task.workflow?.steps || [];
+  const workflowDone = workflowSteps.filter((s) => s.status === 'done').length;
 
   const setTab = (t: TabId) => patchDetail(taskId, { tab: t });
 
   const quick = task.kind === 'quick';
   const extraDirs = task.extra_dirs || [];
+  const wsRoots = [
+    ...(task.workdir ? [{ name: task.workdir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'root', path: task.workdir, primary: true }] : []),
+    ...extraDirs.map((e) => ({ name: e.name, path: e.path, primary: false })),
+  ];
+
+  const setLifecycle = async (next: TaskLifecycle) => {
+    setStateOpen(false);
+    if (next === lifecycle) return;
+    try {
+      const res = await api.patchTask(taskId, { lifecycle: next });
+      applyTaskToStore(res.task);
+      toast('info', `Task marked ${LIFECYCLE_INFO[next].label.toLowerCase()}`, LIFECYCLE_INFO[next].desc);
+    } catch (err) {
+      toast('error', 'Could not change the task state', (err as Error).message);
+    }
+  };
+
+  const openPrModal = () => {
+    setPrRoot(wsRoots[0]?.name || '');
+    setPrError('');
+    setPrOpen(true);
+  };
+
+  const addPr = async (e: FormEvent) => {
+    e.preventDefault();
+    const url = prUrl.trim();
+    if (!url) {
+      setPrError('Paste the pull request link (https://…).');
+      return;
+    }
+    setPrBusy('add');
+    setPrError('');
+    try {
+      const res = await api.addPr(taskId, { root: prRoot, url, title: prTitle.trim() });
+      applyTaskToStore(res.task);
+      setPrUrl('');
+      setPrTitle('');
+      toast('success', 'PR link saved', task.title);
+    } catch (err) {
+      setPrError((err as Error).message);
+    } finally {
+      setPrBusy(null);
+    }
+  };
+
+  const removePr = async (prId: string) => {
+    setPrBusy(prId);
+    setPrError('');
+    try {
+      const res = await api.deletePr(taskId, prId);
+      applyTaskToStore(res.task);
+    } catch (err) {
+      toast('error', 'Could not remove the PR link', (err as Error).message);
+    } finally {
+      setPrBusy(null);
+    }
+  };
   const debugEnabled = !!settings?.debug.enabled;
   // Debug tab: present in regular tasks and quick chats alike while capture is enabled.
   const effTab: TabId = quick
@@ -248,6 +334,50 @@ export function TaskView({ taskId }: { taskId: string }) {
         </div>
 
         <div className="tv__controls">
+          <div className="pop-anchor" ref={stateRef}>
+            <button
+              className={cls('state-pill', `is-${lifecycle}`)}
+              onClick={() => setStateOpen((o) => !o)}
+              title={`Task state: ${lifeInfo.label}`}
+              data-testid="task-state-pill"
+            >
+              <TaskStateIcon life={lifecycle} />
+              <span>{lifeInfo.label}</span>
+              <ChevronDown size={12} />
+            </button>
+            {stateOpen && (
+              <div className="popover state-menu" style={{ top: 'calc(100% + 6px)', right: 0, left: 'auto', minWidth: 260 }} data-testid="task-state-menu">
+                <div className="menu__label">Task state</div>
+                {(Object.keys(LIFECYCLE_INFO) as TaskLifecycle[]).map((life) => {
+                  const info = LIFECYCLE_INFO[life];
+                  return (
+                    <button
+                      key={life}
+                      className={cls('menu__item', lifecycle === life && 'is-active')}
+                      onClick={() => void setLifecycle(life)}
+                      data-testid={`task-state-option-${life}`}
+                    >
+                      <TaskStateIcon life={life} size={14} />
+                      <span className="grow"><b style={{ fontWeight: 600 }}>{info.label}</b><small>{info.desc}</small></span>
+                      {lifecycle === life && <CheckCircle2 size={13} className="menu__check" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          {!quick && (
+            <button
+              className={cls('pr-pill', prs.length > 0 && 'has-prs')}
+              onClick={openPrModal}
+              title="Pull request links for this task"
+              data-testid="pr-button"
+            >
+              <GitPullRequest size={14} />
+              <span>PRs</span>
+              {prs.length > 0 && <b className="pr-pill__count" data-testid="pr-count">{prs.length}</b>}
+            </button>
+          )}
           <ModelPicker task={task} />
           <EffortPicker task={task} />
           {!quick && <div className="pop-anchor" ref={approvalRef}>
@@ -309,7 +439,11 @@ export function TaskView({ taskId }: { taskId: string }) {
               </button>
               <button role="tab" aria-selected={effTab === 'workflow'} className={cls('tv__tab', effTab === 'workflow' && 'is-active')} onClick={() => setTab('workflow')} onPointerEnter={() => preloadTab('workflow')} onFocus={() => preloadTab('workflow')} data-testid="tab-workflow">
                 <WorkflowIcon size={14} /><span>Workflow</span>
-                {task.workflow_id && (task.workflow_state?.completed || []).length > 0 && <span className="tv__tab-badge" data-testid="workflow-badge" title="Completed workflow stages">{task.workflow_state!.completed!.length}</span>}
+                {workflowSteps.length > 0 && (
+                  <span className="tv__tab-badge" data-testid="workflow-badge" title={`Workflow progress: ${workflowDone}/${workflowSteps.length} steps done`}>
+                    {workflowDone}/{workflowSteps.length}
+                  </span>
+                )}
               </button>
             </>
           )}
@@ -336,6 +470,83 @@ export function TaskView({ taskId }: { taskId: string }) {
           {debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
         </Suspense>
       </div>
+
+      <Modal
+        open={prOpen}
+        onClose={() => setPrOpen(false)}
+        title="Pull requests"
+        subtitle="Link the pull requests opened for this task (one per repository/folder)."
+        width={580}
+      >
+        <div className="prs" data-testid="pr-dialog">
+          {prs.length === 0 ? (
+            <div className="prs__empty">
+              No PR links yet. When you open a pull request in one of this task's repositories, paste its link below so it stays attached to the task.
+            </div>
+          ) : (
+            <div className="prs__list">
+              {prs.map((pr) => (
+                <div key={pr.id} className="pr-row" data-testid="pr-item" data-pr-id={pr.id} data-pr-url={pr.url}>
+                  <div className="pr-row__main">
+                    <div className="pr-row__title">
+                      <a href={pr.url} target="_blank" rel="noreferrer noopener" data-testid="pr-link">{pr.title || pr.url}</a>
+                      <Badge tone="neutral" className="mono">{pr.root || pr.repo || 'repo'}</Badge>
+                    </div>
+                    <div className="pr-row__url mono truncate" title={pr.url}>{pr.url}</div>
+                  </div>
+                  <a className="iconbtn" href={pr.url} target="_blank" rel="noreferrer noopener" title="Open PR in browser" aria-label="Open PR in browser">
+                    <ExternalLink size={13} />
+                  </a>
+                  <button
+                    type="button"
+                    className="iconbtn iconbtn--danger"
+                    title="Remove PR link"
+                    aria-label="Remove PR link"
+                    disabled={prBusy === pr.id}
+                    onClick={() => void removePr(pr.id)}
+                    data-testid="pr-remove"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <form className="pr-form" onSubmit={(e) => void addPr(e)} data-testid="pr-form">
+            <div className="pr-form__grid">
+              <label className="field">
+                <span className="field__label">Repository / folder</span>
+                <span className="select-wrap">
+                  <select className="select" value={prRoot} onChange={(e) => setPrRoot(e.target.value)} data-testid="pr-root">
+                    {wsRoots.map((r) => (
+                      <option key={`${r.name}:${r.path}`} value={r.name}>{r.name}{r.primary ? ' (primary)' : ''}</option>
+                    ))}
+                  </select>
+                </span>
+              </label>
+              <label className="field pr-form__url">
+                <span className="field__label">PR link</span>
+                <input
+                  className="input" placeholder="https://github.com/owner/repo/pull/123"
+                  value={prUrl} onChange={(e) => setPrUrl(e.target.value)} data-testid="pr-url"
+                />
+              </label>
+            </div>
+            <label className="field">
+              <span className="field__label">Label (optional)</span>
+              <input
+                className="input" placeholder="e.g. Statistics page"
+                value={prTitle} onChange={(e) => setPrTitle(e.target.value)} data-testid="pr-title"
+              />
+            </label>
+            {prError && <div className="inline-error" data-testid="pr-error">{prError}</div>}
+            <div className="row">
+              <span className="grow" />
+              <Button variant="primary" size="sm" icon={Plus} type="submit" loading={prBusy === 'add'} data-testid="pr-submit">Add PR link</Button>
+            </div>
+          </form>
+        </div>
+      </Modal>
 
       <QuickOpen taskId={taskId} open={quickOpen} onClose={() => setQuickOpen(false)} onPick={pickQuickOpenFile} />
     </div>

@@ -9,9 +9,26 @@ Tasks run **in parallel**: each one has its own background worker, so you can st
 while task A is still thinking.
 
 The sidebar lists tasks in two groups: **Tasks** and **Quick chats** (see
-[Quick chats](03-quick-chats.md)). Each entry shows the title, the status icon (**working**
-= animated spinner, **awaiting approval/answer** = amber icon, **error** = red, **done/idle** =
-plain), and a small unread dot when a task finished while you were looking elsewhere.
+[Quick chats](03-quick-chats.md)). Each entry shows the title, a state icon and tag, and the
+agent/model/time meta. Runtime status and your own task lifecycle are both visible:
+
+- **Running** — animated spinner + a *Running* tag and a coloured left edge;
+- **Waiting** — amber pulsing dot + *Waiting* when an approval or answer is pending;
+- **Error** — red dot + *Error*;
+- **Done** — green check icon + *Done* tag (mark the task done from the header state pill);
+- **Abandoned** — grey ✕ icon + *Abandoned* tag, dimmed with a struck-through title;
+- **Active** (default) — plain ring while idle.
+A small blue dot marks a task that finished while you were away; tasks with saved PR links
+show a small pull-request icon and count in the meta line.
+
+## Task states (active / done / abandoned)
+
+Besides the runtime status (`running`, `idle`, `error`, …), every task has a **lifecycle**
+state you control: **Active**, **Done**, or **Abandoned**. Click the state pill in the task
+header (e.g. `Active ▾`) and choose the new state; it is saved immediately
+(`PATCH /api/tasks/{id}` with `lifecycle`) and the sidebar item updates right away. Done and
+abandoned tasks stay in the list (with distinct icons/colours) so you keep the history and
+can reopen them by setting them back to Active.
 
 ## Creating a task
 
@@ -47,19 +64,45 @@ the agent, and the controls:
   (This resets the prompt cache for the task.)
 - **Compact** — summarise the older part of the conversation to free context window space
   (happens automatically near the limit too).
-- **Learn now** — run the learning reflection on this task immediately (see
-  [learning](08-skills-memory-learning.md)).
+- **Learn now** — run the learning reflection on this task immediately (manual only — see
+  [learning](08-skills-memory-learning.md); Salfa never reflects automatically).
+- **Task state pill** — change this task's lifecycle: Active / Done / Abandoned.
+- **PRs button** — opens the pull-request links dialog for this task (see below); shows a count
+  when links are saved.
 - **Stop** / **Resume** — the red stop button cancels the current run; after an error or an
   interruption a *Resume* button re-enters the loop.
+
+### Pull request links
+
+When you create pull requests while working on a task, attach their links so they stay with
+the task:
+
+1. Click **PRs** in the task header (next to the state pill and model picker).
+2. Pick the repository/folder (the primary working directory or one of the workspace folders),
+   paste the PR URL (`https://…`) and optionally a label such as “Add statistics page”.
+3. **Add PR link** — the link appears in the list with its folder badge and an external-link
+   button; the button count and the sidebar PR indicator update immediately.
+
+You can add several PRs (one or more per workspace folder), open them in the browser, and
+remove any with the trash button. Links are stored on the task (`tasks.prs`) and survive
+reloads, restarts and updates. Only `http(s)` URLs are accepted; quick chats have no workspace
+folders so they have no PR button.
 
 Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**, and —
 while debug capture is enabled in Settings — **Debug** (see
 [Debugging](13-debugging.md)). Quick chats only have Chat. The selected tab (and the open
 file / search state) is remembered per task for the session.
 
-Footer (status bar) shows task status, context usage, cache rate, **cache
-state** (cold / hot), tokens in/out, **session cost** and latency (the active backend is in
-the sidebar connection chip). The cost segment is present
+**Workflow** shows the agent's live plan for this task — planned steps, which step is in
+progress, completed steps turning green, steps added later when the agent changed course, and
+the full timeline. See [Workflows](06-workflows.md).
+
+Footer (status bar) shows task status, **workspace branches** (dropdown), context usage, cache
+rate, **cache state** (cold / hot), tokens in/out, **session cost** and latency (the active
+backend is in the sidebar connection chip). The **branches** dropdown lists every opened
+workspace folder with its repository, current branch, dirty-file count and a GitHub link when
+the folder has a `github.com` remote; it refreshes after runs and file changes (see
+[Workspace folders](05-workspace-references.md)). The cost segment is present
 for every task and quick chat: `$…` when a cost is known, `—` when the provider reports none
 and no pricing is configured (hover it for the source and token totals). The chat meta line
 under an answer shows the model, tokens, that call's cost (when reported) and latency — cache

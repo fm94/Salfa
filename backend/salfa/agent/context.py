@@ -33,7 +33,7 @@ def to_wire_internal(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def task_tools(task: dict[str, Any], agent: Agent, settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Tool schemas for this task: none for quick chats, + workflow tool when a workflow is bound.
+    """Tool schemas for this task: none for quick chats; regular tasks get workflow tools.
 
     The web tools are offered only while ``settings.web.enabled`` is true (default on); without
     settings they are included (tests and callers that don't have the settings object).
@@ -42,7 +42,6 @@ def task_tools(task: dict[str, Any], agent: Agent, settings: Settings | None = N
     return tools_for_task(
         agent,
         kind=str(task.get("kind") or "task"),
-        workflow_active=bool(task.get("workflow_id")),
         web_enabled=web_enabled,
     )
 

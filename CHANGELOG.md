@@ -7,6 +7,54 @@ for prereleases. The version has a single source of truth — `__version__` in
 `backend/salfa/__init__.py` — bumped with `python3 scripts/bump_version.py` (see
 [RELEASING.md](docs/RELEASING.md)).
 
+## [0.6.0] - 2026-12-30
+
+### Added
+
+- **Settings → Statistics** — period selector (7/30/90/365 days or all time), KPI cards (total
+  tokens, cache hit rate, cost, calls + average latency, tasks created, token/cost per task),
+  stacked daily token chart (cached input / uncached input / output), breakdowns by model and
+  purpose, task lifecycle/status/learning summary and clickable top tasks. Backed by
+  `GET /api/stats?days=…` aggregated from `usage_log` and tasks.
+- **Task lifecycle states** — Active / Done / Abandoned via a header state pill
+  (`PATCH /api/tasks/{id}` `lifecycle`), shown in the sidebar with distinct icons, colours,
+  tags and classes (green check for Done, red X / dimmed strikethrough for Abandoned, plus
+  Running/Waiting/Error status indicators). Persisted in `tasks.lifecycle`.
+- **PR links per task** — header PRs button opens a dialog listing pull requests per workspace
+  folder (primary or extra folders); add a URL + optional title, remove links, click to open.
+  Stored in `tasks.prs`, validated http/https URLs, shown as a sidebar badge and count.
+- **Workspace branch dropdown** — new `branches` status-bar segment for regular tasks lists
+  every opened workspace folder with repo name, current git branch, detached/dirty state,
+  remote and GitHub branch link; refresh button; 4 s cached `GET /api/tasks/{id}/branches`.
+  Added to existing configs once via the `branches-status-segment` migration.
+- **Live task workflow plan** — replaced the old global stage-graph workflow store with a
+  per-task plan the agent creates with `workflow_plan(goal, steps)` and updates with
+  `workflow_update(step_id, status, note, add_steps, insert_after)`. Steps auto-advance, have
+  origins `planned` / `added`, statuses `pending/in_progress/done/skipped/blocked`, notes,
+  timestamps and a history timeline; per-message `<workflow-status>` block keeps the model
+  current without rebuilding the prompt epoch. WorkflowTab is now a read-only live diagram
+  with progress bar, planned-vs-added breakdown and timeline; updates arrive via
+  `task.updated` / `workflow.updated`.
+- **Mock provider directives** for workflow tests: `mock:wfplan`, `mock:wfupdate`, `mock:wfadd`.
+
+### Changed
+
+- **Learning is manual-only** — removed the background reflection scheduler
+  (`schedule_reflection` / `_reflections`) and the `learning.trigger` setting; reflection runs
+  only via **Learn now** / `salfa learn`. `learning.mode` (`auto` / `suggest` / `off`) still
+  controls whether a manual run applies or queues proposals. Configs with `trigger` are
+  migrated by `learning-manual-only`.
+- **Status bar defaults** now include `branches` after `status`; the old `backend` segment
+  remains removed by migration.
+
+### Removed
+
+- Old workflow architecture: `salfa/workflows.py` (`WorkflowStore`, builtin stages/workflows,
+  topological plan text), `/api/workflows*` endpoints, `workflow_complete` tool, task
+  `workflow_id` / `workflow_state` fields on new tasks, `workflows.updated` events, the
+  WorkflowTab canvas/stage/node editor and its CSS. Existing `workflows.json` files and legacy
+  database columns are ignored.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

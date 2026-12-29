@@ -31,9 +31,10 @@ frontend/src/
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
-│   ├── Sidebar.tsx       brand, New task, Quick chat, task lists (Tasks / Quick chats), pages nav, connection dot (desktop only; hidden ≤ 860 px)
+│   ├── Sidebar.tsx       brand, New task, Quick chat, task lists with lifecycle/status icons + tags + PR badge, pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats + Tasks list, New task / Quick chat, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
-│   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, model, context, tokens, cache, cache_state, cost, latency, backend); `sb-cache-state` = cold/hot/unknown from last_usage
+│   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders
+│   ├── BranchSwitcher.tsx workspace-branch popover per task (`branch-switcher`, `branch-menu`, `branch-row`, GitHub links, refresh)
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title
 │   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent
@@ -46,7 +47,7 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      header (title edit, meta chips, model + effort + approval pills, reload/compact/learn, stop/resume), tab bar (Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on), shortcuts, children
+│   ├── TaskView.tsx      header (title edit, meta chips, model + effort + approval pills, state pill Active/Done/Abandoned, PR dialog button, reload/compact/learn, stop/resume), tab bar (Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on), shortcuts, children
 │   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). Also LiveMessage (smooth reveal), internal nudges hidden, error banner, empty state
 │   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining)
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
@@ -57,7 +58,7 @@ frontend/src/
 │   ├── FilesTab.tsx      root switcher + tree that follows/highlights the active file, multi-tab strip (`file-tabs` / `file-tab` / `file-tab-close`, per-tab mode & draft), viewer (CodeView editable / diff / markdown preview), unsaved badge, search panel
 │   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
 │   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
-│   ├── WorkflowTab.tsx   toolbar, stage palette, canvas (nodes drag, edges, linking, double-click = edit), selected-node bar, NodeEditorModal (label, stage select, edit-stage jump, remove), StageEditorModal
+│   ├── WorkflowTab.tsx   read-only live task plan: goal, progress bar, step cards (pending/in_progress/done/skipped/blocked, planned vs. added later), planned-vs-added breakdown, history timeline (`wf-*` test ids)
 │   └── DebugTab.tsx      captured model calls: list (purpose/status/attempt/sizes) + detail views Request / Response / Stream events, Copy view, Clear, disabled banner
 ├── pages/
 │   ├── Pages.tsx         page switch
@@ -134,7 +135,7 @@ State (see `interface Store`):
 | `details: Record<taskId, DetailState>` | per-task view state: `{loaded, messages, pendingApprovals, pendingQuestions, changes, tab, filePath, fileRoot, fileMode, openFiles: [{root, path, mode}], focusChange, fileRefresh, unread}` — `openFiles` is the Files-tab tab strip (session-only, survives switching Chat ↔ Files). `openTask` keeps at most 6 details (active + 5 most recently opened) and drops the rest, bounding client memory on long sessions. |
 | (separate) `useLiveStore.streams: Record<taskId, LiveState>` | live streaming text/reasoning per task (`{streamId, text, reasoning}`) in its own tiny zustand store. Deliberately **not** inside `details`: 20 ms delta flushes then only re-render the `LiveSlot`/`LiveMessage` component, instead of TaskView + ChatTab + the whole transcript. Cleared on completion/stop/switch/disconnect. |
 | `toasts[]` | transient notifications (`toast(kind, title, desc?)`) |
-| `learningsVersion`, `memoryVersion`, `skillsVersion`, `mcpVersion`, `workflowsVersion` | counters bumped by events so pages reload |
+| `learningsVersion`, `memoryVersion`, `skillsVersion`, `mcpVersion` | counters bumped by events so pages reload |
 | `sidebarOpen` | desktop drawer state (unused on phones since the sidebar is hidden there) |
 | `mobile` | `matchMedia('(max-width: 860px)')` — phones boot into `{kind:'home'}` (never auto-open the last task) and render `HomeScreen` for home |
 
@@ -165,8 +166,7 @@ persist via localStorage for the active id), `sendMessage(id, text, mode?)`, `st
 | `question.requested` / `question.resolved` | add/remove from `pendingQuestions` |
 | `files.changed` | bump `details[tid].fileRefresh` and refresh `changes` (debounced/quiet) |
 | `context.compacted` | refresh detail (summary message appears; toast) |
-| `workflow.updated` | update task row (`payload.task`) and the workflow tab state |
-| `workflows.updated` | bump `workflowsVersion` (WorkflowTab reloads data; keeps dirty drafts) |
+| `workflow.updated` | replace the task from `payload.task` (incl. `workflow` plan) so WorkflowTab and the badge update live |
 | `memory.updated` / `skills.updated` / `learning.updated` / `learning.error` | bump the respective version counters / toast errors |
 | `tools.updated` / `mcp.updated` / `agents.updated` / `settings.updated` | bump versions / refresh the relevant entities (`settings` refetched for settings events) |
 | `debug.recorded` / `debug.cleared` | bump `debugVersion` (DebugTab reloads its list and the selected capture) |
@@ -309,7 +309,10 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> �
   (PATCH), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), **effort picker**
   (`EffortPicker`, `effort-picker` → `PATCH /tasks/{tid}` `reasoning_effort`; shows `effort:
   default|Off|Low|High|Max`), icon buttons: *Reload context* (`reload-context`), *Compact*
-  (`compact-context`), *Learn now* (`learn-now`), Stop / Resume when relevant.
+  (`compact-context`), *Learn now* (`learn-now`), task state pill (`task-state-pill` →
+  Active/Done/Abandoned), PR dialog button (`pr-button`, `pr-count`), Stop / Resume when
+  relevant. The PR dialog (`pr-dialog`) lists saved links (`pr-item`), adds one with
+  `pr-root` / `pr-url` / `pr-title` / `pr-submit` and removes with `pr-remove`.
 - Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
   `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Files/Changes/
   Review/Workflow (+ Debug while capture is on); quick chats have **no tab bar** normally and
@@ -317,7 +320,7 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> �
   pointer-enter/focus. `effTab` (derived): quick chats force
   `chat` unless the debug tab is selected and capture is on; regular tasks fall back to `chat`
   when the debug tab is open while capture is off. Badges: number of changed files on
-  Changes, completed workflow stages on Workflow, pending approvals indicator.
+  Changes, `done/total` steps on Workflow (`workflow-badge`), pending approvals indicator.
 - Global keydown handler: Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
   Files; Ctrl/Cmd+Shift+P → QuickOpen; Ctrl/Cmd+F (when not inside `.cm-editor`) →
   `filesIntent.find` if a file is open. `QuickOpen` rendered at top level of the view;
@@ -400,14 +403,31 @@ on the backend).
 
 ### WorkflowTab
 
-See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Data from
-`GET /workflows`; bound selector → `PATCH /tasks/{tid}`; progress from
-`task.workflow_state`. Editing a node: the pencil on the node (`wf-edit-node`), the *Edit
-node* button in the selected-node bar (`wf-selected-bar`, `wf-edit-selected`) or a
-double-click open **`NodeEditorModal`** (`wf-node-editor`: `wf-node-label`, `wf-node-stage`,
-`wf-node-stage-info`, `wf-edit-stage-from-node`, `wf-node-remove`, `wf-node-done`) which
-patches the draft through `updateNode` (empty label deletes the key) and can hand over to
-`StageEditorModal` for the node's stage. The old bottom inspector is gone.
+See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Reads-only from
+`task.workflow` (no API calls); the live plan comes from `task.updated` / `workflow.updated`.
+Empty state when `task.workflow` is null; otherwise goal, progress bar, step diagram, planned
+vs. added breakdown and history timeline. The old canvas/stage editor, its CSS and the
+`workflowsVersion` store counter were removed.
+
+### BranchSwitcher, task state pill, PR dialog, StatsSection
+
+- **BranchSwitcher** (`components/BranchSwitcher.tsx`): status-bar `branches` segment for
+  regular tasks; portal popover listing `details[task.id].branches` roots (`branch-row`,
+  `data-root`, `data-branch`, dirty count, repo/branch GitHub links, refresh button); store
+  `refreshBranches(taskId, force)` fetches `GET /api/tasks/{id}/branches` on open and after
+  `task.updated`/file events.
+- **Task state pill** (`TaskView.tsx` `task-state-pill`, options `task-state-option-*`) calls
+  `patchTask(id, {lifecycle})`; **Sidebar.tsx** renders `TaskGlyph` + `taskStateTag` and
+  `data-lifecycle` / `task-life-*` classes (done = green check, abandoned = red X/strike,
+  running/waiting/error status dots), plus a PR count badge (`task-pr-count`).
+- **PR dialog** (`TaskView.tsx` `pr-dialog`): lists `task.prs` (`pr-item`, `pr-link`,
+  `pr-remove`), form `pr-root` / `pr-url` / `pr-title` / `pr-submit` / `pr-error` calling
+  `addPr` / `removePr`; header button `pr-button` with `pr-count`.
+- **StatsSection** (`pages/settings/StatsSection.tsx`): Settings → Statistics page
+  (`settings-nav-stats`), fetches `GET /api/stats?days=…`; KPI cards (`stat-total-tokens`,
+  `stat-cache-hit`, `stat-cost`, …), stacked daily bar chart (`stats-chart`), period buttons
+  (`stats-period-7|30|90|365|0`), model/purpose tables, task/learning summary (`stats-tasks`),
+  clickable top tasks (`stats-top-task`).
 
 ## 5. Pages
 

@@ -3,6 +3,7 @@
 export type ApprovalMode = 'ask' | 'auto' | 'yolo';
 export type SendMode = 'queue' | 'steer';
 export type TaskStatus = 'idle' | 'running' | 'awaiting_approval' | 'awaiting_input' | 'error' | 'interrupted';
+export type TaskLifecycle = 'active' | 'done' | 'abandoned';
 export type TabId = 'chat' | 'files' | 'changes' | 'review' | 'workflow' | 'debug';
 export type PageId = 'tools' | 'mcp' | 'agents' | 'skills' | 'memory' | 'settings';
 
@@ -74,7 +75,7 @@ export interface SettingsData {
     shell: { timeout_s: number; max_output_chars: number };
   };
   approvals: { rules: { tool: string; prefix: string | null; exact?: boolean }[] };
-  learning: { mode: 'auto' | 'suggest' | 'off'; trigger: 'turn_end' | 'task_end' | 'manual'; max_writes_per_task: number };
+  learning: { mode: 'auto' | 'suggest' | 'off'; max_writes_per_task: number };
   memory: { enabled: boolean; memory_char_limit: number; user_char_limit: number; refresh: 'next_task' | 'new_epoch' };
   skills: { enabled: boolean; disabled: string[]; max_index_items: number; index_desc_limit: number };
   standards: { enabled: boolean; files: string[]; max_chars_per_file: number; max_total_chars: number };
@@ -117,6 +118,72 @@ export interface DebugSettings {
   enabled: boolean;
   max_entries: number;
   max_chars: number;
+}
+
+export interface StatsBucket {
+  tokens_in: number;
+  tokens_cached: number;
+  tokens_out: number;
+  tokens_total: number;
+  uncached_tokens: number;
+  cache_hit_rate: number;
+  cost_usd: number;
+  requests: number;
+}
+
+export interface StatsDaily extends StatsBucket {
+  date: string;
+  tasks_created: number;
+}
+
+export interface StatsModelRow extends StatsBucket {
+  provider_id: string;
+  model: string;
+}
+
+export interface StatsPurposeRow extends StatsBucket {
+  purpose: string;
+}
+
+export interface StatsTopTask extends StatsBucket {
+  id: string;
+  title: string;
+  lifecycle: TaskLifecycle;
+  status: TaskStatus;
+  workdir: string;
+}
+
+export interface StatsData {
+  generated_at: number;
+  days: number;
+  since: number | null;
+  totals: {
+    tokens_in: number;
+    tokens_cached: number;
+    tokens_out: number;
+    tokens_total: number;
+    uncached_tokens: number;
+    cache_hit_rate: number;
+    cost_usd: number;
+    requests: number;
+    avg_latency_ms: number;
+    tasks_created: number;
+    tasks_total: number;
+    tokens_per_task: number;
+    cost_per_task: number;
+  };
+  tasks: {
+    total: number;
+    created_in_period: number;
+    by_lifecycle: { active: number; done: number; abandoned: number };
+    by_lifecycle_in_period: { active: number; done: number; abandoned: number };
+    by_status: Record<string, number>;
+  };
+  daily: StatsDaily[];
+  by_model: StatsModelRow[];
+  by_purpose: StatsPurposeRow[];
+  top_tasks: StatsTopTask[];
+  learnings: Record<string, number>;
 }
 
 export interface DebugEntryMeta {
@@ -299,10 +366,66 @@ export interface Message {
   created_at: number;
 }
 
-export interface WorkflowState {
-  workflow_id?: string;
-  completed?: string[];
-  notes?: Record<string, string>;
+export type WorkflowStepStatus = 'pending' | 'in_progress' | 'done' | 'skipped' | 'blocked';
+export type WorkflowStepOrigin = 'planned' | 'added';
+
+export interface WorkflowStep {
+  id: string;
+  order: number;
+  title: string;
+  description: string;
+  status: WorkflowStepStatus;
+  origin: WorkflowStepOrigin;
+  note: string;
+  created_at: number;
+  updated_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+}
+
+export interface WorkflowHistoryEvent {
+  id: string;
+  at: number;
+  action: string;
+  step_id: string | null;
+  title: string;
+  note: string;
+}
+
+export interface WorkflowPlan {
+  version: number;
+  goal: string;
+  steps: WorkflowStep[];
+  history: WorkflowHistoryEvent[];
+  created_at: number;
+  updated_at: number;
+  completed_at: number | null;
+}
+
+export interface PrLink {
+  id: string;
+  root: string;
+  repo?: string;
+  url: string;
+  title: string;
+  created_at: number;
+}
+
+export interface BranchRoot {
+  name: string;
+  path: string;
+  primary: boolean;
+  is_git: boolean;
+  repo: string;
+  repo_root: string;
+  branch: string;
+  detached: boolean;
+  head: string;
+  dirty: boolean;
+  dirty_count: number;
+  remote_url: string;
+  branch_url: string;
+  error: string;
 }
 
 export interface Task {
@@ -313,8 +436,9 @@ export interface Task {
   agent_id: string;
   workdir: string;
   extra_dirs?: WorkspaceRoot[] | null;
-  workflow_id?: string | null;
-  workflow_state?: WorkflowState | null;
+  lifecycle: TaskLifecycle;
+  prs?: PrLink[] | null;
+  workflow?: WorkflowPlan | null;
   provider_id: string;
   model: string;
   reasoning_effort: string | null;
@@ -575,46 +699,6 @@ export interface WsEvent {
   ts: number;
 }
 
-
-export interface WorkflowStage {
-  id: string;
-  name: string;
-  description: string;
-  kind: 'text' | 'skill';
-  instructions: string;
-  skill: string;
-  color: string;
-  builtin?: boolean;
-}
-
-export interface WorkflowNode {
-  id: string;
-  stage_id: string;
-  x: number;
-  y: number;
-  label?: string;
-}
-
-export interface WorkflowEdge {
-  from: string;
-  to: string;
-}
-
-export interface WorkflowDef {
-  id: string;
-  name: string;
-  description: string;
-  nodes: WorkflowNode[];
-  edges: WorkflowEdge[];
-  builtin?: boolean;
-  created_at?: number;
-  updated_at?: number;
-}
-
-export interface WorkflowsData {
-  stages: WorkflowStage[];
-  workflows: WorkflowDef[];
-}
 
 export interface SymbolInfo {
   path: string;

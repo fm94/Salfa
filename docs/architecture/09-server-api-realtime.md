@@ -37,7 +37,7 @@ flowchart LR
 3. opens `Database(paths.db)` (creates/migrates tables, mode `0600`);
 4. builds `Runtime(paths, sm, db, server_url, token)`:
    - constructs stores: `AgentStore`, `MemoryStore` (with limits from settings), `SkillStore`,
-     `WorkflowStore`, `ChangeTracker`, `ReviewService`, `McpManager`, `CustomToolStore`,
+     `ChangeTracker`, `ReviewService`, `McpManager`, `CustomToolStore`,
      `EventBus`;
    - `runtime.startup()`: `db.reset_running_tasks()` (tasks in `running`/`awaiting_*` →
      `interrupted`), `db.cancel_all_pending()` (pending approvals/questions → cancelled) —
@@ -136,9 +136,12 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | Method & path | Body → Response |
 | --- | --- |
 | `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
-| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?, workflow_id?}` → `{task}`; quick chats skip workdir checks; non-quick tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
+| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?}` → `{task}`; quick chats skip workdir checks; non-quick tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
+| `POST /api/tasks/{tid}/prs` · `DELETE /api/tasks/{tid}/prs/{pr_id}` | add `{root, url, title?}` / remove a PR link (validated http/https URL, known workspace root); returns `{task}` |
+| `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); 4 s cache, `refresh=1` bypasses |
+| `GET /api/stats?days=` | usage/task/learning statistics; `days` ∈ `7|30|90|365|0` (0 = all time; invalid → 400) |
 | `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
-| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, workflow_id?, extra_dirs?}` → `{task}` (workflow/extra_dirs rebuild the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode` are plain updates — no epoch bump, applied from the next request) |
+| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, extra_dirs?, lifecycle?}` → `{task}` (`extra_dirs` rebuilds the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode`/`lifecycle` are plain updates — no epoch bump) |
 | `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
 | `DELETE /api/tasks/{tid}` | → `{ok}`; stops the worker, deletes rows, emits `task.deleted` |
 | `GET /api/tasks/{tid}/messages?after_seq=` | → `{messages, stream}` |
@@ -201,10 +204,9 @@ elsewhere follow the same pattern where they can be slow.
 | `POST /api/memory/history/{hid}/restore` | → `{ok, memory?, user?}` |
 | `GET /api/learnings` | → `{learnings: [...]}` |
 | `POST /api/learnings/{lid}/accept` · `/dismiss` · `/undo` | → `{status, learning}` |
-| `GET /api/workflows` | → `{stages, workflows}` |
-| `POST /api/workflows` | → `{workflow, stages, workflows}` |
-| `PUT /api/workflows/{wid}` · `DELETE /api/workflows/{wid}` | save (rebuilds bound tasks' epochs) / delete (unbinds) |
-| `PUT /api/workflows/stages/{sid}` · `DELETE /api/workflows/stages/{sid}` | create/update stage · delete/hide |
+
+The old `/api/workflows` endpoints (list/create/save/delete stages and workflow graphs) were
+removed in 0.6.0; any request returns 404. Task plans are read from `task.workflow`.
 
 ## 4. WebSocket & the event bus
 
@@ -248,7 +250,7 @@ projection. Clients ignore the omitted fields (the SPA `Task` type marks them op
 | Type | Payload (key fields) | Persisted | Meaning |
 | --- | --- | --- | --- |
 | `task.created` | `{task}` | ✓ | new task row |
-| `task.updated` | `{task}` | ✓ | any task field changed (status, title, prompt_epoch, workflow_id…) |
+| `task.updated` | `{task}` | ✓ | any task field changed (status, title, prompt_epoch, lifecycle, prs, workflow…) |
 | `task.deleted` | `{id}` | ✓ | task removed |
 | `message.created` | `{message}` | ✓ | new message row (active or pending) — UI appends |
 | `message.completed` | `{message, stream_id?}` | ✓ | an assistant/tool message finished (or the live stream was persisted) |
@@ -266,8 +268,7 @@ projection. Clients ignore the omitted fields (the SPA `Task` type marks them op
 | `question.resolved` | `{question}` | ✓ | answered / cancelled |
 | `files.changed` | `{task_id, …}` | ✓ | files in the working dir changed (after write/edit/shell) |
 | `context.compacted` | `{removed, kept, summary_tokens, fallback, model, manual, summary_seq, usage}` | ✓ | compaction done — summary message appears |
-| `workflow.updated` | `{workflow_id, state, task}` | ✓ | workflow progress changed (node completed) |
-| `workflows.updated` | `{workflow_id?}` | – | workflow definitions/stages changed — GUI reloads them |
+| `workflow.updated` | `{task, workflow}` | ✓ | task plan created/updated (agent called `workflow_plan`/`workflow_update`) |
 | `memory.updated` | `{targets}` | ✓ (learning path uses –) | memory files changed |
 | `skills.updated` | `{…}` | ✓ / – | skills changed |
 | `learning.updated` | `{learning}` | ✓ | learning row status changed |

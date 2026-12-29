@@ -286,7 +286,9 @@ matched on the last user message (or the system prompt for the two markers):
 | `mock:shell <command>` | `shell` tool call |
 | `mock:ask <question>` | `ask_user` tool call |
 | `mock:memory <text>` | `memory` tool call adding `<text>` to `memory` |
-| `mock:workflow <node_id> <summary>` | `workflow_complete` tool call (the appended `<workflow-status>` is stripped first) |
+| `mock:wfplan <goal> :: <step> \| <step>` | `workflow_plan` tool call (the appended `<workflow-status>` is stripped first) |
+| `mock:wfupdate <step_id> <status> [note]` / `mock:wfupdate {json}` | `workflow_update` tool call |
+| `mock:wfadd <after\|-> :: <step> \| <step>` | `workflow_update` with `add_steps` (+ `insert_after`) |
 | `mock:slow <seconds> <text>` | streams `<text>` in 4-char chunks spread over `<seconds>` (steer/queue/stream tests) |
 | `mock:burst [mock:reason] <text>` | one single `text` delta after 0.15 s (smooth reveal/finish tests); `mock:reason` also emits reasoning |
 | `mock:inline <thinking> | <answer>` | streams `<think>…</think><answer>` in 7-char chunks through the content channel (tests `ThinkSplitter`) |

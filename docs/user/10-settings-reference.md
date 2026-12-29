@@ -8,6 +8,7 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Section | Purpose |
 | --- | --- |
 | General | Defaults for new tasks |
+| Statistics | Token usage, cost, cache hit rate, tasks, learning over time |
 | Providers | Endpoints, keys, models |
 | Models & auxiliary | Default model + per-purpose routing |
 | Agent & compaction | Loop, shell, context compaction |
@@ -27,6 +28,28 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Sending while the agent works | `agent.send_mode` | `queue` | Queue (deliver after the turn) or Steer (inject at the next step). Toggle in the composer overrides per message. |
 | Reasoning effort default | `agent.reasoning_effort` | provider default | off / low / high / max for reasoning models. |
 | Max steps per turn | `agent.max_steps` | 100 | Model calls (with tool batches) per user turn. At ~80 % a progress checkpoint notice is appended to the tool output, and at the limit the agent gets one tool-free wrap-up step (short summary) — the run ends `idle`, not `error`. |
+
+## Statistics
+
+Usage statistics from the recorded model calls (`usage_log`) and tasks, for a selectable
+period: **7 days**, **30 days** (default), **90 days**, **1 year**, or **All time**. Backed
+by `GET /api/stats?days=7|30|90|365|0`.
+
+- **KPI cards** — total tokens (input + output), cache hit rate (cached input ÷ input tokens),
+  total cost, model calls + average latency, tasks created in the period, input/output split,
+  tokens per created task and cost per task.
+- **Tokens per day** — stacked bar chart of cached input, uncached input and output tokens per
+  day (hover a bar for exact numbers, call count and cost). The chart shows zero-filled days
+  for the period; *All time* covers recorded history (up to 365 daily buckets).
+- **By model** — calls, tokens, cache hit rate and cost per provider/model.
+- **By purpose** — main task loop vs. title generation, compaction, reflection, etc.
+- **Tasks** — current lifecycle counts across all tasks (Active / Done / Abandoned), tasks
+  created in the period, status breakdown, and learning proposal counts (applied / pending /
+  undone).
+- **Top tasks** — the 8 tasks with the most tokens in the period; click one to open it.
+
+Costs use the same provider-reported / explicit pricing / models.dev catalog derivation as the
+task cost total. Auxiliary calls are included in the statistics.
 
 ## Providers
 
@@ -143,10 +166,24 @@ Switches controlling what enters a task's system prompt (all default **on**):
 
 ### Learning (reflection)
 
-- **Mode** — Auto / Suggest / Off (default Auto).
-- **When to reflect** — After each run finishes (`turn_end`, default), Only when the task goes
-  idle (`task_end`), Only when I ask (`manual`).
-- **Max auto-writes per task** — default 8; further proposals wait as pending suggestions.
+- Reflection is **manual only** — nothing runs automatically after a turn or a task. Use the
+  ✨ **Learn now** button in the task header (or `salfa learn`).
+- **What the Learn button does** — Apply (`auto`, default: proposals are written immediately,
+  with undo), Suggest (`suggest`: proposals stay pending for your review), Off (`off`:
+  reflection is disabled).
+- **Max writes per manual run** — default 8; further proposals wait as pending suggestions.
+- The old **When to reflect** trigger was removed (`turn_end`/`task_end`/`manual`); existing
+  configs are migrated automatically. Reflection model: Models & auxiliary → Reflection.
+
+## Status bar segments
+
+Default segments (`ui.status_bar`): **status**, **branches**, **model**, **context**, **tokens**,
+**cache**, **cache_state**, **cost**, **latency**. The sidebar connection chip is the only
+server switcher (the old `backend` status-bar segment was removed by migration). The
+**branches** segment opens a dropdown listing every workspace folder with its repository,
+current git branch, dirty state and a GitHub branch link when the repo has a github.com
+remote; branch info refreshes periodically and after task/file events. Quick chats have no
+branches segment.
 
 ## Appearance
 
@@ -155,11 +192,13 @@ Switches controlling what enters a task's system prompt (all default **on**):
 | Theme | `ui.theme` | `dark` (or `light`) |
 | Accent | `ui.accent` | `indigo` (violet, sky, emerald, amber, rose) |
 | Density | `ui.density` | `comfortable` (or `compact`) |
-| Status bar segments | `ui.status_bar` | status, model, context, tokens, cache, cache_state, cost, latency, backend |
-
-`cache_state` is the **cache cold / cache hot** flag for the last call (added to existing
-configurations once by the `cache-state-segment` migration, inserted right after `cache`).
+| Status bar segments | `ui.status_bar` | status, branches, model, context, tokens, cache, cache_state, cost, latency |
 | Chat transcript detail | `ui.chat_detail` | `everything` — or `thinking` (Answers + thinking) / `answer` (Answers only) |
+
+The `branches` segment is added to existing status bars once by the `branches-status-segment`
+migration (right after `status`). `cache_state` is the **cache cold / cache hot** flag for the
+last call (added to existing configurations once by the `cache-state-segment` migration,
+inserted right after `cache`).
 
 Theme/accent/density are applied immediately when changed on the Appearance page. The status
 bar segments are toggled on the same page (the bottom bar itself is visible on desktop and

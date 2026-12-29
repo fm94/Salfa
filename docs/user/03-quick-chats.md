@@ -84,11 +84,11 @@ verbatim are upgraded automatically on load.
 ## What quick chats do *not* do
 
 - **Only** the two web tools: no shell, file reads/writes, `ask_user`, `memory`, `skill_view`
-  or `workflow_complete` — the model isn't offered those schemas, and a call to them is
-  rejected. `web_search` / `web_extract` are read-only and never ask for approval.
-- No memory reads or writes (no snapshot injected, no `memory` tool) and no learning
-  reflection is scheduled after a quick chat turn.
-- No workflow binding, no workspace folders, no approvals.
+  or workflow tools (`workflow_plan` / `workflow_update`) — the model isn't offered those
+  schemas, and a call to them is rejected. `web_search` / `web_extract` are read-only and
+  never ask for approval.
+- No memory reads or writes (no snapshot injected, no `memory` tool).
+- No workflow plan, no workspace folders, no approvals (and no PR links or branch info).
 - The model is still auto-titled from your first message (unless you renamed it), and usage
   (tokens, cache, cost) is recorded for it like for any task.
 

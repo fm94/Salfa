@@ -46,7 +46,7 @@ backend/salfa/
 ├── agents.py                  Agent profiles (markdown files in agents/)
 ├── memory/store.py            MEMORY.md / USER.md store with budgets + history
 ├── skills/store.py, assist.py skills store (+ builtin_skills/), skill-creator assistant
-├── workflows.py               stages + workflow graphs, plan/status text, topo order
+├── workflow.py                task plan helper: create/update/validate/render (no file store)
 ├── changes.py, diffutil.py    per-task baselines, diffs, hunks, accept/reject
 ├── review.py                  git review (status, working diff, branch compare, stashes, commits)
 ├── update.py                  self-update (git ff / GitHub Releases binary+wheel, install, build, restart)
@@ -94,7 +94,7 @@ desktop/                       Electron shell (main.js) + electron-builder confi
 | **SettingsManager** | `config.py` | Load/validate/patch settings; merge `.env` secrets; expose provider configs | PyYAML, `.env` |
 | **Database** | `db.py` | All SQL; returns plain dict rows; JSON columns decoded | SQLite |
 | **EventBus** | `events.py` | Publish events to subscriber queues; persist persistent events | Database |
-| **Runtime** | `runtime.py` | Wires everything; owns stores (`agents`, `memory`, `skills`, `workflows`, `tracker`, `review`, `mcp`, `tools_custom`); sessions; workspace/search ops; prompt epoch; refs; task CRUD; approvals/questions; title & reflection scheduling; update | all stores, providers |
+| **Runtime** | `runtime.py` | Wires everything; owns stores (`agents`, `memory`, `skills`, `tracker`, `review`, `mcp`, `tools_custom`); sessions; workspace/search ops; task plans/PRs/lifecycle/branches; prompt epoch; refs; task CRUD; approvals/questions; title & reflection helpers; stats; update | all stores, providers |
 | **TaskSession** | `runtime.py` | The agent loop for one task (see 02) | Runtime, providers, tools |
 | **auxiliary / providers.registry** | `auxiliary.py`, `providers/` | Pick the model for a purpose; instantiate and call a provider client | SettingsManager |
 | **Prompt builder** | `agent/prompt.py` | Compose the frozen system prompt from agent + settings + snapshots | stores (read) |
@@ -161,7 +161,7 @@ sequenceDiagram
 1. GUI composer → POST /api/tasks/{id}/messages {text}
 2. api.py → Runtime.send_message(task_id, text, mode?)
      • macro-expands @refs: appends <referenced-context> to the text (meta.refs)
-     • appends <workflow-status> when a workflow is bound (text stored expanded)
+     • appends <workflow-status> tail when the task has a plan (text stored expanded)
      • if the task is running and mode=steer  → store inactive message (meta steer/pending) → WS
      • if the task is running and mode=queue  → store inactive message (meta queued) → WS
      • otherwise (idle) → store active user message → status running → WS task.updated
@@ -200,7 +200,7 @@ from the task's `last_usage`/`context_snapshot`.
    shows a token sign-in screen (token also accepted as `#token=…` in the URL or pasted by the
    user; stored in `localStorage`).
 2. SPA boots (`main.tsx`): `configureApi(token)` → `GET /api/meta`, `/api/settings`,
-   `/api/agents`, `/api/tasks`, `/api/workflows` …; opens `/ws` with `Sec-WebSocket-Protocol:
+   `/api/agents`, `/api/tasks`, `/api/stats` …; opens `/ws` with `Sec-WebSocket-Protocol:
    salfa, <token>` (query-token fallback for tokens browsers reject as subprotocol).
 3. Events received over WS are reduced into the zustand store; opening a task fetches
    `GET /api/tasks/{id}` (task + messages + pending approvals/questions + live stream snapshot).
@@ -221,8 +221,8 @@ from the task's `last_usage`/`context_snapshot`.
 - **Fixed tool set + CLI bridge** — keeps cache & tokens lean and approvals uniform (any
   `salfa tool call …` is a shell command).
 - **Files vs DB** — anything a human might want to edit or version (memory, skills, agents,
-  tools, workflows, config) is a file; anything transactional (tasks, messages, approvals,
-  learnings, usage) is in SQLite.
+  custom tools, config) is a file; anything transactional (tasks, messages, approvals,
+  task plans/PRs/lifecycle columns, learnings, usage) is in SQLite.
 - **Secret handling** — provider keys live only in `.env` (`SALFA_<PID>_API_KEY`), referenced
   from `config.yaml` as `${…}`; the API never returns them (only `api_key_set`). `.env` and
   `token`/`state.db` are `0600` inside a `0700` home directory, and `.env` values are resolved

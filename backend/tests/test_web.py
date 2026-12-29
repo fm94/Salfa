@@ -505,6 +505,6 @@ def test_web_prompt_rule_and_epoch_hash(home: Path, repo: Path):
         agent=agent, settings=rt.settings, paths=paths, skills=rt.skills, memory_snapshot={"memory": "", "user": ""},
         workdir=repo, approval_mode="auto", has_git=False,
     )
-    assert payload_on["tool_count"] == 9 and payload_off["tool_count"] == 11
+    assert payload_on["tool_count"] == 11 and payload_off["tool_count"] == 13
     assert payload_on["tools_hash"] != payload_off["tools_hash"]
     assert "`web_search`" in payload_off["system_prompt"] and "`web_search`" not in payload_on["system_prompt"]

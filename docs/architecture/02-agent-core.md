@@ -43,8 +43,8 @@ Runtime (one per server process)
  ├─ pending_approvals: dict[approval_id → Future]
  ├─ pending_questions: dict[question_id → Future]
  ├─ events: EventBus                            publish → subscriber queues (WS) + events table
- ├─ _bg: set[Task]  ·  _reflections: dict[task_id → Task]
- └─ stores: agents, memory, skills, workflows, tracker(changes), review, mcp, tools_custom
+ ├─ _bg: set[Task]  ·  _branch_cache: dict[root → (ts, info)]
+ ├─ stores: agents, memory, skills, tracker(changes), review, mcp, tools_custom
 
 TaskSession (per task)
  ├─ worker: asyncio.Task | None       the _main coroutine while a turn is running
@@ -71,7 +71,7 @@ module-level agent-loop constants and nudge texts) holds the loop state; `Runtim
    `(expanded_text, refs_meta)`. Unknown paths are skipped; unknown symbols are recorded with
    `missing: true` (the UI strikes those chips through). Limits: 12 000 chars per reference,
    8 references, 48 000 chars total.
-2. **Append `<workflow-status>`** when the task has a workflow bound (see [08](08-workflows-engine.md)).
+2. **Append `<workflow-status>`** at the tail when the task has a workflow plan (see [08](08-workflows-engine.md)).
 3. Decides how to store the message:
    - Task **idle**: a new **active** `user` message is inserted (`seq` = next), `meta` carries
      `refs` (and `steer`/`queued` flags when relevant), `epoch` = current `prompt_epoch`.
@@ -260,7 +260,7 @@ One assistant message's tool calls are grouped into **runs of consecutive read-o
   (`asyncio.gather` over `execute_builtin`; `read_file`/`grep`/`glob` run in worker threads),
   and the `tool` result rows are persisted **in the original call order**;
 - a single read-only call, and every non-read-only call (`shell`, `write_file`, `edit_file`,
-  `ask_user`, `memory`, `workflow_complete`, MCP/custom tools), runs through
+  `ask_user`, `memory`, `workflow_plan`, `workflow_update`, MCP/custom tools), runs through
   `_handle_tool_call` as a **sequential barrier** — approvals and questions are answered one at
   a time in order, and a write is visible to the next call.
 
@@ -312,7 +312,7 @@ finish(ok, content, meta={}) =
                    meta={ok, …}, epoch=task.prompt_epoch)
     emit message.completed {message}
 
-1. name == "workflow_complete" → _handle_workflow_complete(...)   (see 08)
+1. name == "workflow_plan" → _handle_workflow_plan(...); name == "workflow_update" → _handle_workflow_update(...)   (see 08)
 2. name not in BUILTIN_TOOL_NAMES → finish(False, "Unknown tool … use the salfa CLI …")
 2b. name in WEB_TOOL_NAMES (web_search | web_extract) and not settings.web.enabled
        → finish(False, "Web access is disabled — enable it in Settings …")
@@ -351,7 +351,7 @@ finish(ok, content, meta={}) =
 ```python
 MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                 # approval.py
 SAFE_TOOLS     = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory",
-                  "workflow_complete", "web_search", "web_extract"}
+                  "workflow_plan", "workflow_update", "web_search", "web_extract"}
 READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}   # tools/schemas.py
 
 def needs_approval(settings, mode, tool, args, *, read_only):
@@ -401,8 +401,8 @@ of arguments. The preview is stored on the approval row and shown in the card
 5. `status ← "idle"`.
 
 `after_worker` (always runs in `finally`): clears `session.worker`, `session.live`, emits
-`run.finished {task_id, status}`, and — if the task ended `idle`, wasn't stopped by the user,
-and learning mode/trigger allow — calls `schedule_reflection(task_id)`.
+`run.finished {task_id, status}`. It does **not** schedule any learning — reflection is
+manual-only (`learn_now` / `POST /api/tasks/{tid}/learn`).
 
 ### Failure path: `fail_run`
 
@@ -460,12 +460,12 @@ banner with **Resume**. Retryable provider failures were already retried up to 3
 
 ## 8. What the agent core does *not* do
 
-- It does not plan or decompose tasks on its own (that's what [workflows](08-workflows-engine.md)
-  and the prompt's operating rules are for).
+- It does not plan or decompose tasks by itself (the agent does so with the
+  `workflow_plan` tool; see [08](08-workflows-engine.md)).
 - It does not run *mutating* or approval-gated tool calls in parallel — only consecutive
   read-only calls run concurrently, everything else is a sequential barrier (§4.1).
 - It does not mutate the system prompt or tool list between steps — only a new epoch (explicit
-  rebuild, compaction, model switch, workflow/workspace change) or the tool-free wrap-up step
+  rebuild, compaction, model switch, workspace change) or the tool-free wrap-up step
   (`tools=[]` on the final step) changes the request shape.
 - It does not hide provider errors; they are classified (`providers/base.py`), retried when
   retryable, and otherwise surfaced verbatim in the task.

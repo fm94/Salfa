@@ -6,7 +6,7 @@ Salfa has three long-term stores that make it better over time:
 | --- | --- | --- |
 | **Memory** | `memory/MEMORY.md` (agent's own notes) and `memory/USER.md` (who you are) | a snapshot is injected into every task's system prompt; the agent can edit it with the `memory` tool |
 | **Skills** | `skills/…/SKILL.md` + bundled builtin skills | the *index* (name + description) is injected into every task; the agent loads the full body on demand with `skill_view` |
-| **Learnings** | `state.db` (inbox) | proposals from the background reflection that you can accept, dismiss or undo |
+| **Learnings** | `state.db` (inbox) | proposals from a manual reflection (Learn now) that you can accept, dismiss or undo |
 
 ## Skills
 
@@ -119,11 +119,14 @@ Quick chats (no memory snapshot, no memory tool), agents with memory switched of
 disabled in Settings. If the *Context injection → Memory* switch is off, the snapshot is not
 injected even though the files still exist.
 
-## Learning (reflection)
+## Learning (reflection) — manual only
 
-Salfa can learn from finished work: a background **reflection** reviews recent messages and
-proposes changes to memory and skills. It is a separate auxiliary model call (own provider/model
-under Settings → Models & auxiliary → *Reflection*) whose strict-JSON answer is parsed into
+Salfa learns only when **you** ask it to. Reflection never runs automatically after a turn or
+a task, and the model is never asked in the background what it "learned" from a chat. Click
+**Learn now** (✨ in the task header) or run `salfa learn` when you want proposals.
+
+Reflection is a separate auxiliary model call (own provider/model under Settings → Models &
+auxiliary → *Reflection*) that scans the whole task and returns strict JSON, parsed into
 **proposals**:
 
 | Learning kind | What it proposes |
@@ -135,23 +138,19 @@ under Settings → Models & auxiliary → *Reflection*) whose strict-JSON answer
 Each proposal is stored in the **Learnings** inbox (sidebar → Memory & learning → Learnings
 tab, or `GET /api/learnings`) with its task, kind, summary and status.
 
-### Modes (Settings → Context & learning → Learning)
+### Settings (Settings → Context & learning → Learning)
 
 | Setting | Values | Behaviour |
 | --- | --- | --- |
-| Mode | **Auto** (default) | proposals are applied immediately; every applied learning keeps an undo recipe |
-| | **Suggest** | proposals stay *pending* in the inbox; you **Apply** or **Dismiss** them |
-| | **Off** | no automatic reflection (manual *Learn now* still works) |
-| When to reflect | **After each run finishes** (`turn_end`, default) | a reflection runs when the task goes idle after a run |
-| | **Only when the task goes idle** (`task_end`) | same scheduling point (when the task goes idle) — no extra frequency |
-| | **Only when I ask** (`manual`) | never automatically — only the *Learn now* button |
-| Max auto-writes per task | default 8 | how many proposals a task may apply automatically; further proposals stay *pending* in the inbox for you to accept |
+| What the Learn button does (`learning.mode`) | **Apply** (`auto`, default) | proposals are applied immediately; every applied learning keeps an undo recipe |
+| | **Suggest** (`suggest`) | proposals stay *pending* in the inbox; you **Apply** or **Dismiss** them |
+| | **Off** (`off`) | reflection is disabled completely (the Learn button does nothing) |
+| Max writes per manual run (`learning.max_writes_per_task`) | default 8 | how many proposals one manual reflection may apply; further proposals stay *pending* for you to accept |
 
-- **Learn now** (✨ button in the task header) runs a reflection immediately (explicit, even in
-  `off` / `manual` mode), scanning the whole task rather than only the latest turn.
-- The reflection only sees messages newer than the last reflection of a turn-run
-  (`last_reflection_seq`), so repeated turns don't re-learn the same thing; it skips turns
-  that contain nothing substantive.
+- **Learn now** (✨ button in the task header) run a reflection on demand over the whole task
+  (`POST /api/tasks/{id}/learn`, CLI: `salfa learn`).
+- The old "When to reflect" trigger setting (`turn_end` / `task_end` / `manual`) was removed;
+  configs carrying it are migrated and save without it. There is no background scheduler.
 - Applied learnings are reverted with **Undo** (inbox button): memory ops restore the previous
   content, skill creations delete the created skill, skill patches restore the previous text.
   Dismissed ones are just closed. Everything stays in the inbox as an audit trail (statuses:

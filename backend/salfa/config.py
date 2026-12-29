@@ -139,8 +139,9 @@ class ApprovalsSettings(_Model):
 # ---------------------------------------------------------------------------
 
 class LearningSettings(_Model):
+    # Learning/reflection only runs when the user asks (task header button / `salfa learn`).
+    # mode controls what that explicit run does with its proposals.
     mode: Literal["auto", "suggest", "off"] = "auto"
-    trigger: Literal["turn_end", "task_end", "manual"] = "turn_end"
     max_writes_per_task: int = 8
 
 
@@ -228,7 +229,7 @@ class MCPServerSettings(_Model):
 # UI + server
 # ---------------------------------------------------------------------------
 
-DEFAULT_STATUS_ITEMS = ["status", "model", "context", "tokens", "cache", "cache_state", "cost", "latency"]
+DEFAULT_STATUS_ITEMS = ["status", "branches", "model", "context", "tokens", "cache", "cache_state", "cost", "latency"]
 
 
 class UISettings(_Model):
@@ -297,6 +298,10 @@ MIGRATION_COMMANDCODE_ZDR = "commandcode-zdr"
 MIGRATION_CACHE_STATE_SEGMENT = "cache-state-segment"
 # The backend switcher moved to the sidebar chip only; drop the status-bar segment everywhere.
 MIGRATION_DROP_STATUSBAR_BACKEND = "drop-statusbar-backend"
+# Adds the workspace branch dropdown after the status segment for existing status bars.
+MIGRATION_BRANCHES_SEGMENT = "branches-status-segment"
+# Reflection is manual-only now (button / CLI); existing trigger settings are dropped.
+MIGRATION_LEARNING_MANUAL_ONLY = "learning-manual-only"
 
 
 def is_commandcode_provider(provider_id: str, base_url: str | None) -> bool:
@@ -387,6 +392,21 @@ class SettingsManager:
             bar = [seg for seg in (self.settings.ui.status_bar or []) if seg != "backend"]
             self.settings.ui.status_bar = bar
             self.settings.migrations = [*self.settings.migrations, MIGRATION_DROP_STATUSBAR_BACKEND]
+            changed = True
+        if MIGRATION_BRANCHES_SEGMENT not in done:
+            bar = list(self.settings.ui.status_bar or [])
+            if "branches" not in bar:
+                if "status" in bar:
+                    bar.insert(bar.index("status") + 1, "branches")
+                else:
+                    bar.insert(0, "branches")
+                self.settings.ui.status_bar = bar
+            self.settings.migrations = [*self.settings.migrations, MIGRATION_BRANCHES_SEGMENT]
+            changed = True
+        if MIGRATION_LEARNING_MANUAL_ONLY not in done:
+            # The old `learning.trigger` field is ignored by the schema; saving the migrated
+            # config removes it. Reflection is only ever triggered explicitly now.
+            self.settings.migrations = [*self.settings.migrations, MIGRATION_LEARNING_MANUAL_ONLY]
             changed = True
         if MIGRATION_COMMANDCODE_ZDR not in done:
             for pid, prov in self.settings.providers.items():

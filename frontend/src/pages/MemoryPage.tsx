@@ -119,8 +119,8 @@ export function MemoryPage({ param }: { param?: string }) {
     <div className="page-scroll">
       <PageHeader
         icon={Brain} title="Memory & learning"
-        subtitle="Memory is a frozen snapshot per task: the agent reads it at the start, writes update it for next tasks. Reflection runs after turns and proposes new memories and skills."
-        actions={<Button variant="secondary" icon={Sparkles} onClick={() => openPage('settings', 'agent')}>Learning settings</Button>}
+        subtitle="Memory is a frozen snapshot per task: the agent reads it at the start, writes update it for next tasks. Reflection runs only when you ask for it (the ✨ Learn button in a task header) and proposes new memories and skills."
+        actions={<Button variant="secondary" icon={Sparkles} onClick={() => openPage('settings', 'context')}>Learning settings</Button>}
       />
       <div className="page-body">
         <div className="memory-grid">

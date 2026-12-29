@@ -1,10 +1,10 @@
 /* Typed API client: token auth, base URL override for remote backends. */
 
 import type {
-  Agent, BrowseResult, BuiltinTool, ChangesData, ClientServerRegistry, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
+  Agent, BranchRoot, BrowseResult, BuiltinTool, ChangesData, ClientServerRegistry, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
   ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
-  SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult,
-  WorkflowsData, WorkflowDef, WorkflowStage, SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
+  SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult, StatsData,
+  SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
   DebugEntry, DebugEntryMeta,
 } from './types';
 
@@ -163,6 +163,12 @@ function buildApi(getTarget: () => ApiTarget) {
   reloadContext: (id: string) => post<{ ok: boolean; task: Task }>(`/api/tasks/${id}/reload-context`),
   deleteQueued: (id: string, seq: number) => del<{ ok: boolean }>(`/api/tasks/${id}/queue/${seq}`),
   promoteQueued: (id: string, seq: number) => post<{ ok: boolean }>(`/api/tasks/${id}/queue/${seq}/promote`),
+  taskBranches: (id: string, refresh = false) => get<{ task_id: string; roots: BranchRoot[] }>(`/api/tasks/${id}/branches${qs({ refresh: refresh || undefined })}`),
+  addPr: (id: string, body: { root: string; url: string; title?: string }) => post<{ task: Task }>(`/api/tasks/${id}/prs`, body),
+  deletePr: (id: string, prId: string) => del<{ ok: boolean; task: Task }>(`/api/tasks/${id}/prs/${encodeURIComponent(prId)}`),
+
+  // stats
+  stats: (days: number) => get<StatsData>(`/api/stats${qs({ days })}`),
 
   // approvals + questions
   resolveApproval: (id: string, decision: 'allow' | 'deny', reason?: string, remember?: boolean) =>
@@ -184,14 +190,6 @@ function buildApi(getTarget: () => ApiTarget) {
     get<SearchResponse>(`/api/tasks/${taskId}/search${qs({ q, ...opts })}`),
   fileIndex: (taskId: string) => get<{ files: string[]; truncated: boolean; roots?: WorkspaceRoot[] }>(`/api/tasks/${taskId}/file-index`),
   symbols: (taskId: string, q = '', file = '', limit = 60) => get<{ symbols: SymbolInfo[] }>(`/api/tasks/${taskId}/symbols${qs({ q, file, limit })}`),
-
-  // workflows
-  workflows: () => get<WorkflowsData>('/api/workflows'),
-  createWorkflow: (name = '') => post<{ workflow: WorkflowDef } & WorkflowsData>('/api/workflows', name ? { name } : {}),
-  saveWorkflow: (id: string, body: Partial<WorkflowDef>) => put<{ workflow: WorkflowDef } & WorkflowsData>(`/api/workflows/${encodeURIComponent(id)}`, body),
-  deleteWorkflow: (id: string) => del<{ ok: boolean } & WorkflowsData>(`/api/workflows/${encodeURIComponent(id)}`),
-  saveStage: (id: string, body: Partial<WorkflowStage>) => put<{ stage: WorkflowStage } & WorkflowsData>(`/api/workflows/stages/${encodeURIComponent(id)}`, body),
-  deleteStage: (id: string) => del<{ ok: boolean } & WorkflowsData>(`/api/workflows/stages/${encodeURIComponent(id)}`),
 
   // self-update
   updateStatus: (fetch = true) => get<UpdateStatus>(`/api/update/status${qs({ fetch })}`),

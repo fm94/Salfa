@@ -22,7 +22,7 @@ from ..providers.base import ProviderConfig, ProviderError
 from ..runtime import public_task
 from ..providers.registry import discover_models, fetch_models, test_provider
 from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
-from ..tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS
+from ..tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS, WORKFLOW_TOOLS
 from ..config import _env_slug
 from ..providers import copilot
 from ..skills.assist import skill_assist
@@ -95,7 +95,7 @@ async def meta(request: Request) -> dict[str, Any]:
         "home": str(rt.paths.home),
         "platform": platform.system(),
         "presets": PRESETS,
-        "builtin_tools": [t["function"] for t in BUILTIN_TOOLS],
+        "builtin_tools": [t["function"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]],
         "safe_tools": sorted(SAFE_TOOLS),
         "custom_tool_template": TEMPLATE_YAML,
         "recent_dirs": rt.recent_dirs(),
@@ -365,7 +365,7 @@ async def list_tools(request: Request, task_id: str | None = None) -> dict[str, 
         if task:
             agent = rt.agent_for(task)
     builtin = []
-    for t in BUILTIN_TOOLS:
+    for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:
         fn = t["function"]
         builtin.append({
             "name": fn["name"], "description": fn["description"], "source": "builtin",
@@ -712,7 +712,6 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             send_mode=body.get("send_mode") or None,
             kind=str(body.get("kind") or "task"),
             extra_dirs=body.get("extra_dirs") if isinstance(body.get("extra_dirs"), list) else None,
-            workflow_id=body.get("workflow_id") or None,
             defer_baseline=True,
         )
     except ValueError as exc:
@@ -738,11 +737,53 @@ async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict
     try:
         task = rt.update_task(
             tid,
-            **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort", "workflow_id", "extra_dirs") if k in body},
+            **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort", "lifecycle", "extra_dirs") if k in body},
         )
     except ValueError as exc:
         raise _bad(str(exc)) from exc
     return {"task": public_task(task)}
+
+
+@router.get("/tasks/{tid}/branches", dependencies=[Depends(require_auth)])
+async def task_branches(request: Request, tid: str, refresh: bool = False) -> dict[str, Any]:
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    return await asyncio.to_thread(rt.task_branches, task, refresh=refresh)
+
+
+@router.post("/tasks/{tid}/prs", dependencies=[Depends(require_auth)])
+async def add_task_pr(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        task = rt.add_pr(
+            tid,
+            root=str(body.get("root") or ""),
+            url=str(body.get("url") or ""),
+            title=str(body.get("title") or ""),
+        )
+    except ValueError as exc:
+        raise _bad(str(exc)) from exc
+    return {"task": public_task(task)}
+
+
+@router.delete("/tasks/{tid}/prs/{pr_id}", dependencies=[Depends(require_auth)])
+async def delete_task_pr(request: Request, tid: str, pr_id: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        task = rt.remove_pr(tid, pr_id)
+    except ValueError as exc:
+        raise _bad(str(exc), 404 if "not found" in str(exc) else 400) from exc
+    return {"ok": True, "task": public_task(task)}
+
+
+@router.get("/stats", dependencies=[Depends(require_auth)])
+async def statistics(request: Request, days: int = Query(30)) -> dict[str, Any]:
+    if days not in (0, 7, 30, 90, 365):
+        raise _bad("days must be one of 7, 30, 90, 365, or 0 (all time)")
+    rt = rt_of(request)
+    return await asyncio.to_thread(rt.db.stats, days)
 
 
 @router.post("/tasks/{tid}/model", dependencies=[Depends(require_auth)])
@@ -1197,84 +1238,8 @@ async def copilot_disconnect(request: Request, body: dict = Body(...)) -> dict[s
 
 
 # ---------------------------------------------------------------------------
-# workflows (stages + workflow graphs) and skill-creator assistant
+# skill-creator assistant
 # ---------------------------------------------------------------------------
-
-def _workflows_payload(rt) -> dict[str, Any]:
-    return {"stages": rt.workflows.stages(), "workflows": rt.workflows.workflows()}
-
-
-@router.get("/workflows", dependencies=[Depends(require_auth)])
-async def list_workflows(request: Request) -> dict[str, Any]:
-    return _workflows_payload(rt_of(request))
-
-
-@router.post("/workflows", dependencies=[Depends(require_auth)])
-async def create_workflow(request: Request, body: dict = Body(default={})) -> dict[str, Any]:
-    rt = rt_of(request)
-    try:
-        name = str(body.get("name") or "").strip()
-        if name:
-            wf = rt.workflows.save_workflow("", {"name": name, "description": body.get("description") or "", "nodes": [], "edges": []})
-        else:
-            wf = rt.workflows.new_workflow()
-    except ValueError as exc:
-        raise _bad(str(exc)) from exc
-    rt.emit(None, "workflows.updated", {"workflow_id": wf["id"]}, persist=False)
-    return {"workflow": wf, **_workflows_payload(rt)}
-
-
-@router.put("/workflows/stages/{sid}", dependencies=[Depends(require_auth)])
-async def save_workflow_stage(request: Request, sid: str, body: dict = Body(...)) -> dict[str, Any]:
-    rt = rt_of(request)
-    try:
-        stage = rt.workflows.save_stage(sid, body)
-    except ValueError as exc:
-        raise _bad(str(exc)) from exc
-    rt.emit(None, "workflows.updated", {}, persist=False)
-    return {"stage": stage, **_workflows_payload(rt)}
-
-
-@router.delete("/workflows/stages/{sid}", dependencies=[Depends(require_auth)])
-async def delete_workflow_stage(request: Request, sid: str) -> dict[str, Any]:
-    rt = rt_of(request)
-    if not rt.workflows.delete_stage(sid):
-        raise _bad("stage not found", 404)
-    rt.emit(None, "workflows.updated", {}, persist=False)
-    return {"ok": True, **_workflows_payload(rt)}
-
-
-@router.put("/workflows/{wid}", dependencies=[Depends(require_auth)])
-async def save_workflow(request: Request, wid: str, body: dict = Body(...)) -> dict[str, Any]:
-    rt = rt_of(request)
-    try:
-        wf = rt.workflows.save_workflow(wid, body)
-    except ValueError as exc:
-        raise _bad(str(exc)) from exc
-    rt.emit(None, "workflows.updated", {"workflow_id": wf["id"]}, persist=False)
-    # Bound tasks pick up the edited plan immediately (their prompt epoch is rebuilt).
-    for t in rt.db.list_tasks():
-        if t.get("workflow_id") == wf["id"]:
-            if str(t.get("kind") or "task") != "quick":
-                rt.build_epoch(t["id"], bump=True)
-            rt.emit(t["id"], "workflows.updated", {"workflow_id": wf["id"]})
-    return {"workflow": wf, **_workflows_payload(rt)}
-
-
-@router.delete("/workflows/{wid}", dependencies=[Depends(require_auth)])
-async def delete_workflow(request: Request, wid: str) -> dict[str, Any]:
-    rt = rt_of(request)
-    if not rt.workflows.delete_workflow(wid):
-        raise _bad("workflow not found", 404)
-    for t in rt.db.list_tasks():
-        if t.get("workflow_id") == wid:
-            updated = rt.db.update_task(t["id"], workflow_id=None, workflow_state={})
-            if updated:
-                rt.emit(t["id"], "task.updated", {"task": updated})
-                rt.emit(t["id"], "workflow.updated", {"workflow_id": None, "state": {}, "task": updated})
-    rt.emit(None, "workflows.updated", {"workflow_id": wid}, persist=False)
-    return {"ok": True, **_workflows_payload(rt)}
-
 
 @router.post("/skills/assist", dependencies=[Depends(require_auth)])
 async def skills_assist(request: Request, body: dict = Body(...)) -> dict[str, Any]:

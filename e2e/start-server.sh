@@ -15,6 +15,7 @@ mkdir -p "$HOME_DIR" "$REPO"
 git -C "$REPO" init -q -b main
 git -C "$REPO" config user.email e2e@example.com
 git -C "$REPO" config user.name "E2E"
+git -C "$REPO" remote add origin https://github.com/e2e/salfa-fixture.git
 printf '# E2E Repo\n\nHello world.\n' > "$REPO/README.md"
 mkdir -p "$REPO/src"
 printf 'export function add(a, b) {\n  return a + b;\n}\n' > "$REPO/src/math.js"

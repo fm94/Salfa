@@ -1,10 +1,11 @@
-"""Learning: background reflection that proposes memory updates and new skills.
+"""Learning: on-demand reflection that proposes memory updates and new skills.
 
-After a turn (or on demand) an auxiliary model reads the transcript plus the current
-memory and skill index, and returns strict JSON proposals. Proposals are applied to
-disk (mode ``auto``) or stored in the inbox (mode ``suggest``). Running tasks never see
-their frozen prompt change — the next task's epoch picks the new memory/skills up.
-Every applied learning is logged with an undo recipe.
+Reflection never runs automatically: it is started only by the user (the task-header
+button or `salfa learn`). An auxiliary model reads the transcript plus the current memory
+and skill index and returns strict JSON proposals. Proposals are applied to disk (mode
+``auto``) or stored in the inbox (mode ``suggest``); mode ``off`` disables reflection.
+Running tasks never see their frozen prompt change — the next task's epoch picks the new
+memory/skills up. Every applied learning is logged with an undo recipe.
 """
 
 from __future__ import annotations
@@ -138,10 +139,8 @@ async def run_reflection(rt: Any, task: dict[str, Any], *, scope: str = "turn", 
     cfg = settings.learning
     if not settings.memory.enabled and not settings.skills.enabled:
         return {"skipped": "learning stores are disabled"}
-    if not explicit and cfg.mode == "off":
+    if cfg.mode == "off":
         return {"skipped": "learning is off"}
-    if not explicit and cfg.trigger == "manual":
-        return {"skipped": "manual trigger only"}
 
     all_msgs = rt.db.list_messages(task["id"])
     since = 0 if (scope == "task" or explicit) else int(task.get("last_reflection_seq") or 0)

@@ -12,7 +12,6 @@ from salfa.agent.refs import extract_symbols, find_symbol_block, parse_refs, str
 from salfa.providers.base import ProviderConfig
 from salfa.skills.assist import extract_skill_draft
 from salfa.tools.schemas import tools_for_task
-from salfa.workflows import WorkflowStore, topological_order
 from test_api import H, make_client
 
 
@@ -205,91 +204,21 @@ def test_symbol_extraction_and_parse_refs():
 
 
 # ---------------------------------------------------------------------------
-# workflows: store + prompt injection + progress tool
+# workflows: task-scoped plan tools (see test_workflow.py for the full flow)
 # ---------------------------------------------------------------------------
 
-def test_workflow_store_stages_and_prompt(home: Path):
-    store = WorkflowStore(home / "workflows.json")
-    wfs = store.workflows()
-    ids = {w["id"] for w in wfs}
-    assert {"standard-delivery", "multi-project", "quick-fix", "research-and-ship"} <= ids
-    stages = {s["id"]: s for s in store.stages()}
-    assert {"plan", "implement", "build", "test", "deploy"} <= set(stages)
-    # create a custom stage and use it in a custom workflow
-    st = store.save_stage("lint", {"name": "Lint", "description": "Run the linter", "kind": "text", "instructions": "Run the linter and fix issues."})
-    assert st["id"] == "lint" and st["builtin"] is False
-    with pytest.raises(ValueError):
-        store.save_stage("bad", {"name": "Bad", "kind": "text", "instructions": ""})
-    wf = store.save_workflow("ship-it", {
-        "name": "Ship it", "description": "plan → lint → test",
-        "nodes": [{"id": "a", "stage_id": "plan", "x": 0, "y": 0}, {"id": "b", "stage_id": "lint", "x": 1, "y": 0}, {"id": "c", "stage_id": "test", "x": 2, "y": 0}],
-        "edges": [{"from": "a", "to": "c"}, {"from": "a", "to": "b"}, {"from": "b", "to": "c"}, {"from": "a", "to": "ghost"}],
-    })
-    assert [e["to"] for e in wf["edges"]] == ["c", "b", "c"]  # ghost edge dropped
-    assert [n["id"] for n in topological_order(wf)][-1] == "c"
-    plan = store.plan_text(wf)
-    assert "## Workflow plan: Ship it" in plan
-    assert "[a] Plan" in plan and "[b] Lint — Run the linter and fix issues." in plan
-    assert "workflow_complete" in plan
-    with pytest.raises(ValueError):
-        store.save_workflow("bad-wf", {"name": "X", "nodes": [{"id": "n1", "stage_id": "nope", "x": 0, "y": 0}], "edges": []})
-    # multi-project premade uses labels and reuses the implement stage
-    mp = store.get("multi-project")
-    labels = [n.get("label") for n in topological_order(mp)]
-    assert "Implement project 1" in labels and "Implement project 2" in labels
-    assert store.delete_workflow("ship-it") is True
-    assert store.delete_stage("lint") is True
-
-
-async def test_workflow_binding_prompt_tool_and_progress(home: Path, repo: Path):
+def test_workflow_tools_are_offered_to_regular_tasks_only(home: Path, repo: Path):
     rt = mock_runtime(home)
     task = rt.create_task(workdir=str(repo), title="wf")
     agent = rt.agent_for(task)
-    assert "Workflow plan" not in task["system_prompt"]
-    assert all(t["function"]["name"] != "workflow_complete" for t in tools_for_task(agent, kind="task", workflow_active=bool(task.get("workflow_id"))))
-
-    # bind the quick-fix workflow (implement → test); the epoch is rebuilt
-    epoch0 = task["prompt_epoch"]
-    task = rt.update_task(task["id"], workflow_id="quick-fix")
-    assert task["prompt_epoch"] == epoch0 + 1
-    assert "## Workflow plan: Quick fix" in task["system_prompt"]
-    assert "[n1] Implement" in task["system_prompt"] and "[n2] Test" in task["system_prompt"]
-    assert any(t["function"]["name"] == "workflow_complete" for t in tools_for_task(agent, kind="task", workflow_active=True))
-
-    await rt.send_message(task["id"], "mock:workflow n1 implemented the feature")
-    await wait_idle(rt, task["id"])
-    t1 = rt.db.get_task(task["id"])
-    assert t1["workflow_state"]["completed"] == ["n1"]
-    assert t1["workflow_state"]["notes"]["n1"] == "implemented the feature"
-    tool_msgs = [m for m in rt.db.list_messages(task["id"], active_only=True) if m["role"] == "tool"]
-    assert "Stage 'Implement' marked complete" in tool_msgs[0]["content"]
-    assert "Next stage: Test" in tool_msgs[0]["content"]
-
-    await rt.send_message(task["id"], "mock:workflow n2 all green")
-    await wait_idle(rt, task["id"])
-    t2 = rt.db.get_task(task["id"])
-    assert t2["workflow_state"]["completed"] == ["n1", "n2"]
-    tool_msgs = [m for m in rt.db.list_messages(task["id"], active_only=True) if m["role"] == "tool"]
-    assert "All workflow stages are complete" in tool_msgs[-1]["content"]
-
-    # a plain follow-up message carries the workflow status block (tail of the message)
-    await rt.send_message(task["id"], "anything else?")
-    await wait_idle(rt, task["id"])
-    users = [m for m in rt.db.list_messages(task["id"], active_only=True) if m["role"] == "user"]
-    assert "<workflow-status>" in users[-1]["content"]
-    assert "✓ Implement · ✓ Test" in users[-1]["content"]
-
-    # unknown stage id → friendly tool error, state unchanged
-    await rt.send_message(task["id"], "mock:workflow nope x")
-    await wait_idle(rt, task["id"])
-    tool_msgs = [m for m in rt.db.list_messages(task["id"], active_only=True) if m["role"] == "tool"]
-    assert "Unknown workflow stage 'nope'" in tool_msgs[-1]["content"]
-    assert rt.db.get_task(task["id"])["workflow_state"]["completed"] == ["n1", "n2"]
-
-    # unbinding removes the plan and resets progress
-    task3 = rt.update_task(task["id"], workflow_id="")
-    assert "Workflow plan" not in task3["system_prompt"]
-    assert task3["workflow_state"].get("completed", []) == []
+    names = [t["function"]["name"] for t in tools_for_task(agent, kind="task")]
+    assert "workflow_plan" in names and "workflow_update" in names
+    assert "workflow_complete" not in names
+    assert "workflow_plan" in task["system_prompt"] and "workflow_update" in task["system_prompt"]
+    quick = rt.create_task(kind="quick", workdir="")
+    qnames = [t["function"]["name"] for t in tools_for_task(agent, kind="quick")]
+    assert qnames == ["web_search", "web_extract"]
+    assert "workflow_plan" not in (quick["system_prompt"] or "")
 
 
 # ---------------------------------------------------------------------------
@@ -326,59 +255,46 @@ async def test_skill_assist_endpoint_and_save(home: Path, repo: Path):
 
 
 # ---------------------------------------------------------------------------
-# workflow + quick + context endpoints
+# task + workflow + quick + context endpoints
 # ---------------------------------------------------------------------------
 
 async def test_workflow_and_quick_task_endpoints(home: Path, repo: Path, tmp_path: Path):
     other = _second_repo(tmp_path)
     rt = mock_runtime(home)
     async with make_client(rt) as c:
+        # the old global workflow endpoints are gone
         r = await c.get("/api/workflows", headers=H)
-        assert r.status_code == 200
-        data = r.json()
-        assert any(w["id"] == "quick-fix" for w in data["workflows"])
-        assert any(s["id"] == "build" for s in data["stages"])
-        # create, edit, delete a custom workflow
-        r = await c.post("/api/workflows", headers=H, json={"name": "My flow"})
-        wf = r.json()["workflow"]
-        assert wf["name"] == "My flow" and wf["nodes"] == []
-        wid = wf["id"]
-        r = await c.put(f"/api/workflows/{wid}", headers=H, json={
-            "name": "My flow v2", "description": "two steps",
-            "nodes": [{"id": "n1", "stage_id": "implement", "x": 10, "y": 20}, {"id": "n2", "stage_id": "test", "x": 200, "y": 20}],
-            "edges": [{"from": "n1", "to": "n2"}],
-        })
-        assert r.status_code == 200 and r.json()["workflow"]["name"] == "My flow v2"
-        r = await c.put("/api/workflows/stages/custom-stage", headers=H, json={"name": "Custom", "kind": "text", "instructions": "Do the custom thing."})
-        assert r.status_code == 200 and r.json()["stage"]["id"] == "custom-stage"
-        r = await c.delete("/api/workflows/stages/custom-stage", headers=H)
-        assert r.status_code == 200
+        assert r.status_code == 404
 
-        # quick task endpoint
+        # quick task endpoint; quick chats have no workspace
         r = await c.post("/api/tasks", headers=H, json={"kind": "quick"})
         assert r.status_code == 200, r.text
         quick = r.json()["task"]
         assert quick["kind"] == "quick" and quick["workdir"] == ""
-        r = await c.patch(f"/api/tasks/{quick['id']}", headers=H, json={"workflow_id": wid})
-        assert r.status_code == 400  # quick chats cannot take a workflow? (they can be bound but no plan is injected)
-        # task with extra dirs + workflow
-        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "extra_dirs": [str(other)], "workflow_id": wid})
+        assert quick["lifecycle"] == "active" and quick["prs"] == [] and quick["workflow"] is None
+        r = await c.patch(f"/api/tasks/{quick['id']}", headers=H, json={"extra_dirs": [str(other)]})
+        assert r.status_code == 400
+
+        # task with extra dirs gets the workflow planning instructions stamped in its epoch
+        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "extra_dirs": [str(other)]})
         assert r.status_code == 200, r.text
         task = r.json()["task"]
         assert len(task["extra_dirs"]) == 1
-        # system_prompt is server-only (stripped from API/WS task payloads to keep them small)
         stored_task = rt.db.get_task(task["id"])
-        assert "## Workflow plan: My flow v2" in stored_task["system_prompt"]
+        assert "workflow_plan" in stored_task["system_prompt"]
         assert "Additional workspace folders" in stored_task["system_prompt"]
+        # plan via the mock workflow tool and read it back through the API
+        await rt.send_message(task["id"], "mock:wfplan Ship the feature :: Inspect code | Implement | Run tests")
+        await wait_idle(rt, task["id"])
+        r = await c.get(f"/api/tasks/{task['id']}", headers=H)
+        plan = r.json()["task"]["workflow"]
+        assert plan and plan["goal"] == "Ship the feature"
+        assert [s["title"] for s in plan["steps"]] == ["Inspect code", "Implement", "Run tests"]
+        assert all(s["origin"] == "planned" for s in plan["steps"])
         r = await c.get(f"/api/tasks/{task['id']}/files", headers=H, params={"root": other.name})
         assert r.status_code == 200 and any(e["name"] == "lib.js" for e in r.json()["entries"])
         r = await c.get(f"/api/tasks/{task['id']}/symbols", headers=H, params={"q": "greet", "file": f"{other.name}/lib.js"})
         assert r.status_code == 200 and r.json()["symbols"][0]["name"] == "greet"
-        # deleting the workflow clears it from bound tasks
-        r = await c.delete(f"/api/workflows/{wid}", headers=H)
-        assert r.status_code == 200
-        r = await c.get(f"/api/tasks/{task['id']}", headers=H)
-        assert r.json()["task"]["workflow_id"] is None
 
 
 # ---------------------------------------------------------------------------

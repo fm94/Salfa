@@ -5,16 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 # Tools that never need approval and are auto-allowed in every mode.
-SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_complete", "web_search", "web_extract"}
+SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_plan", "workflow_update", "web_search", "web_extract"}
 # Tools that only read state (no side effects on the machine or project).
 READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}
 
 # Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
 WEB_TOOL_NAMES = {"web_search", "web_extract"}
+# Task workflow tools: appended to every regular task (never offered in quick chats).
+WORKFLOW_TOOL_NAMES = {"workflow_plan", "workflow_update"}
 
 BUILTIN_TOOL_NAMES = [
     "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
-    "web_search", "web_extract",
+    "web_search", "web_extract", "workflow_plan", "workflow_update",
 ]
 
 
@@ -188,37 +190,81 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
 ]
 
 
-# Offered only while the task has a workflow bound (see workflows.py); handled by the runtime.
-WORKFLOW_COMPLETE_TOOL: dict[str, Any] = _fn(
-    "workflow_complete",
-    (
-        "Mark a stage of the task's workflow plan as complete. Pass the stage id shown in brackets "
-        "in the workflow plan (e.g. n2) and a one-line summary of what the stage produced. "
-        "Call it as soon as you finish a stage, then continue with the next stage."
+# Task-scoped execution plan (see workflow.py); handled by the runtime, never executed as a
+# filesystem/shell tool. Appended to every regular task regardless of the agent's tool filter.
+WORKFLOW_TOOLS: list[dict[str, Any]] = [
+    _fn(
+        "workflow_plan",
+        (
+            "Create the task's initial execution plan, shown to the user as a live diagram in the Workflow tab. "
+            "Call this once at the very start of a task that needs more than a one-line answer — before editing files "
+            "or running commands — with a short goal and an ordered list of clear, verifiable steps (typically 2-8). "
+            "Planned steps are labeled 'planned'; use workflow_update to track progress and add steps discovered later."
+        ),
+        {
+            "goal": {"type": "string", "description": "Short one-line goal of the task."},
+            "steps": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Short step title (imperative)."},
+                        "description": {"type": "string", "description": "Optional details / what done looks like."},
+                    },
+                    "required": ["title"],
+                },
+                "description": "Ordered execution steps.",
+            },
+        },
+        ["goal", "steps"],
     ),
-    {
-        "stage_id": {"type": "string", "description": "Stage id from the workflow plan (the value in brackets, e.g. n2)."},
-        "summary": {"type": "string", "description": "One-line summary of the stage outcome."},
-    },
-    ["stage_id"],
-)
+    _fn(
+        "workflow_update",
+        (
+            "Update the task's live workflow plan in the Workflow tab. Mark the step you are doing 'in_progress' and "
+            "each finished step 'done' with a short note as soon as it is finished (or 'skipped' with the reason); "
+            "call it before your final answer so no finished step stays open. If you get stuck, change approach or "
+            "discover work not in the original plan, pass add_steps (optionally insert_after a step id) — added steps "
+            "are labeled 'added' in the diagram. step_id is the id shown in brackets, e.g. s1."
+        ),
+        {
+            "step_id": {"type": "string", "description": "Existing step id to update (e.g. s1)."},
+            "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped", "blocked"], "description": "New status for step_id."},
+            "note": {"type": "string", "description": "Short outcome / summary / reason (shown on the step and timeline)."},
+            "add_steps": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Short step title."},
+                        "description": {"type": "string", "description": "Optional details."},
+                    },
+                    "required": ["title"],
+                },
+                "description": "New steps discovered outside the initial plan (recorded with origin 'added').",
+            },
+            "insert_after": {"type": "string", "description": "Optional existing step id to insert added steps after (default: append)."},
+        },
+        [],
+    ),
+]
 
 
 def tools_for_task(
-    agent: Any, *, kind: str = "task", workflow_active: bool = False, web_enabled: bool = True
+    agent: Any, *, kind: str = "task", web_enabled: bool = True
 ) -> list[dict[str, Any]]:
     """Tool schemas exposed for one task.
 
     Quick chats are workspace-less, so they only get the web tools (``web_search`` /
-    ``web_extract``, while ``web.enabled``); regular tasks get the agent-filtered builtins plus
-    ``workflow_complete`` while a workflow is bound.
+    ``web_extract``, while ``web.enabled``); regular tasks get the agent-filtered builtins
+    plus the workflow planning tools (``workflow_plan`` / ``workflow_update``).
     """
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
-    if workflow_active:
-        tools = tools + [WORKFLOW_COMPLETE_TOOL]
-    return tools
+    return tools + WORKFLOW_TOOLS
 
 
 def tools_for_agent(
@@ -227,11 +273,14 @@ def tools_for_agent(
     """The function schemas exposed to the model for this agent.
 
     ``only`` restricts the result to a subset (used for quick chats, which get the web tools
-    only); ``web_enabled=False`` removes the web tools everywhere.
+    only); ``web_enabled=False`` removes the web tools everywhere. Workflow tools are not
+    part of the agent-filtered set here — tools_for_task appends them to every regular task.
     """
     out: list[dict[str, Any]] = []
     for tool in BUILTIN_TOOLS:
         name = tool["function"]["name"]
+        if name in WORKFLOW_TOOL_NAMES:
+            continue
         if only is not None and name not in only:
             continue
         if not web_enabled and name in WEB_TOOL_NAMES:
@@ -242,7 +291,7 @@ def tools_for_agent(
 
 
 def tool_schema(name: str) -> dict[str, Any] | None:
-    for t in BUILTIN_TOOLS:
+    for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:
         if t["function"]["name"] == name:
             return t["function"]["parameters"]
     return None

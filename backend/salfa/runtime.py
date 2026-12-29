@@ -17,9 +17,12 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import __version__
+from . import branches as branches_mod
 from . import update as update_mod
+from . import workflow as workflow_mod
 from .agents import Agent, AgentStore
 from .agent.compact import compact_task
 from .agent.context import build_chat_request, context_snapshot
@@ -48,7 +51,6 @@ from .tools.executor import ToolContext, execute_builtin
 from .tools.repair import repair_tool_call
 from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES
 from .util import atomic_write_text, dumps, ensure_within, new_id, now, sha256_text
-from .workflows import WorkflowStore, topological_order
 
 logger = logging.getLogger("salfa.runtime")
 
@@ -59,7 +61,11 @@ AUTO_UPDATE_RETRY_S = 3600
 # Large server-side columns that the browser never uses (the frozen system prompt, tool hash,
 # baseline snapshot metadata). They are stripped from task payloads sent to clients and from
 # persisted websocket events so task.updated does not re-send the prompt on every usage tick.
-_TASK_PRIVATE_FIELDS = frozenset({"system_prompt", "tools_hash", "baseline", "last_reflection_seq", "learned_writes"})
+_TASK_PRIVATE_FIELDS = frozenset({
+    "system_prompt", "tools_hash", "baseline", "last_reflection_seq", "learned_writes",
+    # legacy columns from the removed global-workflow approach (kept harmless in old DB files)
+    "workflow_id", "workflow_state",
+})
 
 
 def public_task(task: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -729,51 +735,73 @@ class TaskSession:
             rt.emit(task_id, "message.completed", {"message": m})
 
     # ------------------------------------------------------------------
-    # workflow progress (workflow_complete tool)
+    # workflow plan (workflow_plan / workflow_update tools, stored on the task)
     # ------------------------------------------------------------------
-    async def _handle_workflow_complete(self, task: dict[str, Any], args: dict[str, Any], finish) -> None:
+    async def _handle_workflow_plan(self, task: dict[str, Any], args: dict[str, Any], finish) -> None:
         rt = self.rt
         db = rt.db
         task_id = self.task_id
-        wf = rt.active_workflow(task)
-        if wf is None:
-            await finish(False, "No workflow is active for this task. Continue normally without it.")
+        fresh = db.get_task(task_id) or task
+        if str(fresh.get("kind") or "task") == "quick":
+            await finish(False, "Quick chats have no workspace or workflow plan.")
             return
-        stages = rt.workflows.stage_map()
-        nodes = wf.get("nodes") or []
-        state = rt.workflow_state(task)
-        sid = str(args.get("stage_id") or args.get("node_id") or "").strip()
-        node = next((n for n in nodes if n["id"] == sid), None)
-        if node is None:
-            # accept a bare stage id (e.g. "build") → first matching incomplete node
-            node = next((n for n in topological_order(wf) if n.get("stage_id") == sid and n["id"] not in state["completed"]), None)
-        if node is None:
-            valid = ", ".join(f"{n['id']}={rt.workflows.node_label(wf, n, stages)}" for n in topological_order(wf))
-            await finish(False, f"Unknown workflow stage '{sid}'. Use one of the stage ids from the plan: {valid}.")
+        existing = fresh.get("workflow")
+        if isinstance(existing, dict) and existing.get("steps"):
+            await finish(
+                False,
+                "A workflow plan already exists for this task. Do not replace it — update it with "
+                "workflow_update (step_id/status/note, or add_steps for new work).\n\n"
+                + workflow_mod.plan_result_text(existing),
+            )
             return
-        summary = str(args.get("summary") or "").strip()[:400]
-        already = node["id"] in state["completed"]
-        if not already:
-            state["completed"].append(node["id"])
-        if summary:
-            state["notes"][node["id"]] = summary
-        db.update_task(task_id, workflow_state=state)
-        updated_task = db.get_task(task_id)
-        rt.emit(task_id, "workflow.updated", {"workflow_id": wf["id"], "state": state, "task": updated_task})
-        ordered = topological_order(wf)
-        done = set(state["completed"])
-        progress = "\n".join(f"{'✓' if n['id'] in done else '○'} {rt.workflows.node_label(wf, n, stages)}" for n in ordered)
-        remaining = [n for n in ordered if n["id"] not in done]
-        label = rt.workflows.node_label(wf, node, stages)
-        head = f"Stage '{label}' was already marked complete." if already else f"Stage '{label}' marked complete."
-        text = head + ("\nProgress:\n" + progress)
-        if summary:
-            text += f"\nSummary recorded: {summary}"
-        if remaining:
-            text += "\nNext stage: " + rt.workflows.node_label(wf, remaining[0], stages) + f" [{remaining[0]['id']}]. Continue with it now."
-        else:
-            text += "\nAll workflow stages are complete — give the user a concise final summary."
-        await finish(True, text, {"workflow": wf["id"], "stage": node["id"], "completed": list(state["completed"])})
+        try:
+            plan = workflow_mod.create_plan(args.get("goal"), args.get("steps"))
+        except ValueError as exc:
+            await finish(False, f"Workflow plan rejected: {exc}")
+            return
+        updated = db.update_task(task_id, workflow=plan)
+        if updated is None:
+            await finish(False, "Task no longer exists.")
+            return
+        rt.emit(task_id, "task.updated", {"task": updated})
+        rt.emit(task_id, "workflow.updated", {"task": updated, "workflow": plan})
+        await finish(
+            True,
+            workflow_mod.plan_result_text(plan, "Workflow plan created."),
+            {"workflow_created": True, "steps": len(plan.get("steps") or [])},
+        )
+
+    async def _handle_workflow_update(self, task: dict[str, Any], args: dict[str, Any], finish) -> None:
+        rt = self.rt
+        db = rt.db
+        task_id = self.task_id
+        fresh = db.get_task(task_id) or task
+        if str(fresh.get("kind") or "task") == "quick":
+            await finish(False, "Quick chats have no workspace or workflow plan.")
+            return
+        current = fresh.get("workflow")
+        if not isinstance(current, dict) or not current.get("steps"):
+            await finish(False, "No workflow plan exists yet for this task — call workflow_plan first, then workflow_update.")
+            return
+        try:
+            plan = workflow_mod.update_plan(current, args)
+        except ValueError as exc:
+            await finish(False, f"Workflow update rejected: {exc}\n\nCurrent plan:\n" + workflow_mod.plan_result_text(current, "Plan unchanged."))
+            return
+        warnings = list(plan.pop("_warnings", []) or [])
+        stored = workflow_mod.clean_for_storage(plan)
+        updated = db.update_task(task_id, workflow=stored)
+        if updated is None:
+            await finish(False, "Task no longer exists.")
+            return
+        rt.emit(task_id, "task.updated", {"task": updated})
+        rt.emit(task_id, "workflow.updated", {"task": updated, "workflow": stored})
+        prefix = "Workflow updated." + (" Note: " + "; ".join(warnings) + "." if warnings else "")
+        await finish(
+            True,
+            workflow_mod.plan_result_text(stored, prefix),
+            {"workflow_updated": True, "counts": workflow_mod.summary_counts(stored)},
+        )
 
     # ------------------------------------------------------------------
     # tool handling (approval / ask_user / execution / persistence)
@@ -801,8 +829,11 @@ class TaskSession:
         if parse_err:
             await finish(False, f"Tool call rejected: {parse_err}. Provide a JSON object matching the tool schema.")
             return
-        if name == "workflow_complete":
-            await self._handle_workflow_complete(task, args, finish)
+        if name == "workflow_plan":
+            await self._handle_workflow_plan(task, args, finish)
+            return
+        if name == "workflow_update":
+            await self._handle_workflow_update(task, args, finish)
             return
         if name not in BUILTIN_TOOL_NAMES:
             await finish(
@@ -909,13 +940,12 @@ class Runtime:
         self.mcp = MCPManager()
         self.tracker = ChangeTracker(paths, db)
         self.review = ReviewService()
-        self.workflows = WorkflowStore(self.paths.home / "workflows.json")
         self.client_servers = ClientServerStore(self.paths.home / "servers.json")
         self.sessions: dict[str, TaskSession] = {}
         self.pending_approvals: dict[str, asyncio.Future] = {}
         self.pending_questions: dict[str, asyncio.Future] = {}
         self._bg: set[asyncio.Task] = set()
-        self._reflections: dict[str, asyncio.Task] = {}
+        self._branch_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         # per-model pricing catalog (models.dev) for providers that report no per-request cost
         self.pricing_catalog = PricingCatalog(self.paths.home / "cache" / "models_dev.json")
         # last update-check result + serialization lock (shared by API checks and the daily check)
@@ -1035,8 +1065,6 @@ class Runtime:
             await session.stop()
         for t in list(self._bg):
             t.cancel()
-        for t in list(self._reflections.values()):
-            t.cancel()
 
     # --- events ----------------------------------------------------------
     def emit(self, task_id: str | None, type_: str, payload: dict[str, Any] | None = None, *, persist: bool = True) -> None:
@@ -1138,24 +1166,95 @@ class Runtime:
             return roots[0], Path(roots[0]["path"]).resolve()
         raise ValueError(f"unknown workspace folder: {root}")
 
-    def workflow_state(self, task: dict[str, Any]) -> dict[str, Any]:
-        st = task.get("workflow_state") or {}
-        if not isinstance(st, dict):
-            st = {}
-        return {
-            "workflow_id": str(st.get("workflow_id") or task.get("workflow_id") or ""),
-            "completed": [str(x) for x in (st.get("completed") or [])],
-            "notes": {str(k): str(v) for k, v in (st.get("notes") or {}).items()},
-        }
+    def task_branches(self, task: dict[str, Any], *, refresh: bool = False) -> dict[str, Any]:
+        """Git branch info for every workspace folder (status-bar branch dropdown)."""
+        roots = self.workspace(task) if str(task.get("kind") or "task") == "task" else []
+        if not roots:
+            return {"task_id": task["id"], "roots": []}
+        key = str(task["id"]) + "|" + "|".join(str(r.get("path") or "") for r in roots)
+        now_m = time.monotonic()
+        cached = self._branch_cache.get(key)
+        if cached is not None and not refresh and now_m - cached[0] < 4.0:
+            return {"task_id": task["id"], "roots": cached[1]}
+        info = branches_mod.workspace_branches(roots)
+        self._branch_cache[key] = (now_m, info)
+        if len(self._branch_cache) > 100:
+            for k in sorted(self._branch_cache, key=lambda x: self._branch_cache[x][0])[:20]:
+                self._branch_cache.pop(k, None)
+        return {"task_id": task["id"], "roots": info}
 
-    def active_workflow(self, task: dict[str, Any]) -> dict[str, Any] | None:
-        wid = task.get("workflow_id")
-        if not wid:
-            return None
-        wf = self.workflows.get(wid)
-        if wf is None or not (wf.get("nodes") or []):
-            return None
-        return wf
+    @staticmethod
+    def _validate_pr_url(raw: Any) -> str:
+        url = str(raw or "").strip()
+        if not url:
+            raise ValueError("PR URL is required")
+        if len(url) > 2000 or any(ch.isspace() or ord(ch) < 32 for ch in url):
+            raise ValueError("PR URL contains invalid characters")
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("PR URL must start with http:// or https://")
+        return url
+
+    @staticmethod
+    def _pr_default_title(url: str) -> str:
+        parsed = urlparse(url)
+        parts = [p for p in parsed.path.split("/") if p]
+        if parsed.hostname and "github.com" in parsed.hostname and len(parts) >= 2 and "pull" in parts:
+            idx = parts.index("pull")
+            if idx + 1 < len(parts) and idx >= 2:
+                return f"{parts[idx - 2]}/{parts[idx - 1]} #{parts[idx + 1]}"
+        return (parsed.hostname or "PR") + " PR"
+
+    def add_pr(self, task_id: str, *, root: str = "", url: str = "", title: str = "") -> dict[str, Any]:
+        task = self.db.get_task(task_id)
+        if task is None:
+            raise ValueError("task not found")
+        if str(task.get("kind") or "task") == "quick":
+            raise ValueError("quick chats have no workspace folders")
+        roots = self.workspace(task)
+        if not roots:
+            raise ValueError("this task has no workspace folders")
+        root_name = str(root or "").strip()
+        if root_name in ("", "primary"):
+            root_name = str(roots[0]["name"])
+        match = next((r for r in roots if r["name"] == root_name or r["path"] == root_name), None)
+        if match is None:
+            raise ValueError(f"unknown workspace folder: {root_name}")
+        clean_url = self._validate_pr_url(url)
+        title_clean = " ".join(str(title or "").split())[:160]
+        if not title_clean:
+            title_clean = self._pr_default_title(clean_url)
+        prs = list(task.get("prs") or [])
+        if any(str(p.get("url")) == clean_url and str(p.get("root")) == match["name"] for p in prs if isinstance(p, dict)):
+            raise ValueError("this PR link is already saved for that folder")
+        if len(prs) >= 50:
+            raise ValueError("too many PR links on this task (max 50)")
+        pr = {
+            "id": new_id("pr"),
+            "root": str(match["name"]),
+            "repo": str(match["name"]),
+            "url": clean_url,
+            "title": title_clean,
+            "created_at": now(),
+        }
+        updated = self.db.update_task(task_id, prs=[*prs, pr])
+        if updated is None:
+            raise ValueError("task not found")
+        self.emit(task_id, "task.updated", {"task": updated})
+        return updated
+
+    def remove_pr(self, task_id: str, pr_id: str) -> dict[str, Any]:
+        task = self.db.get_task(task_id)
+        if task is None:
+            raise ValueError("task not found")
+        prs = [p for p in (task.get("prs") or []) if isinstance(p, dict) and str(p.get("id")) != str(pr_id)]
+        if len(prs) == len(task.get("prs") or []):
+            raise ValueError("PR link not found")
+        updated = self.db.update_task(task_id, prs=prs)
+        if updated is None:
+            raise ValueError("task not found")
+        self.emit(task_id, "task.updated", {"task": updated})
+        return updated
 
     # --- tasks -----------------------------------------------------------
     def create_task(
@@ -1171,7 +1270,6 @@ class Runtime:
         send_mode: str | None = None,
         kind: str = "task",
         extra_dirs: list[Any] | None = None,
-        workflow_id: str | None = None,
         defer_baseline: bool = False,
     ) -> dict[str, Any]:
         settings = self.settings
@@ -1187,9 +1285,6 @@ class Runtime:
                 raise ValueError(f"working directory does not exist: {workdir}")
             wd = wd.resolve()
             extras = self._normalize_extra_dirs(extra_dirs, primary=str(wd))
-        wid = (workflow_id or "").strip() or None
-        if wid and self.workflows.get(wid) is None:
-            raise ValueError(f"unknown workflow: {wid}")
 
         if not provider_id or not model:
             ap, am = (None, None)
@@ -1217,8 +1312,6 @@ class Runtime:
             kind=kind,
             workdir=str(wd) if wd else "",
             extra_dirs=extras,
-            workflow_id=wid,
-            workflow_state={"workflow_id": wid, "completed": [], "notes": {}} if wid else {},
             provider_id=provider_id,
             model=model,
             reasoning_effort=eff or None,
@@ -1307,10 +1400,7 @@ class Runtime:
         wd = Path(task["workdir"]) if task.get("workdir") else None
         git_root = self.tracker.git_root(str(wd)) if (wd and not quick) else None
         has_git = git_root is not None
-        wf = None if quick else self.active_workflow(task)
-        workflow_text = ""
-        if wf is not None:
-            workflow_text = self.workflows.plan_text(wf, self.workflow_state(task)["completed"])
+        workflow_text = "" if quick else workflow_mod.PROMPT_INSTRUCTIONS
         payload = build_epoch_payload(
             agent=agent,
             settings=settings,
@@ -1360,18 +1450,16 @@ class Runtime:
         task = self.db.get_task(task_id)
         if task is None:
             raise ValueError("task not found")
-        allowed = {"title", "approval_mode", "send_mode", "reasoning_effort", "workflow_id", "extra_dirs"}
+        allowed = {"title", "approval_mode", "send_mode", "reasoning_effort", "extra_dirs", "lifecycle"}
         clean: dict[str, Any] = {}
         rebuild_epoch = False
-        if str(task.get("kind") or "task") == "quick" and ("workflow_id" in fields or "extra_dirs" in fields):
-            raise ValueError("quick chats have no workspace or workflow")
-        if "workflow_id" in fields:
-            wid = str(fields["workflow_id"] or "").strip()
-            if wid and self.workflows.get(wid) is None:
-                raise ValueError(f"unknown workflow: {wid}")
-            clean["workflow_id"] = wid or None
-            clean["workflow_state"] = {"workflow_id": wid, "completed": [], "notes": {}} if wid else {}
-            rebuild_epoch = True
+        if str(task.get("kind") or "task") == "quick" and "extra_dirs" in fields:
+            raise ValueError("quick chats have no workspace")
+        if "lifecycle" in fields:
+            life = str(fields["lifecycle"] or "").strip().lower()
+            if life not in ("active", "done", "abandoned"):
+                raise ValueError("lifecycle must be one of: active, done, abandoned")
+            clean["lifecycle"] = life
         if "extra_dirs" in fields:
             if str(task.get("kind") or "task") == "quick":
                 raise ValueError("quick chats have no workspace")
@@ -1395,8 +1483,6 @@ class Runtime:
             if rebuild_epoch:
                 self.build_epoch(task_id, bump=True)
                 updated = self.db.get_task(task_id) or updated
-            if "workflow_id" in clean:
-                self.emit(task_id, "workflow.updated", {"workflow_id": updated.get("workflow_id"), "state": updated.get("workflow_state") or {}, "task": updated})
         return updated  # type: ignore[return-value]
 
     def switch_model(self, task_id: str, provider_id: str, model_id: str, reasoning_effort: str | None = "__keep__") -> dict[str, Any]:
@@ -1425,9 +1511,7 @@ class Runtime:
         session = self.sessions.pop(task_id, None)
         if session:
             await session.stop()
-        ref = self._reflections.pop(task_id, None)
-        if ref and not ref.done():
-            ref.cancel()
+        self._branch_cache.clear()
         import shutil
 
         shutil.rmtree(self.paths.snapshots_dir / task_id, ignore_errors=True)
@@ -1451,11 +1535,9 @@ class Runtime:
             text, refs = self.expand_references(task, text)
             if refs:
                 base_meta["refs"] = refs
-            wf = self.active_workflow(task)
-            if wf is not None:
-                status = self.workflows.status_text(wf, self.workflow_state(task)["completed"])
-                if status:
-                    text = text + "\n\n" + status
+            status = workflow_mod.status_text(task.get("workflow"))
+            if status:
+                text = text + "\n\n" + status
         session = self.session(task_id)
         if session.is_running():
             effective = mode if mode in ("steer", "queue") else task["send_mode"]
@@ -1626,11 +1708,8 @@ class Runtime:
         if task is None:
             return
         self.emit(task_id, "run.finished", {"task_id": task_id, "status": task["status"]})
-        cfg = self.settings.learning
-        stopped = session.stop_requested
+        # Learning is manual-only: reflection never runs automatically after a turn.
         session.stop_requested = False
-        if task["status"] == "idle" and not stopped and cfg.mode != "off" and cfg.trigger != "manual":
-            self.schedule_reflection(task_id)
 
     def on_worker_cancelled(self, task_id: str) -> None:
         """Clean up DB state after a Stop / cancellation."""
@@ -1893,28 +1972,7 @@ class Runtime:
         except Exception:  # noqa: BLE001
             logger.exception("title generation failed")
 
-    # --- learning --------------------------------------------------------
-    def schedule_reflection(self, task_id: str) -> None:
-        existing = self._reflections.get(task_id)
-        if existing and not existing.done():
-            return
-        t = self._spawn(self._reflection_bg(task_id))
-        self._reflections[task_id] = t
-
-    async def _reflection_bg(self, task_id: str) -> None:
-        try:
-            task = self.db.get_task(task_id)
-            if task is None:
-                return
-            await run_reflection(self, task, scope="turn")
-        except asyncio.CancelledError:
-            pass
-        except Exception:  # noqa: BLE001
-            logger.exception("reflection failed")
-        finally:
-            if self._reflections.get(task_id) is asyncio.current_task():
-                self._reflections.pop(task_id, None)
-
+    # --- learning (manual only: task header button / `salfa learn`) -------
     async def learn_now(self, task_id: str) -> dict[str, Any]:
         task = self.db.get_task(task_id)
         if task is None:

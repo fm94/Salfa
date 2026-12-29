@@ -178,7 +178,7 @@ def test_cache_state_segment_migration_adds_once_and_respects_removal(home: Path
     )
     sm = SettingsManager(paths)
     sm.load()
-    assert sm.settings.ui.status_bar == ["status", "model", "cache", "cache_state", "cost", "latency"]
+    assert sm.settings.ui.status_bar == ["status", "branches", "model", "cache", "cache_state", "cost", "latency"]
     assert MIGRATION_CACHE_STATE_SEGMENT in sm.settings.migrations
     # one-shot: removing the segment afterwards is respected on the next load
     sm.settings.ui.status_bar = ["status", "model", "cache", "cost"]
@@ -196,7 +196,7 @@ def test_cache_state_migration_skips_bars_without_cache_segment(home: Path):
     )
     sm = SettingsManager(paths)
     sm.load()
-    assert sm.settings.ui.status_bar == ["status", "tokens"]
+    assert sm.settings.ui.status_bar == ["status", "branches", "tokens"]
     assert "cache-state-segment" in sm.settings.migrations
 
 
@@ -213,6 +213,6 @@ def test_status_bar_backend_segment_is_dropped(home: Path):
     )
     sm = SettingsManager(paths)
     sm.load()
-    assert sm.settings.ui.status_bar == ["status", "model", "cost"]
+    assert sm.settings.ui.status_bar == ["status", "branches", "model", "cost"]
     assert MIGRATION_DROP_STATUSBAR_BACKEND in sm.settings.migrations
     assert "backend" not in sm.settings.model_dump()["ui"]["status_bar"]

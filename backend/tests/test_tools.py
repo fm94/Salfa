@@ -83,19 +83,21 @@ async def test_memory_and_skill_view_tools(home: Path, repo: Path):
 
 
 def test_tool_schemas_are_small_and_complete():
-    assert {t["function"]["name"] for t in BUILTIN_TOOLS} == set(BUILTIN_TOOL_NAMES)
-    assert len(BUILTIN_TOOL_NAMES) == 11
-    names = {t["function"]["name"] for t in BUILTIN_TOOLS}
+    from salfa.tools.schemas import WORKFLOW_TOOLS
+
+    assert {t["function"]["name"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]} == set(BUILTIN_TOOL_NAMES)
+    assert len(BUILTIN_TOOL_NAMES) == 13
+    names = {t["function"]["name"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]}
     assert names == {
         "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
-        "web_search", "web_extract",
+        "web_search", "web_extract", "workflow_plan", "workflow_update",
     }
-    for t in BUILTIN_TOOLS:
+    for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:
         fn = t["function"]
         assert fn["description"] and fn["parameters"]["type"] == "object"
-    # the fixed schema set stays lean (token budget for the cached prefix): < 8.5 KB of JSON
-    # (~2.1k tokens for 11 tools, identical bytes on every request so it is a cache hit)
-    assert len(json.dumps(BUILTIN_TOOLS, ensure_ascii=False)) < 8500
+    # the fixed schema set stays lean (token budget for the cached prefix): < 13 KB of JSON
+    # (the two workflow tools are the largest; identical bytes on every request so it is a cache hit)
+    assert len(json.dumps([*BUILTIN_TOOLS, *WORKFLOW_TOOLS], ensure_ascii=False)) < 13000
 
 
 def test_custom_tool_store_validation_and_run(tmp_path: Path):

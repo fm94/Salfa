@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
-  Download, Plus, Search, Trash2, X, Zap,
+  CheckCircle2, Download, GitPullRequest, Plus, Search, Trash2, X, XCircle, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ServerSwitcher } from './ServerSwitcher';
@@ -21,6 +21,23 @@ function taskGlyphClass(task: Task, unread: boolean): string {
   if (task.status === 'interrupted') return 'tg tg--interrupted';
   if (unread) return 'tg tg--done';
   return 'tg tg--idle';
+}
+
+function TaskGlyph({ task, unread }: { task: Task; unread: boolean }) {
+  const life = task.lifecycle || 'active';
+  if (life === 'done') return <CheckCircle2 size={15} className="task-life-icon is-done" data-testid="task-glyph" />;
+  if (life === 'abandoned') return <XCircle size={15} className="task-life-icon is-abandoned" data-testid="task-glyph" />;
+  return <span className={taskGlyphClass(task, unread)} data-testid="task-glyph" />;
+}
+
+function taskStateTag(task: Task): { label: string; tone: string } | null {
+  const life = task.lifecycle || 'active';
+  if (life === 'done') return { label: 'Done', tone: 'done' };
+  if (life === 'abandoned') return { label: 'Abandoned', tone: 'abandoned' };
+  if (task.status === 'running') return { label: 'Running', tone: 'running' };
+  if (task.status === 'awaiting_approval' || task.status === 'awaiting_input') return { label: 'Waiting', tone: 'waiting' };
+  if (task.status === 'error') return { label: 'Error', tone: 'error' };
+  return null;
 }
 
 export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
@@ -117,17 +134,23 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
               const activeTask = active && active.kind === 'task' && active.id === t.id;
               const unread = !!details[t.id]?.unread;
               const isQuick = t.kind === 'quick';
+              const life = t.lifecycle || 'active';
+              const stateTag = taskStateTag(t);
+              const prCount = (t.prs || []).length;
               return (
                 <div
                   key={t.id}
                   role="button" tabIndex={0}
-                  className={cls('task-item', activeTask && 'is-active', isQuick && 'task-item--quick')}
+                  className={cls(
+                    'task-item', activeTask && 'is-active', isQuick && 'task-item--quick',
+                    `task-life-${life}`, stateTag?.tone === 'running' && 'task-item--running',
+                  )}
                   onClick={() => openTask(t.id)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openTask(t.id); } }}
-                  data-testid={`task-item`} data-task-id={t.id} data-status={t.status} data-kind={t.kind || 'task'}
+                  data-testid={`task-item`} data-task-id={t.id} data-status={t.status} data-kind={t.kind || 'task'} data-lifecycle={life}
                 >
                   <span className="task-item__glyph">
-                    <span className={taskGlyphClass(t, unread)} data-testid="task-glyph" />
+                    <TaskGlyph task={t} unread={unread} />
                   </span>
                   <span className="task-item__body">
                     <span className="task-item__title">
@@ -148,8 +171,19 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                           <span>{shortModel(t.model)}</span>
                         </>
                       )}
+                      {stateTag && (
+                        <>
+                          <span className="dot">·</span>
+                          <span className={cls('task-state-tag', `is-${stateTag.tone}`)} data-testid="task-state-tag">{stateTag.label}</span>
+                        </>
+                      )}
                       <span className="dot">·</span>
                       <span>{relativeTime(t.updated_at)}</span>
+                      {prCount > 0 && (
+                        <span className="task-item__prs" title={`${prCount} pull request link${prCount === 1 ? '' : 's'}`} data-testid="task-pr-count">
+                          <GitPullRequest size={10} />{prCount}
+                        </span>
+                      )}
                     </span>
                   </span>
                   {unread && !activeTask && <span className="task-item__unread" title="Finished while you were away" />}

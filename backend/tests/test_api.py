@@ -194,7 +194,7 @@ async def test_files_and_changes_listing(home: Path, repo: Path):
 
 
 async def test_memory_skills_learnings_http(home: Path):
-    rt = mock_runtime(home, learning={"mode": "suggest", "trigger": "turn_end"})
+    rt = mock_runtime(home, learning={"mode": "suggest"})
     async with make_client(rt) as c:
         r = await c.get("/api/memory", headers=H)
         assert r.json()["memory"] == "" and r.json()["limits"]["memory"] == 2200

@@ -59,7 +59,6 @@ text and reads always scope by it.
 │   └── USER.md           user profile
 ├── skills/               user / installed / learned skills: <…>/<name>/SKILL.md (+ linked files)
 ├── tools/                custom tools: <name>.yaml
-├── workflows.json        workflow stages + graphs (+ hidden_stages)
 ├── snapshots/            per-task baselines for non-git working directories
 │   └── <task_id>/        manifest.json + copies of the baseline files
 ├── bin/                  CLI shims put on the agent's PATH: salfa (POSIX) / salfa.cmd (Windows)
@@ -100,7 +99,7 @@ callbacks). `Database.__init__` creates tables if missing and runs idempotent
 
 | Table | Columns | Notes |
 | --- | --- | --- |
-| `tasks` | `id, title, title_source, kind, agent_id, workdir, extra_dirs, workflow_id, workflow_state, provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, system_prompt, tools_hash, baseline, tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, last_reflection_seq, learned, learned_writes, created_at, updated_at` | JSON columns: `extra_dirs` `[ {name, path, description?} ]`, `workflow_state` `{workflow_id, completed[], notes{}}`, `baseline` `{kind:"git", root, tree}` or `{kind:"snapshot", root, files…}`, `last_usage` `{input_tokens, cached_tokens, output_tokens, reasoning_tokens, latency_ms, cost_usd, …}`. `title_source` = `user` | `auto`; `kind` = `task` | `quick`; `status` = `idle|running|awaiting_approval|awaiting_input|error|interrupted`. `system_prompt` holds the frozen epoch prompt. |
+| `tasks` | `id, title, title_source, kind, agent_id, workdir, extra_dirs, workflow, prs, lifecycle, provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, system_prompt, tools_hash, baseline, tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, last_reflection_seq, learned, learned_writes, created_at, updated_at` | JSON columns: `extra_dirs` `[ {name, path, description?} ]`, `workflow` task plan (see [08](08-workflows-engine.md)), `prs` `[ {id, root, repo, url, title, created_at} ]`, `baseline` `{kind:"git", root, tree}` or `{kind:"snapshot", root, files…}`, `last_usage` `{input_tokens, cached_tokens, output_tokens, reasoning_tokens, latency_ms, cost_usd, …}`. `title_source` = `user` | `auto`; `kind` = `task` | `quick`; `lifecycle` = `active|done|abandoned`; `status` = `idle|running|awaiting_approval|awaiting_input|error|interrupted`. `system_prompt` holds the frozen epoch prompt. Legacy `workflow_id`/`workflow_state` columns on upgraded DBs are ignored and stripped from API payloads. |
 | `messages` | `id, task_id, seq, role, content, reasoning, tool_calls, tool_call_id, tool_name, meta, usage, epoch, active, created_at` | `seq` is per-task 1,2,3… (append-only order); `role` user/assistant/tool; `tool_calls` JSON `[{id, name, arguments}]`; `usage` JSON; `active` 0/1 (only active rows are sent to the model); `meta` JSON — `refs[]`, `steer`, `pending`, `queued`, `promoted_at`, `finish_reason`, `latency_ms`, `provider_id`, `model`, `stream_id`, `interrupted`, `denied`, `cancelled`, `ok` (tool results), `kind:"summary"`, `removed`, `fallback`, `manual` (compaction), … |
 | `approvals` | `id, task_id, tool_call_id, tool, args, preview, status, reason, created_at, decided_at` | status `pending|allowed|denied|cancelled`; `preview` JSON (diff/command/summary). |
 | `questions` | `id, task_id, tool_call_id, question, options, status, answer, created_at, answered_at` | status `pending|answered|cancelled`; `options` JSON list or null. |
@@ -138,7 +137,8 @@ Indexes: `messages(task_id, seq)`, `usage_log(task_id)`, `events(task_id, id)`, 
   `tools: all`, `mcp_servers: all`, `custom_tools: all`, `skills: all`, `memory: true`;
   restricting a permission writes an explicit list. `AgentStore` reads the files on demand;
   a missing or `"all"` value allows everything.
-- **Workflows** — `workflows.json` (see [08](08-workflows-engine.md)).
+- **Task plans / PRs / lifecycle** — columns on `tasks` (see [08](08-workflows-engine.md));
+  there is no `workflows.json` anymore (legacy files are ignored).
 - **Memory** — `MEMORY.md`, `USER.md` (§ entries).
 - **Skills** — `skills/**/SKILL.md` with frontmatter `name, description, category?, tags?`.
 - **Custom tools** — `tools/*.yaml` (see [05 §5](05-tools.md)).
@@ -152,7 +152,7 @@ Indexes: `messages(task_id, seq)`, `usage_log(task_id)`, `events(task_id, id)`, 
 | --- | --- |
 | Tasks, messages, approvals (cancelled), questions (cancelled), learnings, memory history, usage | In `state.db` |
 | Settings, providers, keys | `config.yaml` + `.env` |
-| Agents, skills, memory files, tools, workflows | Files |
+| Agents, skills, memory files, tools | Files |
 | Task change baselines | `tasks.baseline` + `snapshots/` or git tree |
 | Running agent loops (`TaskSession` workers, in-flight streams, pending futures) | **Lost** — tasks that were running/awaiting become `interrupted`; Resume continues from the DB |
 | Live SSE streams, WS subscribers | Gone — the SPA reconnects and resyncs via REST |

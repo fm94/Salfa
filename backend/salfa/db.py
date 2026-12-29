@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -19,8 +20,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   agent_id TEXT NOT NULL DEFAULT 'default',
   workdir TEXT NOT NULL,
   extra_dirs TEXT,
-  workflow_id TEXT,
-  workflow_state TEXT,
+  lifecycle TEXT NOT NULL DEFAULT 'active',
+  prs TEXT,
+  workflow TEXT,
   provider_id TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
   reasoning_effort TEXT,
@@ -158,13 +160,13 @@ CREATE TABLE IF NOT EXISTS debug_log (
 CREATE INDEX IF NOT EXISTS idx_debug_log_task ON debug_log(task_id, created_at);
 """
 
-_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow_state")
+_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow", "prs")
 _MESSAGE_JSON_FIELDS = ("tool_calls", "meta", "usage")
 # Everything the UI needs to list/render tasks, minus the large server-only columns
 # (system_prompt, tools_hash, baseline): listing N tasks no longer deserialises/transfers
 # frozen system prompts. Full rows stay available through get_task() for the runtime.
 _TASK_LIST_COLUMNS = (
-    "id, title, title_source, kind, agent_id, workdir, extra_dirs, workflow_id, workflow_state, "
+    "id, title, title_source, kind, agent_id, workdir, extra_dirs, lifecycle, prs, workflow, "
     "provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, "
     "tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, "
     "learned, created_at, updated_at"
@@ -199,8 +201,9 @@ class Database:
                 "learned": "ALTER TABLE tasks ADD COLUMN learned INTEGER NOT NULL DEFAULT 0",
                 "kind": "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'",
                 "extra_dirs": "ALTER TABLE tasks ADD COLUMN extra_dirs TEXT",
-                "workflow_id": "ALTER TABLE tasks ADD COLUMN workflow_id TEXT",
-                "workflow_state": "ALTER TABLE tasks ADD COLUMN workflow_state TEXT",
+                "lifecycle": "ALTER TABLE tasks ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'active'",
+                "prs": "ALTER TABLE tasks ADD COLUMN prs TEXT",
+                "workflow": "ALTER TABLE tasks ADD COLUMN workflow TEXT",
             }
             for col, ddl in migrations.items():
                 if col not in cols:
@@ -239,8 +242,9 @@ class Database:
             "agent_id": fields.pop("agent_id", "default"),
             "workdir": fields.pop("workdir", ""),
             "extra_dirs": dumps(fields.pop("extra_dirs", None) or []),
-            "workflow_id": fields.pop("workflow_id", None),
-            "workflow_state": dumps(fields.pop("workflow_state", None) or {}),
+            "lifecycle": fields.pop("lifecycle", "active"),
+            "prs": dumps(fields.pop("prs", None) or []),
+            "workflow": dumps(fields.pop("workflow", None)),
             "provider_id": fields.pop("provider_id", ""),
             "model": fields.pop("model", ""),
             "reasoning_effort": fields.pop("reasoning_effort", None),
@@ -498,6 +502,182 @@ class Database:
                 now(),
             ),
         )
+
+    def stats(self, days: int = 30) -> dict[str, Any]:
+        """Usage, tasks and learning statistics for the Settings → Statistics page.
+
+        ``days`` = 0 means all time; otherwise the last N days (7/30/90/365). Token and cost
+        totals come from ``usage_log`` (one row per model call); task counts reflect current
+        task lifecycle states plus tasks created inside the period.
+        """
+        days = int(days) if days and int(days) > 0 else 0
+        now_ts = now()
+        since = now_ts - days * 86400 if days else 0.0
+        rows = self._query(
+            "SELECT task_id, purpose, provider_id, model, input_tokens, cached_tokens, output_tokens, "
+            "cost_usd, latency_ms, created_at FROM usage_log WHERE created_at >= ? ORDER BY created_at ASC",
+            (since,),
+        )
+        totals = {
+            "tokens_in": 0,
+            "tokens_cached": 0,
+            "tokens_out": 0,
+            "tokens_total": 0,
+            "cost_usd": 0.0,
+            "requests": 0,
+            "latency_ms_sum": 0,
+            "latency_samples": 0,
+        }
+        daily: dict[str, dict[str, Any]] = {}
+        by_model: dict[tuple[str, str], dict[str, Any]] = {}
+        by_purpose: dict[str, dict[str, Any]] = {}
+        task_usage: dict[str, dict[str, Any]] = {}
+
+        def day_key(ts: float) -> str:
+            return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+        def bucket(into: dict[str, Any], tin: int, tcached: int, tout: int, cost: float, req: int = 1) -> None:
+            into["tokens_in"] += tin
+            into["tokens_cached"] += tcached
+            into["tokens_out"] += tout
+            into["cost_usd"] += cost
+            into["requests"] += req
+
+        for r in rows:
+            tin = int(r["input_tokens"] or 0)
+            tcached = int(r["cached_tokens"] or 0)
+            tout = int(r["output_tokens"] or 0)
+            cost = float(r["cost_usd"] or 0.0)
+            totals["tokens_in"] += tin
+            totals["tokens_cached"] += tcached
+            totals["tokens_out"] += tout
+            totals["cost_usd"] += cost
+            totals["requests"] += 1
+            if r["latency_ms"] is not None:
+                totals["latency_ms_sum"] += int(r["latency_ms"])
+                totals["latency_samples"] += 1
+            dk = day_key(float(r["created_at"] or 0))
+            bucket(daily.setdefault(dk, {"tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "cost_usd": 0.0, "requests": 0}), tin, tcached, tout, cost)
+            model_key = (str(r["provider_id"] or ""), str(r["model"] or ""))
+            m = by_model.setdefault(model_key, {"provider_id": model_key[0], "model": model_key[1], "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "cost_usd": 0.0, "requests": 0})
+            bucket(m, tin, tcached, tout, cost)
+            purpose = str(r["purpose"] or "main")
+            p = by_purpose.setdefault(purpose, {"purpose": purpose, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "cost_usd": 0.0, "requests": 0})
+            bucket(p, tin, tcached, tout, cost)
+            tid = r["task_id"]
+            if tid:
+                t = task_usage.setdefault(str(tid), {"tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "cost_usd": 0.0, "requests": 0})
+                bucket(t, tin, tcached, tout, cost)
+
+        def finish_bucket(b: dict[str, Any]) -> dict[str, Any]:
+            tin = int(b["tokens_in"])
+            tcached = int(b["tokens_cached"])
+            tout = int(b["tokens_out"])
+            return {
+                **b,
+                "tokens_cached": tcached,
+                "tokens_total": tin + tout,
+                "uncached_tokens": max(0, tin - tcached),
+                "cache_hit_rate": round(tcached / tin, 4) if tin else 0.0,
+            }
+
+        tokens_in = totals["tokens_in"]
+        tokens_cached = totals["tokens_cached"]
+        tokens_total = tokens_in + totals["tokens_out"]
+        avg_latency = round(totals["latency_ms_sum"] / totals["latency_samples"], 1) if totals["latency_samples"] else 0.0
+
+        # Task lifecycle counts (current state of all tasks) + tasks created in the period.
+        life_rows = self._query("SELECT lifecycle, COUNT(*) AS n FROM tasks GROUP BY lifecycle")
+        by_lifecycle = {"active": 0, "done": 0, "abandoned": 0}
+        for r in life_rows:
+            by_lifecycle[str(r["lifecycle"] or "active")] = int(r["n"])
+        status_rows = self._query("SELECT status, COUNT(*) AS n FROM tasks GROUP BY status")
+        by_status = {str(r["status"]): int(r["n"]) for r in status_rows}
+        total_tasks = int(self._one("SELECT COUNT(*) AS n FROM tasks")["n"])
+        created_rows = self._query("SELECT lifecycle, status, created_at FROM tasks WHERE created_at >= ?", (since,))
+        created_in_period = len(created_rows)
+        created_by_lifecycle = {"active": 0, "done": 0, "abandoned": 0}
+        for r in created_rows:
+            key = str(r["lifecycle"] or "active")
+            created_by_lifecycle[key] = created_by_lifecycle.get(key, 0) + 1
+            dk = day_key(float(r["created_at"] or 0))
+            if dk in daily:
+                daily[dk]["tasks_created"] = daily[dk].get("tasks_created", 0) + 1
+
+        # Fill the daily series so charts have a continuous axis.
+        today = datetime.now().date()
+        if days > 0:
+            dates = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
+        else:
+            if daily:
+                earliest = min(daily.keys())
+                try:
+                    start = datetime.strptime(earliest, "%Y-%m-%d").date()
+                except ValueError:
+                    start = today
+                start = max(start, today - timedelta(days=365))
+            else:
+                start = today
+            dates = [(start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range((today - start).days + 1)]
+        daily_out: list[dict[str, Any]] = []
+        for dk in dates:
+            b = daily.get(dk, {"tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "cost_usd": 0.0, "requests": 0, "tasks_created": 0})
+            fb = finish_bucket(b)
+            fb["date"] = dk
+            fb.setdefault("tasks_created", 0)
+            daily_out.append(fb)
+
+        models_out = [finish_bucket(b) for b in by_model.values()]
+        models_out.sort(key=lambda x: (x["tokens_total"], x["cost_usd"]), reverse=True)
+        purposes_out = [finish_bucket(b) for b in by_purpose.values()]
+        purposes_out.sort(key=lambda x: x["tokens_total"], reverse=True)
+
+        top_tasks: list[dict[str, Any]] = []
+        for tid, t in sorted(task_usage.items(), key=lambda kv: kv[1]["tokens_in"] + kv[1]["tokens_out"], reverse=True)[:8]:
+            row = self._one("SELECT id, title, lifecycle, status, workdir FROM tasks WHERE id = ?", (tid,))
+            if row is None:
+                continue
+            fb = finish_bucket(t)
+            fb.update({"id": tid, "title": row["title"], "lifecycle": row["lifecycle"], "status": row["status"], "workdir": row["workdir"]})
+            top_tasks.append(fb)
+
+        learning_rows = self._query("SELECT status, COUNT(*) AS n FROM learnings GROUP BY status")
+        learnings = {"applied": 0, "pending": 0, "dismissed": 0, "undone": 0, "failed": 0}
+        for r in learning_rows:
+            learnings[str(r["status"])] = int(r["n"])
+
+        return {
+            "generated_at": now_ts,
+            "days": days,
+            "since": since or None,
+            "totals": {
+                "tokens_in": tokens_in,
+                "tokens_cached": tokens_cached,
+                "tokens_out": totals["tokens_out"],
+                "tokens_total": tokens_total,
+                "uncached_tokens": max(0, tokens_in - tokens_cached),
+                "cache_hit_rate": round(tokens_cached / tokens_in, 4) if tokens_in else 0.0,
+                "cost_usd": round(totals["cost_usd"], 6),
+                "requests": totals["requests"],
+                "avg_latency_ms": avg_latency,
+                "tasks_created": created_in_period,
+                "tasks_total": total_tasks,
+                "tokens_per_task": round(tokens_total / created_in_period, 1) if created_in_period else 0.0,
+                "cost_per_task": round(totals["cost_usd"] / created_in_period, 6) if created_in_period else 0.0,
+            },
+            "tasks": {
+                "total": total_tasks,
+                "created_in_period": created_in_period,
+                "by_lifecycle": by_lifecycle,
+                "by_lifecycle_in_period": created_by_lifecycle,
+                "by_status": by_status,
+            },
+            "daily": daily_out,
+            "by_model": models_out,
+            "by_purpose": purposes_out,
+            "top_tasks": top_tasks,
+            "learnings": learnings,
+        }
 
     # --- accepted hunks --------------------------------------------------
     def accept_hunks(self, task_id: str, path: str, hashes: Iterable[str]) -> None:

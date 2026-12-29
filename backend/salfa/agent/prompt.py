@@ -273,7 +273,7 @@ def build_system_prompt(
         sections.append("# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index))
 
     if workflow_text.strip():
-        sections.append("# Workflow\n" + workflow_text.strip())
+        sections.append("# Execution plan (Workflow tab)\n" + workflow_text.strip())
 
     if ctx.custom_instructions.strip():
         sections.append("# Custom instructions\n" + ctx.custom_instructions.strip())
@@ -311,8 +311,8 @@ def _hostname() -> str:
         return "unknown"
 
 
-def tools_spec_for(agent: Agent, *, kind: str = "task", workflow_active: bool = False, web_enabled: bool = True) -> tuple[list[dict[str, Any]], str]:
-    tools = tools_for_task(agent, kind=kind, workflow_active=workflow_active, web_enabled=web_enabled)
+def tools_spec_for(agent: Agent, *, kind: str = "task", web_enabled: bool = True) -> tuple[list[dict[str, Any]], str]:
+    tools = tools_for_task(agent, kind=kind, web_enabled=web_enabled)
     return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
 
 
@@ -353,5 +353,5 @@ def build_epoch_payload(
         workflow_text=workflow_text,
         kind=kind,
     )
-    tools, tools_hash = tools_spec_for(agent, kind=kind, workflow_active=bool(workflow_text) and not quick, web_enabled=settings.web.enabled)
+    tools, tools_hash = tools_spec_for(agent, kind=kind, web_enabled=settings.web.enabled)
     return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}

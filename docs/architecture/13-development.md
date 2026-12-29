@@ -18,7 +18,7 @@
 └── docs/             README.md, RELEASING.md, user/, architecture/
 ```
 
-Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,auxiliary,agents,workflows,changes,review,update,presets,web,web_worker,util}.py`,
+Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,auxiliary,agents,workflow,branches,client_servers,changes,review,update,presets,web,web_worker,util}.py`,
 `salfa/agent/{prompt,context,compact,learning,refs,think}.py`,
 `salfa/providers/{base,openai_compat,anthropic,copilot,mock,registry}.py`,
 `salfa/tools/{schemas,executor,custom}.py`, `salfa/server/{app,api}.py`,
@@ -212,11 +212,13 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   needs an approval click (verified in the `mock:verifyflow` spec), and the shell's PATH is the
   server process env — use `python3 -m ...` instead of relying on the backend venv's pytest
   binary in tests.
-- **`mock:workflow` gets the appended `<workflow-status>`**: split the message on
-  `<workflow-status>` and take the first line for the summary.
-- **WorkflowTab reload races**: `workflows.updated` events reload the tab; keep the current
-  workflow id in a ref and skip resetting an unsaved dirty draft when the workflow still
-  exists, otherwise creating/saving a stage wipes canvas edits.
+- **Mock workflow directives**: `<workflow-status>` is stripped from the message tail before
+  parsing `mock:wfplan` / `mock:wfupdate` / `mock:wfadd`; the e2e server's mock config uses
+  `agent.verify_nudge: false` (other server) and test tasks start clean after `start-server.sh`.
+- **WorkflowTab updates**: the tab reads `task.workflow` straight from the store; both
+  `task.updated` and `workflow.updated` replace the full task, so there is no separate reload
+  race or draft state anymore. Keep plans out of the prompt epoch (only static instructions
+  belong there).
 - **`message.completed` vs the 20 ms delta buffer**: the final message already contains the
   text — `clearPendingLive(tid)` on completion; the live→finished reveal hand-off relies on
   `meta.stream_id` being stored on assistant messages (runtime sets it) and on `revealRef`

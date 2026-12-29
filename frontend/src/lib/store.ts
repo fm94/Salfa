@@ -9,7 +9,7 @@ import {
 import { connectWs, type WsHandle } from './ws';
 import { uid } from './format';
 import type {
-  Agent, Approval, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, UpdateStatus, WsEvent,
+  Agent, Approval, BranchRoot, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, UpdateStatus, WsEvent,
 } from './types';
 
 export type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
@@ -26,6 +26,7 @@ export interface DetailState {
   pendingApprovals: Approval[];
   pendingQuestions: Question[];
   changes: ChangesData | null;
+  branches: BranchRoot[];
   tab: TabId;
   filePath: string | null;
   fileRoot: string;
@@ -52,6 +53,7 @@ export function emptyDetail(): DetailState {
     pendingApprovals: [],
     pendingQuestions: [],
     changes: null,
+    branches: [],
     tab: 'chat',
     filePath: null,
     fileRoot: '',
@@ -85,7 +87,6 @@ interface Store {
   memoryVersion: number;
   skillsVersion: number;
   mcpVersion: number;
-  workflowsVersion: number;
   debugVersion: number;
   sidebarOpen: boolean;
 
@@ -105,6 +106,7 @@ interface Store {
   openTask: (id: string) => void;
   openPage: (page: PageId, param?: string) => void;
   refreshDetail: (id: string) => Promise<void>;
+  refreshBranches: (id: string, force?: boolean) => Promise<void>;
   fetchChanges: (id: string, force?: boolean) => Promise<void>;
   patchDetail: (id: string, patch: Partial<DetailState>) => void;
   toast: (kind: Toast['kind'], title: string, detail?: string) => void;
@@ -294,7 +296,6 @@ export const useStore = create<Store>((set, get) => ({
   memoryVersion: 0,
   skillsVersion: 0,
   mcpVersion: 0,
-  workflowsVersion: 0,
   debugVersion: 0,
   sidebarOpen: false,
   mobile: typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -790,11 +791,23 @@ export const useStore = create<Store>((set, get) => ({
         };
       });
       void get().fetchChanges(id);
+      void get().refreshBranches(id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         void get().refreshTasks();
       }
     }
+  },
+
+  refreshBranches: async (id, force = false) => {
+    try {
+      const res = await api.taskBranches(id, force);
+      set((s) => {
+        const cur = s.details[id];
+        if (!cur || cur.branches === res.roots) return s;
+        return { details: { ...s.details, [id]: { ...cur, branches: res.roots } } };
+      });
+    } catch { /* branches are best-effort (non-git folder, task deleted, offline) */ }
   },
 
   fetchChanges: async (id, force = false) => {
@@ -991,6 +1004,7 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       const d = s.details[tid];
       if (d) {
         void get().fetchChanges(tid);
+        void get().refreshBranches(tid, true);
       }
       const task = s.tasks[tid];
       const active = s.active;
@@ -1056,6 +1070,7 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       if (d && d.loaded) {
         // debounce bursts of edits
         scheduleChanges(get, tid);
+        void get().refreshBranches(tid);
       }
       break;
     }
@@ -1109,23 +1124,10 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     }
     case 'workflow.updated': {
       if (!tid) break;
-      const state = p.state as import('./types').WorkflowState | undefined;
       const task = p.task as Task | undefined;
-      let curTask = task || s.tasks[tid];
-      if (curTask && state) {
-        curTask = { ...curTask, workflow_state: state, workflow_id: state.workflow_id ?? curTask.workflow_id ?? null };
-      }
-      if (curTask) {
-        const tasks = { ...s.tasks, [curTask.id]: curTask };
+      if (task) {
+        const tasks = { ...s.tasks, [task.id]: task };
         set({ tasks, taskOrder: sortTaskOrder(tasks) });
-      }
-      break;
-    }
-    case 'workflows.updated': {
-      set({ workflowsVersion: s.workflowsVersion + 1 });
-      if (tid) {
-        // a bound workflow (or its plan) changed — the backend rebuilt the task's epoch
-        void get().refreshDetail(tid);
       }
       break;
     }

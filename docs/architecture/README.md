@@ -15,7 +15,7 @@ flowchart LR
     TS --> PROV["Provider clients<br/>OpenAI-compatible · Anthropic · Copilot · mock"]
     TS --> TOOLS["Tool executor<br/>shell · read/write/edit · grep/glob · web · memory"]
     TS --> DB[("SQLite state.db<br/>tasks · messages · events · usage")]
-    RT --> STORES["File stores<br/>agents · memory · skills · workflows · custom tools"]
+    RT --> STORES["File stores<br/>agents · memory · skills · custom tools"]
     TS -->|events| WS["EventBus → WebSocket"]
     WS -->|"live deltas · tool cards · approvals"| UI
     PROV -->|LLM API| LLM[("Model provider")]
@@ -30,10 +30,10 @@ Each chapter below adds a focused diagram of its own mechanism.
 | 2 | [The agent core](02-agent-core.md) | `TaskSession`, the worker loop, one model step, tool handling, approvals & questions, steering/queue promotion, stop/resume/interrupts, retries, background jobs |
 | 3 | [Prompt & context assembly](03-prompt-and-context.md) | The prompt epoch, every system-prompt section and the setting that gates it, the quick-chat prompt, per-message injected blocks (`<referenced-context>`, `<workflow-status>`), wire-format message conversion, cache invariants |
 | 4 | [Tokens, usage & compaction](04-tokens-and-compaction.md) | Usage normalisation, cache accounting, cost, the context meter, the auto-compaction algorithm and handoff summary |
-| 5 | [Tools](05-tools.md) | Fixed tool schemas (eleven built-ins incl. `grep`/`glob`), `tools_for_task` + `web.enabled` gate + quick-chat web-only rule, builtin executor (`tools/output.py` spill contract, `tools/repair.py` call repair), **free web access implementation** (`web.py`: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown), shell environment, approval policy & previews, the `salfa` CLI bridge, custom YAML tools, MCP manager |
+| 5 | [Tools](05-tools.md) | Fixed tool schemas (eleven base builtins + workflow plan/update), `tools_for_task` + `web.enabled` gate + quick-chat web-only rule, builtin executor (`tools/output.py` spill contract, `tools/repair.py` call repair), **free web access implementation** (`web.py`: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown), shell environment, approval policy & previews, the `salfa` CLI bridge, custom YAML tools, MCP manager |
 | 6 | [Providers & models](06-providers.md) | The client protocol, OpenAI-compatible client (SSE, reasoning dialects, tool calls), Anthropic client, Copilot auth/transport, mock provider, registry & discovery, auxiliary routing, error classification |
-| 7 | [Memory, skills & learning](07-memory-skills-learning.md) | Memory store (entries, budgets, history), skill store (layout, index, `skill_view`, install, assistant), the reflection pipeline, apply/undo |
-| 8 | [Workflows engine](08-workflows-engine.md) | Store format, builtin stages/workflows, validation, topological order, plan & status text, `workflow_complete`, epoch rebuilds |
+| 7 | [Memory, skills & learning](07-memory-skills-learning.md) | Memory store (entries, budgets, history), skill store (layout, index, `skill_view`, install, assistant), the manual-only reflection pipeline, apply/undo |
+| 8 | [Workflows engine](08-workflows-engine.md) | Task plan document, `workflow_plan` / `workflow_update` tools, auto-advance, added steps, status block, `workflow.updated` events, GUI diagram & timeline |
 | 9 | [Server, API & realtime](09-server-api-realtime.md) | FastAPI app, auth, REST route table, WebSocket event protocol & event list, SPA serving, boot sequence & CLI |
 | 10 | [Frontend](10-frontend.md) | React app structure, store & event handling, streaming/reveal pipeline, tabs & components, CodeMirror, settings pages, styling |
 | 11 | [Persistence](11-persistence.md) | `SALFA_HOME` layout, SQLite schema table by table, config/.env/secrets, files on disk |
@@ -56,8 +56,8 @@ Each chapter below adds a focused diagram of its own mechanism.
 └───────────────────────────────▲────────────────────────────────────────────────────────────┘
                                 │ method calls
 ┌───────────────────────────────┴──────────────────────────── Runtime (runtime.py) ──────────┐
-│  settings (config.yaml/.env) · EventBus · agents · memory · skills · workflows · tracker   │
-│  sessions: dict[task_id → TaskSession]        background: title, reflection, update        │
+│  settings (config.yaml/.env) · EventBus · agents · memory · skills · tracker              │
+│  sessions: dict[task_id → TaskSession]        background: title, update, baselines        │
 │                                                                                             │
 │  TaskSession (per task, asyncio.Task)                                                       │
 │    _main loop → _step_once → provider.stream_chat → persist message → _handle_tool_call     │
@@ -67,7 +67,7 @@ Each chapter below adds a focused diagram of its own mechanism.
             │                               │                               │
    SQLite state.db                 SALFA_HOME files                 outbound HTTPS
  (tasks, messages, approvals,   (memory/*.md, skills/, tools/,   provider APIs (OpenAI-compat,
-  learnings, usage, kv, …)       workflows.json, agents/, .env,   Anthropic, Copilot) + web search
+  learnings, usage, kv, …)       agents/, memory/, skills/,     Anthropic, Copilot) + web search
                                   snapshots/, bin/)              engines / SearXNG + pages (web.py)
                                                                  + your project files (tools)
 ```

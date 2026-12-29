@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Bot, Brain, Check, Cpu, Info, KeyRound, Palette, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2, Unplug,
+  BarChart3, Bot, Brain, Check, Cpu, Info, KeyRound, Palette, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2, Unplug,
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
@@ -12,11 +12,13 @@ import { serverUrl } from '../lib/servers';
 import { STATUS_ITEMS } from '../components/StatusBar';
 import { Badge, Button, Field, InlineError, Input, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
 import { ProvidersSettings } from './settings/ProvidersSettings';
+import { StatsSection } from './settings/StatsSection';
 import { UpdateSection } from './settings/UpdateSection';
 import type { ApprovalMode, AuxTask, SendMode, WebSettings } from '../lib/types';
 
 const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal, desc: 'Defaults for new tasks' },
+  { id: 'stats', label: 'Statistics', icon: BarChart3, desc: 'Tokens, cost, cache, tasks' },
   { id: 'providers', label: 'Providers', icon: KeyRound, desc: 'Endpoints, keys, models' },
   { id: 'models', label: 'Models & auxiliary', icon: Cpu, desc: 'Default model + per-purpose routing' },
   { id: 'agent', label: 'Agent & compaction', icon: Bot, desc: 'Loop, shell, compaction, web access' },
@@ -619,23 +621,16 @@ function ContextSection() {
         <Button variant="secondary" icon={Save} loading={saving === 'sk'} style={{ marginTop: 12 }} onClick={() => patch('sk', { skills: { max_index_items: Number(skillItems) || 40, index_desc_limit: Number(skillDesc) || 160 } }, 'Skill index saved')}>Save skill index</Button>
       </SectionCard>
 
-      <SectionCard title="Learning (reflection)" description="After runs, a reflection pass reviews the transcript with an auxiliary model and proposes memory edits and skills. Auto applies them; Suggest keeps proposals pending for your review; Off disables automatic reflection.">
-        <div className="grid-3">
-          <Field label="Mode">
-            <Segmented<typeof settings.learning.mode> size="md" value={settings.learning.mode} onChange={(v) => patch('learn-mode', { learning: { mode: v } }, `Learning mode: ${v}`)} options={[{ value: 'auto', label: 'Auto' }, { value: 'suggest', label: 'Suggest' }, { value: 'off', label: 'Off' }]} />
+      <SectionCard title="Learning (reflection)" description="Reflection is manual only: Salfa never asks the model to review a chat on its own. Use the ✨ Learn button in a task header (or `salfa learn`) whenever you want proposals. Auto applies them; Suggest keeps them pending for your review; Off disables reflection completely.">
+        <div className="grid-2">
+          <Field label="What the Learn button does">
+            <Segmented<typeof settings.learning.mode> size="md" value={settings.learning.mode} onChange={(v) => patch('learn-mode', { learning: { mode: v } }, `Learning mode: ${v}`)} options={[{ value: 'auto', label: 'Apply' }, { value: 'suggest', label: 'Suggest' }, { value: 'off', label: 'Off' }]} />
           </Field>
-          <Field label="When to reflect">
-            <Select value={settings.learning.trigger} onChange={(e) => patch('learn-trigger', { learning: { trigger: e.target.value } }, 'Learning trigger saved')}>
-              <option value="turn_end">After each run finishes</option>
-              <option value="task_end">Only when the task goes idle (same as after a run)</option>
-              <option value="manual">Only when I ask (“Learn from this task”)</option>
-            </Select>
-          </Field>
-          <Field label="Max auto-writes per task" hint="Further proposals wait as pending suggestions.">
+          <Field label="Max writes per manual run" hint="Further proposals wait as pending suggestions.">
             <div className="row"><Input type="number" min={0} max={50} value={maxWrites} onChange={(e) => setMaxWrites(e.target.value)} /><Button variant="secondary" icon={Save} onClick={() => patch('learn-max', { learning: { max_writes_per_task: Number(maxWrites) || 8 } }, 'Learning cap saved')}>Save</Button></div>
           </Field>
         </div>
-        <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Reflection model: configure it under <button className="linklike" onClick={() => {/* stays in settings */}}>Models & auxiliary → Reflection</button>. Manual triggers always work (task header ✨ or `salfa learn`).</div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>Reflection model: configure it under Models &amp; auxiliary → Reflection. Nothing runs in the background — learning happens only when you click the ✨ Learn button in a task header, accept a suggestion, or run <span className="mono">salfa learn</span>.</div>
       </SectionCard>
     </>
   );
@@ -916,7 +911,7 @@ export function SettingsPage({ section }: { section?: string }) {
   const current = useMemo(() => SECTIONS.find((s) => s.id === sec) || SECTIONS[0], [sec]);
   return (
     <div className="settings" data-testid="settings-page">
-      <PageHeader icon={current.icon} title="Settings" subtitle="Everything about Salfa lives here — providers and models, the agent loop, compaction, approvals, context standards, learning and appearance." />
+      <PageHeader icon={current.icon} title="Settings" subtitle="Everything about Salfa lives here — statistics, providers and models, the agent loop, compaction, approvals, context standards, learning and appearance." />
       <div className="settings__layout">
         <nav className="settings__nav">
           {SECTIONS.map((s) => (
@@ -928,6 +923,7 @@ export function SettingsPage({ section }: { section?: string }) {
         </nav>
         <div className="settings__content scroll-y" data-testid={`settings-section-${sec}`}>
           {sec === 'general' && <GeneralSection />}
+          {sec === 'stats' && <StatsSection />}
           {sec === 'providers' && <ProvidersSettings />}
           {sec === 'models' && <ModelsSection />}
           {sec === 'agent' && <><AgentSection /><WebSection /><DebugSection /></>}

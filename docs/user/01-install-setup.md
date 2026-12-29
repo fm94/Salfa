@@ -220,7 +220,7 @@ removes the stored token. An active Copilot subscription is required.
 ### Auxiliary models (optional)
 
 Under **Settings → Models & auxiliary** you can give *title generation*, *context compaction*
-and *background reflection* their own (cheaper) provider/model, so the main chat model is not
+and *reflection* (manual learning) their own (cheaper) provider/model, so the main chat model is not
 spent on those small jobs. By default they reuse the task's own model.
 
 ## Your first task
@@ -297,13 +297,12 @@ whether restart is allowed under **Settings → Update**. You can also update ma
 | --- | --- |
 | `config.yaml` | settings (providers, models, flags, update config) |
 | `.env` | secrets such as API keys (`SALFA_*_API_KEY=…`) |
-| `state.db` | SQLite: tasks, messages, approvals, questions, learnings, memory history, usage |
+| `state.db` | SQLite: tasks (incl. workflow plans, PR links, lifecycle), messages, approvals, questions, learnings, memory history, usage |
 | `token` | the access token |
 | `agents/` | agent definitions |
 | `memory/MEMORY.md`, `memory/USER.md` | agent memory and user profile |
 | `skills/` | your skills (built-in skills ship inside the package) |
 | `tools/` | custom tools (YAML) |
-| `workflows.json` | your workflow stages and graphs |
 | `snapshots/` | per-task file baselines for non-git directories |
 | `bin/` | tiny CLI shims handed to shell tools (e.g. `salfa`) |
 | `logs/` | log directory |

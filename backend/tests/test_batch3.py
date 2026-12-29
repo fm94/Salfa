@@ -16,7 +16,6 @@ from salfa.paths import Paths
 from salfa.providers.base import ChatRequest, ProviderConfig, ProviderError, capture_request
 from salfa.providers.openai_compat import OpenAICompatClient
 from salfa.tools.schemas import BUILTIN_TOOL_NAMES
-from salfa.workflows import WorkflowStore
 from test_api import H, make_client
 
 NO_TITLE = {"auxiliary": {"title": {"enabled": False}}}
@@ -99,41 +98,6 @@ def test_old_quick_chat_prompt_is_upgraded(home: Path):
     sm2.load()
     sm2.patch({"context": {"quick_chat_prompt": "My custom prompt."}})
     assert SettingsManager(paths).load().context.quick_chat_prompt == "My custom prompt."
-
-
-# ============================================================================
-# 3. default workflow: a single Implement node
-# ============================================================================
-
-
-def test_default_workflow_is_a_single_implement_node(tmp_path: Path):
-    store = WorkflowStore(tmp_path / "workflows.json")
-    wfs = store.workflows()
-    assert wfs[0]["id"] == "default" and wfs[0]["name"] == "Default"
-    assert wfs[0]["builtin"] is True
-    assert [n["stage_id"] for n in wfs[0]["nodes"]] == ["implement"]
-    assert wfs[0]["edges"] == []
-    ids = [w["id"] for w in wfs]
-    assert {"default", "standard-delivery", "multi-project", "quick-fix", "research-and-ship"} <= set(ids)
-    assert ids[1] == "standard-delivery"
-
-
-def test_default_workflow_reaches_existing_stores_and_deletions_stick(tmp_path: Path):
-    path = tmp_path / "workflows.json"
-    old = {
-        "version": 1, "stages": {}, "hidden_stages": [], "seeded": True,
-        "workflows": {"quick-fix": {"id": "quick-fix", "name": "My quick fix", "description": "", "nodes": [], "edges": [], "builtin": True}},
-    }
-    path.write_text(json.dumps(old), encoding="utf-8")
-    store = WorkflowStore(path)
-    ids = [w["id"] for w in store.workflows()]
-    # missing builtins are merged in; the user's stored copy of quick-fix wins; default comes first
-    assert ids[0] == "default" and "standard-delivery" in ids and "multi-project" in ids and "research-and-ship" in ids
-    assert store.get("quick-fix")["name"] == "My quick fix"
-    # deleting a builtin workflow keeps it deleted across restarts
-    assert store.delete_workflow("default") is True
-    store2 = WorkflowStore(path)
-    assert "default" not in [w["id"] for w in store2.workflows()]
 
 
 # ============================================================================

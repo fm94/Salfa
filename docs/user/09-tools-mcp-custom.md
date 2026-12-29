@@ -34,7 +34,8 @@ without `path` search all workspace folders at once.
 | `skill_view` | Load a skill's `SKILL.md` (or a linked file) by name. | never asks |
 | `web_search` | Free, keyless web search (DuckDuckGo metasearch via `ddgs`, or your own SearXNG). Returns JSON results with title, URL and snippet. Needs Web access enabled. | never asks |
 | `web_extract` | Fetch up to 5 URLs and return clean readable markdown/text (long pages truncated head+tail). Needs Web access enabled. | never asks |
-| `workflow_complete` | Only when a workflow is bound: mark the current stage complete with a one-line summary. | never asks |
+| `workflow_plan` | Regular tasks only: create the initial task plan (`goal`, ordered `steps`). Shown live in the Workflow tab. | never asks |
+| `workflow_update` | Regular tasks only: mark a step `done`/`in_progress`/`skipped`/`blocked` with a note, or add steps discovered during execution (`add_steps`, optional `insert_after`). | never asks |
 
 The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORKDIR`,
 `SALFA_SERVER_URL`, `SALFA_TOKEN` (for the CLI bridge) and puts `<home>/bin` on `PATH` (so
@@ -56,8 +57,8 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
   test/lint/build command it gets one reminder to verify (`agent.verify_nudge`, default on).
 
 > Quick chats get **only the web tools** (`web_search` / `web_extract`, while **Web access**
-> is enabled): no shell, file tools, memory, skills or workflow tool. `workflow_complete` is
-> added only while a workflow is bound to a regular task.
+> is enabled): no shell, file tools, memory, skills or workflow tools. `workflow_plan` and
+> `workflow_update` are offered to every regular task.
 
 ## Web search & extraction (free, no API keys)
 

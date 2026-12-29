@@ -122,7 +122,7 @@ Settings → **Models & auxiliary**:
   | --- | --- | --- |
   | **Title generation** | once, on a new task's first message | `off` |
   | **Context compaction** | when the context approaches the limit (or *Compact*) | `low` |
-  | **Reflection (learning)** | after turns/tasks, proposes memory & skill updates | `low` |
+  | **Reflection (learning)** | manual only (*Learn now* button / `salfa learn`), proposes memory & skill updates | `low` |
 
   Leave provider/model empty to follow the task's own model; set an `enabled` flag to turn a
   purpose off. Aux calls are logged in usage (as their own purpose) but do not touch the main
