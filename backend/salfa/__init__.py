@@ -1,3 +1,3 @@
 """Salfa — a fast, token-efficient, cache-first agent framework."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

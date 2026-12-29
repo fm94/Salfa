@@ -88,8 +88,9 @@ the wheel with pip; a git checkout pulls and rebuilds.
 The wheel is pure Python and bundles the built web UI:
 
 ```sh
+# replace <version> with the latest release, e.g. 0.2.0
 python3 -m venv salfa-venv
-salfa-venv/bin/pip install https://github.com/fm94/Salfa/releases/download/v0.1.0/salfa-0.1.0-py3-none-any.whl
+salfa-venv/bin/pip install https://github.com/fm94/Salfa/releases/download/v<version>/salfa-<version>-py3-none-any.whl
 salfa-venv/bin/salfa serve
 ```
 

@@ -9,6 +9,10 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+_No unreleased changes yet._
+
+## [0.2.0] - 2026-12-29
+
 ### Added
 
 - **Desktop app (Electron)** — `desktop/` wraps the bundled standalone binary in a native
@@ -35,10 +39,10 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 - **Changes tab redesigned** — like the Files tab, a changed-file list sits on the left (status,
   `+/-` counts, pending-hunk badge) and selecting a file shows the **whole current file** on the
-  right with every pending hunk embedded inline (VS Code style, sticky hunk headers, accept or
-  reject per hunk) plus per-file *Accept file* / *Reject file* in the header. The backend now
-  returns the current file text (`content`, capped at 600 KB, only when requested via
-  `include_content=True`) alongside the hunks.
+  right with every pending hunk embedded inline (VS Code style, sticky hunk headers with
+  explicit **Accept hunk / Reject hunk** buttons) plus per-file *Accept file* / *Reject file* in
+  the header. The backend now returns the current file text (`content`, capped at 600 KB, only
+  when requested via `include_content=True`) alongside the hunks.
 - **README trimmed** to a short overview with screenshots, per-platform install (desktop app,
   CLI one-liner, Python wheel, source), development commands and links; the detailed feature,
   settings, self-update, data-layout and troubleshooting material moved into the user guide and
