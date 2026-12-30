@@ -18,7 +18,7 @@ No programming required — though Salfa is aimed at people who work on code.
 | 11 | [Shortcuts & phone UI](11-shortcuts-mobile.md) | Keyboard shortcuts and using Salfa from a phone |
 | 12 | [Troubleshooting](12-troubleshooting.md) | Common problems and how to fix them |
 | 13 | [Debugging: requests, responses & prompt cache](13-debugging.md) | The Debug tab (exact requests incl. injected context and raw responses), capture settings, why the cache rate can read 0%, recipes |
-| 14 | [Complex chats, attachments & inline screenshots](14-complex-chats.md) | The middle mode between quick chats and tasks, choosing its tools in Settings → Chats, attaching images/files in every mode, and inline screenshots |
+| 14 | [Complex chats, attachments & inline screenshots](14-complex-chats.md) | The quick-chat-like middle mode with configurable tools, choosing them in Settings → Chats, attaching images/files in every mode, and inline screenshots |
 
 > **Tip:** the GUI has a **Settings → About** page that shows your version, home directory
 > and useful paths; the [architecture docs](../architecture/README.md) explain *how* each

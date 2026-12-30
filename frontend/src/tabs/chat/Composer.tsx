@@ -2,7 +2,7 @@
    and GitHub-Copilot-style @ mentions: @path (file) and @path#symbol (function/class). */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, ListPlus, Loader2, Paperclip, Play, Square, X } from 'lucide-react';
+import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, Image as ImageIcon, ListPlus, Loader2, Paperclip, Play, Square, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { cls, parseErrorText } from '../../lib/format';
 import { useStore, type DetailState } from '../../lib/store';
@@ -68,6 +68,8 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   const [mode, setMode] = useState<SendMode>(task.send_mode);
   const [sending, setSending] = useState(false);
   const [mention, setMention] = useState<MentionState | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const attachRef = useRef<HTMLDivElement>(null);
   const [drafts, setDrafts] = useState<PendingAttachment[]>([]);
   const draftsRef = useRef<PendingAttachment[]>([]);
   draftsRef.current = drafts;
@@ -95,10 +97,28 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   useEffect(() => {
     setText('');
     setMention(null);
+    setAttachMenuOpen(false);
     indexRef.current = null;
     for (const p of draftsRef.current) if (p.preview) URL.revokeObjectURL(p.preview);
     setDrafts([]);
   }, [task.id]);
+
+  // Attach menu: close when clicking outside or pressing Escape.
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!attachRef.current?.contains(e.target as Node)) setAttachMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAttachMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [attachMenuOpen]);
 
   useEffect(() => () => {
     for (const p of draftsRef.current) if (p.preview) URL.revokeObjectURL(p.preview);
@@ -220,7 +240,8 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   };
 
   const updateMention = (value: string, caret: number) => {
-    if (quick) {
+    // Only regular tasks have a workspace file index to reference.
+    if (task.kind !== 'task') {
       if (mentionRef.current) setMention(null);
       return;
     }
@@ -354,6 +375,14 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
 
   const showMention = !!mention && somethingOpen(mention);
 
+  const openPicker = (accept: string) => {
+    setAttachMenuOpen(false);
+    const el = fileInputRef.current;
+    if (!el) return;
+    el.accept = accept;
+    el.click();
+  };
+
   return (
     <div className="composer-wrap">
       <div
@@ -483,7 +512,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
           placeholder={quick
             ? 'Ask anything — quick chat searches the web and can read attached images…'
             : complexChat
-              ? (running ? (mode === 'steer' ? 'Steer the agent — injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Complex chat — tools from Settings → Chats are available; attach images or files with the clip…')
+              ? (running ? (mode === 'steer' ? 'Steer the agent — injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Ask anything — complex chat uses the tools from Settings → Chats…')
               : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Message Salfa — type @ to reference a file or function…'}
           value={text}
           onChange={(e) => {
@@ -506,16 +535,38 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
 
         <div className="composer__bar">
           <div className="composer__left">
-            <button
-              type="button"
-              className="iconbtn composer__attach"
-              title="Attach images or files (also paste or drop files here)"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={sending || drafts.length >= MAX_PENDING}
-              data-testid="composer-attach"
-            >
-              <Paperclip size={15} />
-            </button>
+            <div className="composer__attach-wrap" ref={attachRef}>
+              <button
+                type="button"
+                className="iconbtn composer__attach"
+                title="Add an image or a file (also paste or drop files here)"
+                aria-haspopup="menu"
+                aria-expanded={attachMenuOpen}
+                onClick={() => setAttachMenuOpen((o) => !o)}
+                disabled={sending || drafts.length >= MAX_PENDING}
+                data-testid="composer-attach"
+              >
+                <Paperclip size={15} />
+              </button>
+              {attachMenuOpen && (
+                <div className="popover composer__attach-menu" role="menu" data-testid="composer-attach-menu">
+                  <button
+                    type="button" role="menuitem" className="menu__item"
+                    onClick={() => openPicker('image/*')}
+                    data-testid="composer-insert-image"
+                  >
+                    <ImageIcon size={14} /><span>Insert image</span>
+                  </button>
+                  <button
+                    type="button" role="menuitem" className="menu__item"
+                    onClick={() => openPicker('')}
+                    data-testid="composer-insert-file"
+                  >
+                    <FileText size={14} /><span>Insert file</span>
+                  </button>
+                </div>
+              )}
+            </div>
             <Segmented<SendMode>
               size="xs"
               value={mode}
@@ -526,7 +577,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
               ]}
             />
             <span className="composer__hint">
-              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? 'Enter to send · attach up to 8 images/files' : 'Enter to send · @ references · Shift+Enter for a new line')}
+              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick || complexChat ? 'Enter to send · attach up to 8 images/files' : 'Enter to send · @ references · Shift+Enter for a new line')}
             </span>
           </div>
           <div className="composer__right">

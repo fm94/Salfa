@@ -21,9 +21,7 @@ interface ServerCtx {
   error: string;
 }
 
-export function NewTaskDialog({ open, onClose, mode = 'task' }: { open: boolean; onClose: () => void; mode?: 'task' | 'chat' }) {
-  const isChat = mode === 'chat';
-  const noun = isChat ? 'complex chat' : 'task';
+export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const storeSettings = useStore((s) => s.settings);
   const storeAgents = useStore((s) => s.agents);
   const servers = useStore((s) => s.servers);
@@ -163,7 +161,6 @@ export function NewTaskDialog({ open, onClose, mode = 'task' }: { open: boolean;
     }
     setCreating(true);
     const task = await createTaskOnServer(serverId, {
-      ...(isChat ? { kind: 'chat' } : {}),
       agent_id: agentId,
       workdir: all[0],
       ...(all.length > 1 ? { extra_dirs: all.slice(1) } : {}),
@@ -192,17 +189,12 @@ export function NewTaskDialog({ open, onClose, mode = 'task' }: { open: boolean;
   return (
     <>
       <Modal
-        open={open} onClose={onClose}
-        title={isChat ? 'New complex chat' : 'New task'}
-        subtitle={isChat
-          ? 'Chat with your project using the tools selected in Settings → Chats — no task workflow plan or review gate.'
-          : 'Start a fresh agent session in one or more project folders.'}
-        width={560}
+        open={open} onClose={onClose} title="New task" subtitle="Start a fresh agent session in one or more project folders." width={560}
         footer={
           <>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button variant="primary" icon={Play} loading={creating} disabled={!canCreate} onClick={submit} data-testid={isChat ? 'create-chat' : 'create-task'}>
-              {isChat ? 'Start complex chat' : 'Start task'}
+            <Button variant="primary" icon={Play} loading={creating} disabled={!canCreate} onClick={submit} data-testid="create-task">
+              Start task
             </Button>
           </>
         }
@@ -213,8 +205,8 @@ export function NewTaskDialog({ open, onClose, mode = 'task' }: { open: boolean;
           label="Server"
           hint={
             serverId === activeServerId
-              ? `The ${noun} runs on the default server (${selectedProfile?.name || 'local'}).`
-              : `The ${noun} will be created on ${selectedProfile?.name} (${selectedProfile ? serverHost(selectedProfile) : 'remote'}) and Salfa will switch to that server to open it.`
+              ? `The task runs on the default server (${selectedProfile?.name || 'local'}).`
+              : `The task will be created on ${selectedProfile?.name} (${selectedProfile ? serverHost(selectedProfile) : 'remote'}) and Salfa will switch to that server to open it.`
           }
         >
           <Select value={serverId} onChange={(e) => setServerId(e.target.value)} data-testid="new-task-server">
@@ -262,9 +254,7 @@ export function NewTaskDialog({ open, onClose, mode = 'task' }: { open: boolean;
 
         <Field
           label="Workspace folders"
-          hint={isChat
-            ? `The project folders this complex chat can read and edit on ${selectedProfile?.name || 'the server'} — add one folder per repo. The chat uses the tools selected in Settings → Chats; tools that touch files (read_file, write_file, edit_file, grep, glob, shell) act on these folders.`
-            : `The project folders this task works across on ${selectedProfile?.name || 'the server'} — add one folder per repo. There is no parent folder: every folder you add is a workspace root. The first folder is the main one for relative paths, standards and change tracking; all folders are listed in the agent's context, searchable and browsable in the Files tab.`}
+          hint={`The project folders this task works across on ${selectedProfile?.name || 'the server'} — add one folder per repo. There is no parent folder: every folder you add is a workspace root. The first folder is the main one for relative paths, standards and change tracking; all folders are listed in the agent's context, searchable and browsable in the Files tab.`}
         >
           {folders.length > 0 && (
             <div className="wsextra" data-testid="workspace-folders">
@@ -333,7 +323,7 @@ export function NewTaskDialog({ open, onClose, mode = 'task' }: { open: boolean;
               <option value="max">Max</option>
             </Select>
           </Field>
-          <Field label="Title (optional)" hint={`Leave empty and Salfa names the ${noun} from your first message.`}>
+          <Field label="Title (optional)" hint="Leave empty and Salfa names the task from your first message.">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Auto" maxLength={120} />
           </Field>
         </div>

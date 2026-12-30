@@ -32,14 +32,14 @@ frontend/src/
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
-│   ├── Sidebar.tsx       brand, New task, Quick chat + Complex chat buttons, grouped task lists (Quick chats / Complex chats / Tasks) with lifecycle/status icons + tags + PR badge + kind icons, pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
-│   ├── HomeScreen.tsx    phone default view: clean Quick chats / Complex chats / Tasks list, New task / Quick chat / Complex chat, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
+│   ├── Sidebar.tsx       brand, New task, Quick chat + Complex chat buttons (both chat buttons create a local conversation immediately, no dialog), grouped task lists (Quick chats / Complex chats / Tasks) with lifecycle/status icons + tags + PR badge + kind icons, pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
+│   ├── HomeScreen.tsx    phone default view: clean Quick chats / Complex chats / Tasks list, New task / Quick chat / Complex chat (quick and complex create immediately), search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
 │   ├── ServerSwitcher.tsx sidebar server chip + popover menu; chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
 │   ├── AttachmentView.tsx inline `AttachmentImage`, `UserAttachments` (image thumbnails + file download chips), `GeneratedImages` (assistant/tool inline screenshots)
 │   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders
 │   ├── BranchSwitcher.tsx workspace-branch popover per task (`branch-switcher`, `branch-menu`, `branch-row`, GitHub links, refresh)
 │   ├── Landing.tsx       empty state when no task is selected
-│   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title; `mode="task"|"chat"` switches dialog copy/button/kind (create-task vs create-chat)
+│   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title (tasks only — complex chats never open a dialog)
 │   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent
 │   ├── ModelPicker.tsx   provider/model/effort dropdown for the task header
 │   ├── EffortPicker.tsx  reasoning-effort chip (default/Off/Low/High/Max) → PATCH /tasks/{tid} reasoning_effort (no epoch bump)
@@ -50,9 +50,9 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      header (title edit, meta chips incl. `chat-kind-chip` for complex chats, model + effort + approval pills, state pill, PR dialog button (tasks only), reload/compact/learn, stop/resume), tab bar (regular tasks: Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; complex chats: Chat/Files + Debug; quick chats: no tab bar, or Chat + Debug while capture is on), shortcuts, children
+│   ├── TaskView.tsx      header (title edit, meta chips agent + workspace folders for tasks only, model + effort + approval pills, state pill, PR dialog button (tasks only), reload/compact/learn (tasks only), stop/resume), tab bar (regular tasks: Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats and complex chats: no tab bar, or Chat + Debug while capture is on), shortcuts (task-only), children
 │   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). User bubbles strip `<attachments>`/refs/workflow blocks and render `UserAttachments`; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`). Also LiveMessage (smooth reveal), internal nudges hidden, error banner, empty state (quick / complex / task)
-│   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining) + attachment clip (`composer-attach`, hidden `composer-file-input`) with paste/drop, upload progress/errors, draft chips (`composer-attachment*`), attachment-only sends
+│   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining; tasks only) + paperclip menu (`composer-attach` → `composer-attach-menu` with **Insert image** / **Insert file**; hidden `composer-file-input` whose accept is set per choice) with paste/drop, upload progress/errors, draft chips (`composer-attachment*`), attachment-only sends
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
 │   ├── chat/QuestionCard.tsx  question + option buttons / free text / dismiss
 │   ├── chat/ToolCard.tsx      collapsible tool call card (name, args, status, output); renders `meta.images` (`tool-generated-image`) inline for screenshot results
@@ -321,27 +321,29 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveMessage> �
 
 `TaskView.tsx` (itself lazy-loaded by `App.tsx` with a `Suspense` boundary):
 
-- Header: editable title (`data-testid="task-title"`), meta line (workdir + `+N` extra
-  folders, agent, model/provider, `chat-kind-chip` for complex chats), pills: approval mode selector
-  (PATCH), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), **effort picker**
-  (`EffortPicker`, `effort-picker` → `PATCH /tasks/{tid}` `reasoning_effort`; shows `effort:
-  default|Off|Low|High|Max`), icon buttons: *Reload context* (`reload-context`), *Compact*
-  (`compact-context`), *Learn now* (`learn-now`), task state pill (`task-state-pill` →
-  Active/Done/Abandoned), PR dialog button (`pr-button`, `pr-count`, regular tasks only), Stop / Resume when
-  relevant. The PR dialog (`pr-dialog`) lists saved links (`pr-item`), adds one with
+- Header: editable title (`data-testid="task-title"`); for regular tasks only: meta line
+  (workdir + `+N` extra folders, agent), PR dialog button (`pr-button`, `pr-count`) and icon
+  buttons *Reload context* (`reload-context`), *Compact* (`compact-context`), *Learn now*
+  (`learn-now`). For all conversations: approval pill (except quick chats, which have no
+  side-effect tools), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), **effort
+  picker** (`EffortPicker`, `effort-picker` → `PATCH /tasks/{tid}` `reasoning_effort`; shows
+  `effort: default|Off|Low|High|Max`), task state pill (`task-state-pill` → Active/Done/
+  Abandoned), Stop / Resume when relevant. Quick and complex chats show **no meta chips**;
+  complex chats keep the approval pill (their tools can write/run commands) and state pill.
+  The PR dialog (`pr-dialog`) lists saved links (`pr-item`), adds one with
   `pr-root` / `pr-url` / `pr-title` / `pr-submit` and removes with `pr-remove`.
 - Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
   `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Files/Changes/
-  Review/Workflow (+ Debug while capture is on); complex chats get **Chat + Files**
-  (+ Debug while capture is on — no Changes/Review/Workflow, no PR button); quick chats have
-  **no tab bar** normally and show **Chat + Debug** while capture is enabled. Tab buttons call
-  `preloadTab` on
-  pointer-enter/focus. `effTab` (derived): quick chats force
-  `chat` unless the debug tab is selected and capture is on; complex chats restrict to
-  chat/files/debug; regular tasks fall back to `chat` when the debug tab is open while capture
-  is off. Badges: number of changed files on Changes, `done/total` steps on Workflow
-  (`workflow-badge`), pending approvals indicator.
-- Global keydown handler: Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
+  Review/Workflow (+ Debug while capture is on); **quick chats and complex chats have no
+  tab bar** normally and show **Chat + Debug** while capture is enabled. Tab buttons call
+  `preloadTab` on pointer-enter/focus. `effTab` (derived): quick/complex chats force `chat`
+  unless the debug tab is selected and capture is on; regular tasks fall back to `chat` when
+  the debug tab is open while capture is off. Runtime status badges: number of changed files
+  on Changes, `done/total` steps on Workflow (`workflow-badge`), pending approvals indicator.
+- Complex chats therefore use exactly the quick-chat layout: title, approval/model/effort/
+  state pills, chat transcript and composer, with the complex empty-state copy and no
+  Files/Changes/Review/Workflow tabs, no `@` mentions, no PR/reload/compact/learn buttons.
+- Global keydown handler (regular tasks only): Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
   Files; Ctrl/Cmd+Shift+P → QuickOpen; Ctrl/Cmd+F (when not inside `.cm-editor`) →
   `filesIntent.find` if a file is open. `QuickOpen` rendered at top level of the view;
   `NewTaskDialog` etc. live in `App`.
@@ -493,9 +495,10 @@ vs. added breakdown and history timeline. The old canvas/stage editor, its CSS a
   inputs, modals `width: calc(100vw - 20px)`. `.home*` styles build the phone home screen
   (`home-list`, `home-new-task`, `home-quick-chat`, `home-complex-chat`, `home-search`, `home-row[data-kind]`,
   `home-quick-section`, `home-chat-section`, `home-task-section`, `home-pages`, `pages-sheet`, `home-page-<page>`); at ≥ 861 px `.home` is `display: none`.
-- Attachment / complex chat test ids: `complex-chat`, `complex-chats-section`, `chat-kind-chip`,
+- Attachment / complex chat test ids: `complex-chat`, `complex-chats-section`,
   `delete-chat`, `settings-nav-chats`, `chat-tool-row-<name>`, `chat-tool-<name>`, `chat-tools-all`,
   `chat-tools-none`, `chat-tools-count`, `save-chat-tools`, `composer-attach`,
+  `composer-attach-menu`, `composer-insert-image`, `composer-insert-file`,
   `composer-file-input`, `composer-attachments`, `composer-attachment`, `composer-attachment-image`,
   `composer-attachment-remove`, `composer-uploading`, `msg-attachment-image`, `msg-attachment-file`,
   `generated-image`, `tool-generated-image`, `step-generated-image`.

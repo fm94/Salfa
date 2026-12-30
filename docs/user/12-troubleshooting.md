@@ -284,9 +284,13 @@ database, config, frontend build, token and reports readable answers.
 ## Tools, MCP and the CLI bridge
 
 - **Complex chat doesn't have a tool I expect** — open **Settings → Chats**, tick the tool and
-  save, then start a new complex chat or press **Reload context** on the existing one. Also
-  check the agent's tool allowlist and Web access (`web.enabled`); workflow tools are
-  task-only.
+  save, then start a new complex chat (existing ones keep the tool list frozen in their prompt
+  epoch). Also check the agent's tool allowlist and Web access (`web.enabled`); workflow tools
+  are task-only. For MCP servers/custom tools keep `shell` enabled and use the CLI bridge
+  (`salfa tool list` / `salfa tool schema` / `salfa tool call`).
+- **Complex chat can't find a relative file** — complex chats have no workspace folder:
+  shell and relative file paths resolve against your home folder; use absolute paths (or
+  `~/…`) for files anywhere else. Reads/writes/commands still follow the approval mode.
 - **A message with an image fails at the model** — the provider rejected image input for that
   model (not every model accepts `image_url` parts). Switch to a vision-capable model or send
   the content as text/file; text attachments never use vision support. Upload limits are 8

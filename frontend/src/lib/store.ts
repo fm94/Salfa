@@ -99,6 +99,7 @@ interface Store {
   refreshServerStatuses: () => Promise<void>;
   createTaskOnServer: (serverId: string, body: Record<string, unknown>) => Promise<Task | null>;
   createQuickChat: () => Promise<Task | null>;
+  createComplexChat: () => Promise<Task | null>;
   loadEverything: () => Promise<void>;
   refreshTasks: () => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -645,6 +646,35 @@ export const useStore = create<Store>((set, get) => ({
       task = res.task;
     } catch (err) {
       s.toast('error', 'Could not start a quick chat on the local server', (err as Error).message);
+      return null;
+    }
+    const ok = await get().switchServer(local.id);
+    if (!ok) return null;
+    set((st) => {
+      const tasks = { ...st.tasks, [task.id]: task };
+      return { tasks, taskOrder: sortTaskOrder(tasks) };
+    });
+    get().openTask(task.id);
+    return task;
+  },
+
+  createComplexChat: async () => {
+    const s = get();
+    const local = s.servers.find((p) => p.isLocal);
+    if (!local) return null;
+    if (s.activeServerId === local.id && s.conn === 'connected') {
+      return get().createTask({ kind: 'chat' });
+    }
+    if (!local.token) {
+      s.toast('error', 'Complex chats use the local server', 'No local access token is available. Open the GUI from the local backend or add the local token via Connect.');
+      return null;
+    }
+    let task: Task;
+    try {
+      const res = await apiFor(local).createTask({ kind: 'chat' });
+      task = res.task;
+    } catch (err) {
+      s.toast('error', 'Could not start a complex chat on the local server', (err as Error).message);
       return null;
     }
     const ok = await get().switchServer(local.id);

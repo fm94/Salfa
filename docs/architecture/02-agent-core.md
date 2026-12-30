@@ -74,7 +74,7 @@ module-level agent-loop constants and nudge texts) holds the loop state; `Runtim
    path note), and `meta.attachments` stores the public rows for the GUI. The rows are bound
    to the message `seq` (`db.bind_attachments`) whether the message is sent, queued or
    steered; queued/steer promotion rebinds them to the new active `seq`.
-2. **Expand `@references`** (`expand_references`, complex chats and regular tasks only):
+2. **Expand `@references`** (`expand_references`, regular tasks only — quick and complex chats have no workspace):
    parses `@path` / `@path#symbol` tokens against the workspace roots, appends a
    `<referenced-context>` block to the text, returns `(expanded_text, refs_meta)`. Unknown
    paths are skipped; unknown symbols are recorded with `missing: true` (the UI strikes
@@ -107,7 +107,14 @@ Every tool result and assistant answer is persisted first and then passed throug
 enforcement gates in `_handle_tool_call` / `_handle_parallel_reads` reject calls outside the
 conversation's tool set (quick: web tools only; complex chat: `settings.chat.tools`; tasks:
 agent-filtered builtins + workflow tools; `workflow_plan`/`workflow_update` refuse complex
-chats as well).
+chats as well). Tool paths come from `Runtime.tool_context`: regular tasks use `workdir`
+(plus `extra_dirs` roots, containment enforced with `ensure_within`); quick and complex chats
+use `Path.home()` as their base (`_task_fs_root`), and complex chats set
+`ToolContext.allow_any_path = True`, so `_resolve` accepts absolute (and `~/…`) paths
+anywhere while relative paths stay under home. Custom tools (`call_extra_tool`) and approval
+previews use the same `_task_fs_root`, and complex-chat prompts tell the model it has no
+project workspace and should pass absolute paths or paths under its home folder. Approval
+gating is unchanged by `allow_any_path`.
 
 ## 2. The worker loop: `TaskSession._main`
 

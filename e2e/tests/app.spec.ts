@@ -1552,13 +1552,14 @@ test('agent loop: verified edit flow completes with a passing check and no verif
   await expect(page.locator('.chat__inner')).not.toContainText('fresh passing test');
 });
 
-test('complex chat: middle mode between quick chats and tasks, with tools chosen in Settings → Chats', async ({ page }) => {
+test('complex chat: quick-chat-like middle mode with tools chosen in Settings → Chats', async ({ page }) => {
   await boot(page);
 
   // Settings → Chats lists the 11 non-workflow tools, all selected by default
   await page.locator('.navitem', { hasText: 'Settings' }).click();
   await page.getByTestId('settings-nav-chats').click();
   await expect(page.getByTestId('settings-section-chats')).toBeVisible();
+  await expect(page.getByTestId('settings-section-chats')).toContainText('MCP servers and custom tools');
   await expect(page.getByTestId('chat-tools-count')).toContainText('11 of 11 tools selected');
   await expect(page.getByTestId('chat-tool-shell')).toBeChecked();
   await expect(page.getByTestId('chat-tool-workflow_plan')).toHaveCount(0);
@@ -1573,26 +1574,23 @@ test('complex chat: middle mode between quick chats and tasks, with tools chosen
   await page.getByTestId('save-chat-tools').click();
   await expect(page.getByTestId('save-chat-tools')).toBeDisabled();
 
-  // New complex chat opens the workspace dialog (needs a project folder)
+  // A complex chat is created immediately, like a quick chat: no workspace dialog, no tabs, no task chrome
   await page.getByTestId('complex-chat').click();
-  const modal = page.locator('.modal');
-  await expect(modal).toContainText('New complex chat');
-  await page.getByTestId('new-task-workdir').fill(REPO);
-  await modal.locator('input[placeholder="Auto"]').fill('E2E complex chat');
-  await page.getByTestId('create-chat').click();
+  await expect(page.locator('.modal')).toHaveCount(0);
   await expect(page.getByTestId('task-view')).toBeVisible();
-  await expect(page.getByTestId('task-title')).toHaveText('E2E complex chat');
-  await expect(page.getByTestId('chat-kind-chip')).toContainText('Complex chat');
-  await expect(page.locator('[data-testid=task-item][data-kind=chat]')).toContainText('E2E complex chat');
-  await expect(page.getByTestId('complex-chats-section')).toBeVisible();
-  // workspace chat gets Chat + Files (+ Debug when enabled), but no task workflow/review/PR controls
-  await expect(page.getByTestId('tab-chat')).toBeVisible();
-  await expect(page.getByTestId('tab-files')).toBeVisible();
-  await expect(page.getByTestId('tab-changes')).toHaveCount(0);
-  await expect(page.getByTestId('tab-review')).toHaveCount(0);
-  await expect(page.getByTestId('tab-workflow')).toHaveCount(0);
+  await expect(page.getByTestId('task-title')).toHaveText('New chat');
+  await expect(page.locator('.tv__meta')).toHaveCount(0);
+  await expect(page.locator('.tv__tabs')).toHaveCount(0);
+  await expect(page.getByTestId('tab-files')).toHaveCount(0);
+  await expect(page.getByTestId('chat-kind-chip')).toHaveCount(0);
+  await expect(page.getByTestId('approval-pill')).toBeVisible();
+  await expect(page.getByTestId('reload-context')).toHaveCount(0);
   await expect(page.getByTestId('pr-button')).toHaveCount(0);
-  await expect(page.getByTestId('reload-context')).toBeVisible();
+  await expect(page.locator('.chat-empty__title')).toContainText('Complex chat');
+  await expect(page.locator('.chat-empty')).toContainText('no project workspace');
+  await expect(page.locator('.chat-empty')).toContainText('MCP servers');
+  await expect(page.locator('[data-testid=task-item][data-kind=chat]')).toContainText('New chat');
+  await expect(page.getByTestId('complex-chats-section')).toBeVisible();
 
   // shell is not in the configured list → the tool call is refused, even though mock asks for it
   await send(page, 'mock:shell echo hi');
@@ -1603,12 +1601,21 @@ test('complex chat: middle mode between quick chats and tasks, with tools chosen
   await expect(shellCard).toBeVisible();
   await shellCard.locator('.toolcard__head').click();
   await expect(shellCard).toContainText('not enabled for complex chats');
+  // placeholder title is auto-titled from the first message, like a quick chat
+  await expect(page.getByTestId('task-title')).toHaveText('Mock: mock:shell echo hi');
 
-  // delete dialog wording for complex chats
+  // read_file IS configured and works on an absolute path with no workspace folder
+  const readPath = path.join(HOME, 'e2e-complex-read.txt');
+  fs.writeFileSync(readPath, 'complex-chat-read-token-42\n');
+  await send(page, `mock:reads ${readPath}`);
+  await expect(page.locator('.chat__inner')).toContainText('Done — read_file');
+
+  // delete dialog wording for complex chats (nothing on disk is touched)
   const item = page.locator('[data-testid=task-item][data-kind=chat]').first();
   await item.hover();
   await item.getByTestId('delete-chat').click();
   await expect(page.locator('.modal')).toContainText('Delete this complex chat?');
+  await expect(page.locator('.modal')).toContainText('Nothing on disk is touched');
   await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
 
   // restore all tools so later specs see the defaults
@@ -1630,7 +1637,29 @@ test('attachments: attach an image and a text file to a quick chat message', asy
   await page.getByTestId('quick-chat').click();
   await expect(page.getByTestId('task-view')).toBeVisible();
   await expect(page.getByTestId('composer-attach')).toBeVisible();
-  await page.getByTestId('composer-file-input').setInputFiles([imgPath, txtPath]);
+  // The paperclip opens a small menu with Insert image / Insert file (not the file explorer directly)
+  await page.getByTestId('composer-attach').click();
+  const menu = page.getByTestId('composer-attach-menu');
+  await expect(menu).toBeVisible();
+  await expect(page.getByTestId('composer-insert-image')).toContainText('Insert image');
+  await expect(page.getByTestId('composer-insert-file')).toContainText('Insert file');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await page.getByTestId('composer-attach').click();
+  const [imgChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByTestId('composer-insert-image').click(),
+  ]);
+  await expect(menu).toHaveCount(0);
+  await imgChooser.setFiles(imgPath);
+  await expect(page.getByTestId('composer-attachment')).toHaveCount(1);
+  // Insert file opens the file picker for the second attachment
+  await page.getByTestId('composer-attach').click();
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByTestId('composer-insert-file').click(),
+  ]);
+  await fileChooser.setFiles(txtPath);
   await expect(page.getByTestId('composer-attachment')).toHaveCount(2);
   await expect(page.getByTestId('composer-attachment-image')).toHaveCount(1);
   await expect(page.getByTestId('composer-attachments')).toContainText('e2e-notes.txt');

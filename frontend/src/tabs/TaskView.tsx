@@ -101,11 +101,7 @@ export function TaskView({ taskId }: { taskId: string }) {
   // CodeMirror-heavy Files tab a little later) so tab switches are instant.
   const taskKind = task?.kind;
   useEffect(() => {
-    if (!taskKind || taskKind === 'quick') return;
-    if (taskKind === 'chat') {
-      const t = window.setTimeout(() => preloadTab('files'), 700);
-      return () => window.clearTimeout(t);
-    }
+    if (taskKind !== 'task') return;
     const t1 = window.setTimeout(() => {
       preloadTab('changes');
       preloadTab('review');
@@ -121,6 +117,7 @@ export function TaskView({ taskId }: { taskId: string }) {
   // VS Code–style global shortcuts: Ctrl+Shift+F (project search), Ctrl+Shift+P (quick open),
   // Ctrl+F (find in file — forwarded to the editor when it isn't focused itself).
   useEffect(() => {
+    if (taskKind !== 'task') return;
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.altKey) return;
@@ -143,7 +140,7 @@ export function TaskView({ taskId }: { taskId: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [taskId, patchDetail]);
+  }, [taskId, taskKind, patchDetail]);
 
   if (!task) {
     return <div className="tv tv--loading"><span className="tg tg--running" /> Loading task…</div>;
@@ -163,7 +160,9 @@ export function TaskView({ taskId }: { taskId: string }) {
 
   const quick = task.kind === 'quick';
   const chat = task.kind === 'chat';
-  const fullTask = !quick && !chat;
+  // Quick chats and complex chats are chat-like: no workspace, no task tabs, no task controls.
+  const simpleChat = quick || chat;
+  const fullTask = !simpleChat;
   const extraDirs = task.extra_dirs || [];
   const wsRoots = [
     ...(task.workdir ? [{ name: task.workdir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'root', path: task.workdir, primary: true }] : []),
@@ -223,13 +222,11 @@ export function TaskView({ taskId }: { taskId: string }) {
     }
   };
   const debugEnabled = !!settings?.debug.enabled;
-  // Debug tab: present in regular tasks, complex chats and quick chats while capture is enabled.
-  const chatAllowedTab: TabId = chat
-    ? (tab === 'files' ? 'files' : (tab === 'debug' && debugEnabled ? 'debug' : 'chat'))
-    : (tab === 'debug' && !debugEnabled ? 'chat' : tab);
-  const effTab: TabId = quick
+  // Chat-like views (quick + complex) have no tabs, except Chat + Debug while capture is enabled.
+  const taskTab: TabId = tab === 'debug' && !debugEnabled ? 'chat' : tab;
+  const effTab: TabId = simpleChat
     ? (tab === 'debug' && debugEnabled ? 'debug' : 'chat')
-    : chatAllowedTab;
+    : taskTab;
 
   // splitRootPath: "other-project/src/a.js" with extra_dirs [other-project] → { root: 'other-project', path: 'src/a.js' }
   const splitRootPath = (path: string): { root: string; path: string } => {
@@ -329,13 +326,8 @@ export function TaskView({ taskId }: { taskId: string }) {
               {task.title}
             </button>
           )}
-          {!quick && (
+          {!simpleChat && (
             <div className="tv__meta">
-              {chat && (
-                <span className="tv__meta-chip" title="Complex chat — configured tools without task planning/review" data-testid="chat-kind-chip">
-                  <MessageSquare size={12} />Complex chat
-                </span>
-              )}
               <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
                 <Bot size={12} />{agent?.name || task.agent_id}
               </span>
@@ -417,7 +409,7 @@ export function TaskView({ taskId }: { taskId: string }) {
               </div>
             )}
           </div>}
-          {!quick && (
+          {fullTask && (
             <>
               <span className="tv__divider" />
               <button className="iconbtn" title="Reload context (new prompt epoch — re-reads memory, skills, AGENTS.md)" onClick={reloadContext} disabled={busy === 'reload'} data-testid="reload-context">
@@ -434,9 +426,9 @@ export function TaskView({ taskId }: { taskId: string }) {
         </div>
       </header>
 
-      {(!quick || debugEnabled) && (
+      {(!simpleChat || debugEnabled) && (
         <nav className="tv__tabs" role="tablist">
-          {!quick && (
+          {fullTask && (
             <>
               <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
                 <MessageSquare size={14} /><span>Chat</span>
@@ -465,7 +457,7 @@ export function TaskView({ taskId }: { taskId: string }) {
               )}
             </>
           )}
-          {quick && (
+          {simpleChat && (
             <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
               <MessageSquare size={14} /><span>Chat</span>
             </button>
@@ -481,7 +473,7 @@ export function TaskView({ taskId }: { taskId: string }) {
       <div className="tv__body">
         <Suspense fallback={<div className="tv__loading">Loading…</div>}>
           {effTab === 'chat' && <ChatTab task={task} detail={d} />}
-          {!quick && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
+          {fullTask && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
           {fullTask && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
           {fullTask && effTab === 'review' && <ReviewTab task={task} />}
           {fullTask && effTab === 'workflow' && <WorkflowTab task={task} />}

@@ -59,8 +59,8 @@ The GUI is responsive; below **860 px** width it switches to a phone layout:
   (CodeMirror is touch-friendly); use the Save button — `Ctrl+S` doesn't exist on a phone.
 - **Modals** (new task, settings forms, providers) fit the viewport and scroll internally.
 - **Quick chat** is the fastest way to use Salfa on a phone: Home → ⚡ Quick chat → type.
-  **Complex chat** opens the same dialog as a task (workspace folders required) for
-  project-aware chat with the tools from Settings → Chats; attachments work in every mode.
+  **Complex chat** opens immediately the same way (local server, no dialog), with the tools
+  from Settings → Chats and no workspace or task tabs; attachments work in every mode.
 
 ### Connecting a phone to your computer
 

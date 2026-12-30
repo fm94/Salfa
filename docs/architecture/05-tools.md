@@ -76,7 +76,19 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
   non-workflow built-ins). Workflow tools are never offered; the agent allowlist and
   `web.enabled` still apply. The runtime rejects a model call to a tool outside
   `settings.chat.tools` (`_handle_tool_call` / `_handle_parallel_reads`), so a stale epoch
-  cannot use a tool that was deselected.
+  cannot use a tool that was deselected. Complex chats have **no workspace**:
+  `Runtime.tool_context` sets `workdir = Path.home()` and `ToolContext.allow_any_path = True`
+  (relative paths resolve under the home folder, absolute and `~/…` paths are accepted
+  anywhere; `_allowed_roots` reports "and absolute paths anywhere"). `shell` starts in the
+  home folder; `grep`/`glob` without a path search the home folder; writes, edits and shell
+  commands still go through the approval policy. `Runtime._task_fs_root` supplies the same
+  base for custom tools and approval previews (`build_preview` skips workspace containment
+  for absolute chat paths). `workspace(task)` returns `[]` for quick and complex chats, which
+  makes task branches, PR links, `extra_dirs` updates and `@references` inapplicable.
+- **MCP/custom tools in complex chats** stay out of the schema list (same design as tasks):
+  they are invoked through the `salfa` CLI from the `shell` tool. The complex-chat prompt
+  calls this out, and the default tool selection includes `shell`; if the user clears `shell`
+  in Settings → Chats, MCP/custom tools are unreachable until it is re-enabled.
 - **Regular tasks** get the agent-filtered builtins + `WORKFLOW_TOOLS`; the complex-chat
   setting never narrows them.
 - **Agent filter**: `agent.tools` is `"all"` (default) or a list of names
@@ -87,10 +99,12 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
   (`build_epoch_payload` → `tools_spec_for(..., web_enabled=..., chat_tools=...)`) and on
   every request (`task_tools(task, agent, settings)` in `_step_once` /
   `estimate_prompt_tokens`), so the epoch's `tools_hash` matches the request. Toggling either
-  starts a different tool list — for an existing conversation press *Reload context* to
-  rebuild the epoch; until then a call is rejected by the runtime gate (`WEB_TOOL_NAMES`
-  check, complex-chat subset check, workflow tool kind checks). Without a `settings`
-  argument, `task_tools` includes the web tools and the default complex-chat selection.
+  starts a different tool list — for a regular task press *Reload context* to rebuild the
+  epoch; for a complex chat start a new chat (its chat-like header has no Reload button;
+  existing chats keep the list frozen in their epoch); until then a call is rejected by the
+  runtime gate (`WEB_TOOL_NAMES` check, complex-chat subset check, workflow tool kind
+  checks). Without a `settings` argument, `task_tools` includes the web tools and the
+  default complex-chat selection.
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).

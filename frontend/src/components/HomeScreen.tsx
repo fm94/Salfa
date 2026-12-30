@@ -16,11 +16,12 @@ function HomeRow({ task, agentName, unread }: { task: Task; agentName: string; u
   const openTask = useStore((s) => s.openTask);
   const quick = task.kind === 'quick';
   const chat = task.kind === 'chat';
+  const simple = quick || chat;
   const running = task.status === 'running';
   const waiting = task.status === 'awaiting_approval' || task.status === 'awaiting_input';
   const sub = [
-    quick ? '' : (agentName || task.agent_id),
-    quick ? '' : shortModel(task.model),
+    simple ? '' : (agentName || task.agent_id),
+    simple ? '' : shortModel(task.model),
     chat ? 'Complex chat' : null,
     running ? 'working…' : waiting ? 'needs you' : relativeTime(task.updated_at),
   ].filter(Boolean).join(' · ');
@@ -40,12 +41,13 @@ function HomeRow({ task, agentName, unread }: { task: Task; agentName: string; u
   );
 }
 
-export function HomeScreen({ onNewTask, onNewChat }: { onNewTask: () => void; onNewChat: () => void }) {
+export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
   const tasks = useStore((s) => s.tasks);
   const taskOrder = useStore((s) => s.taskOrder);
   const agents = useStore((s) => s.agents);
   const details = useStore((s) => s.details);
   const createQuickChat = useStore((s) => s.createQuickChat);
+  const createComplexChat = useStore((s) => s.createComplexChat);
   const openPage = useStore((s) => s.openPage);
   const toast = useStore((s) => s.toast);
   const [pagesOpen, setPagesOpen] = useState(false);
@@ -74,6 +76,17 @@ export function HomeScreen({ onNewTask, onNewChat }: { onNewTask: () => void; on
     }
   };
 
+  const startComplex = async () => {
+    setCreating(true);
+    try {
+      await createComplexChat();
+    } catch (err) {
+      toast('error', 'Could not start a complex chat', (err as Error).message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
   return (
     <div className="home" data-testid="home-list">
       <header className="home__head">
@@ -93,7 +106,7 @@ export function HomeScreen({ onNewTask, onNewChat }: { onNewTask: () => void; on
         <button type="button" className="home__action" onClick={startQuick} disabled={creating} data-testid="home-quick-chat">
           <Zap size={15} /><span>Quick chat</span>
         </button>
-        <button type="button" className="home__action" onClick={onNewChat} data-testid="home-complex-chat">
+        <button type="button" className="home__action" onClick={startComplex} disabled={creating} data-testid="home-complex-chat">
           <MessagesSquare size={15} /><span>Complex chat</span>
         </button>
       </div>

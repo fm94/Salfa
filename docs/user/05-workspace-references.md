@@ -135,5 +135,5 @@ truncated with an explicit marker). This is how you make an agent follow a repos
 - They are read at **prompt-epoch** time: edit `AGENTS.md`, then press **Reload context** on a
   running task (or simply start a new task) to pick it up.
 - Extra workspace folders do not contribute standards files — only the working directory tree.
-- Quick chats never load standards. Complex chats load standards, memory and skills like
-  tasks (no workflow instructions); tasks load everything.
+- Quick chats never load standards. Complex chats have no workspace either, so they load no
+  project standards (memory and skills still apply); tasks load everything.

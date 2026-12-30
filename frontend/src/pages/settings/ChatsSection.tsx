@@ -44,7 +44,7 @@ export function ChatsSection() {
     <>
       <SectionCard
         title="Tools for complex chats"
-        description="Complex chats sit between quick chats and tasks: they get a workspace and the tools you select here (read/write files, shell, web, memory…). Quick chats always use only web_search and web_extract. Regular tasks keep their agent's tool selection plus workflow planning. Changes apply to new complex chats and to existing ones after Reload context."
+        description="Complex chats are quick-chat-like conversations with no workspace and no tabs: they get the tools you select here (read/write files, shell, web, memory…). Quick chats always use only web_search and web_extract. Regular tasks keep their agent's tool selection plus workflow planning. MCP servers and custom tools are callable through the shell bridge (`salfa tool list` / `salfa tool schema` / `salfa tool call`) when shell is selected. Changes apply to new complex chats."
       >
         <div className="toolcfg__toolbar">
           <span className="toolcfg__count" data-testid="chat-tools-count">
@@ -101,7 +101,7 @@ export function ChatsSection() {
           </div>
           <div className="chatmodes__row">
             <b>Complex chat</b>
-            <span>A workspace folder (and extra dirs) with the tools chosen above — no task workflow plan, PR tracking or change review gate.</span>
+            <span>Like a quick chat — no workspace folders, no task tabs or plan. Uses the tools chosen above; file tools accept absolute paths or paths under your home folder, and MCP/custom tools go through the shell bridge.</span>
           </div>
           <div className="chatmodes__row">
             <b>Task</b>

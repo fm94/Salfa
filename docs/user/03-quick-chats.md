@@ -23,9 +23,9 @@ it on the local server and switches the default back to local.
 - On a phone: a quick chat is one tap away and doesn't touch a project.
 
 If a request turns out to need files, commands, memory or skills, start a **complex chat**
-(project workspace + tools you choose in Settings → Chats, no task plan) or a normal task
-instead — the quick-chat prompt tells the model to say so plainly when something needs a
-real project task.
+(a quick chat with more tools — the ones you choose in Settings → Chats, no workspace or
+task plan) or a normal task instead — the quick-chat prompt tells the model to say so plainly
+when something needs a real project task.
 
 ## Starting and using a quick chat
 
@@ -55,8 +55,9 @@ collapsed *Quick chats* section). A new conversation opens immediately:
 - Deleting a quick chat asks *Delete this quick chat?* (and says so on the button) — quick
   chats are never called “tasks” in that dialog.
 - The empty state explains the mode. Just type and press Enter (or the send button).
-- The composer has a **paperclip** button (also paste or drag files onto it) for up to 8
-  images/files per message; images render inline under your bubble and text-file contents are
+- The composer has a **paperclip** button whose menu offers **Insert image** (image picker)
+  and **Insert file** (any file); pasting or dropping files onto it also works, for up to 8
+  images/files per message. Images render inline under your bubble and text-file contents are
   inlined for the model. See [Complex chats, attachments & inline
   screenshots](14-complex-chats.md#attachments-quick-chats-complex-chats-and-tasks).
 - While a quick chat is working, the composer shows **Queue | Steer** exactly like a task; on a
@@ -103,5 +104,6 @@ verbatim are upgraded automatically on load.
 - The model is still auto-titled from your first message (unless you renamed it), and usage
   (tokens, cache, cost) is recorded for it like for any task.
 
-For project-aware chat with files/shell tools but without a task workflow plan, use a
-[complex chat](14-complex-chats.md); for a full tracked task use **New task**.
+For a quick-chat-like conversation with files/shell/MCP tools but no workspace or task
+workflow plan, use a [complex chat](14-complex-chats.md); for a full tracked task use
+**New task**.

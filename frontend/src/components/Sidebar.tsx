@@ -40,11 +40,13 @@ function taskStateTag(task: Task): { label: string; tone: string } | null {
   return null;
 }
 
-export function Sidebar({ onNewTask, onNewChat }: { onNewTask: () => void; onNewChat: () => void }) {
+export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const createQuickChat = useStore((s) => s.createQuickChat);
+  const createComplexChat = useStore((s) => s.createComplexChat);
   const [creatingQuick, setCreatingQuick] = useState(false);
+  const [creatingChat, setCreatingChat] = useState(false);
   const tasks = useStore((s) => s.tasks);
   const taskOrder = useStore((s) => s.taskOrder);
   const active = useStore((s) => s.active);
@@ -116,8 +118,13 @@ export function Sidebar({ onNewTask, onNewChat }: { onNewTask: () => void; onNew
         </button>
         <button
           className="quickchat-btn complexchat-btn" data-testid="complex-chat"
-          title="Complex chat — project-aware chat with the tools you select in Settings → Chats"
-          onClick={onNewChat}
+          title="Complex chat — like a quick chat, with the tools chosen in Settings → Chats (files, shell, web, MCP/custom tools via the shell bridge)"
+          disabled={creatingChat}
+          onClick={async () => {
+            setCreatingChat(true);
+            await createComplexChat(); // quick-chat-like: local server, no workspace, auto-titled from the first message
+            setCreatingChat(false);
+          }}
         >
           <MessagesSquare size={14} />
           <span>Complex chat</span>
@@ -256,7 +263,7 @@ export function Sidebar({ onNewTask, onNewChat }: { onNewTask: () => void; onNew
           confirmDelete.kind === 'quick'
             ? `“${confirmDelete.title}” and its conversation will be removed from Salfa. Nothing on disk is touched.`
             : confirmDelete.kind === 'chat'
-              ? `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`
+              ? `“${confirmDelete.title}” and its conversation plus attachments will be removed from Salfa. Nothing on disk is touched.`
               : `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`
         ) : ''}
         width={440}

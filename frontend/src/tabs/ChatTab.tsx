@@ -501,12 +501,12 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
           {empty && (
             <div className="chat-empty">
               <AssistantOrb />
-              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : complexChat ? 'Complex chat — tools, without a task plan' : 'Ready when you are'}</div>
+              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : complexChat ? 'Complex chat — a quick chat with more tools' : 'Ready when you are'}</div>
               <div className="chat-empty__sub">
                 {task.kind === 'quick' ? (
                   <>No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.</>
                 ) : complexChat ? (
-                  <>You are in <span className="mono">{task.workdir}</span>. This chat uses the tools selected in Settings → Chats (files, shell, web, memory…), but has no task workflow plan or review gate — pick or change tools there, then start a new chat or reload context.</>
+                  <>Like a quick chat, with no project workspace or task plan: it can use the tools selected in Settings → Chats — read and write files, run commands, search the web and call MCP/custom tools through the shell. File tools accept absolute paths or paths under your home folder; tool changes apply to new complex chats.</>
                 ) : (
                   <>You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.</>
                 )}
@@ -520,10 +520,10 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                   </>
                 ) : complexChat ? (
                   <>
-                    <span><Check size={12} /> Choose the available tools in Settings → Chats</span>
-                    <span><Check size={12} /> Type <span className="kbd">@</span> to reference files or functions like @src/app.ts#main</span>
-                    <span><Check size={12} /> Attach images/files; screenshots from tools appear inline</span>
-                    <span><Check size={12} /> No workflow plan or PR tracking — use a task for that</span>
+                    <span><Check size={12} /> Pick the tools in Settings → Chats (default: all built-in tools)</span>
+                    <span><Check size={12} /> Read/write files by absolute path or from your home folder — no workspace folder needed</span>
+                    <span><Check size={12} /> MCP servers &amp; custom tools via the shell bridge (<span className="mono">salfa tool list</span>)</span>
+                    <span><Check size={12} /> Attach images/files with the clip; screenshots from tools appear inline</span>
                   </>
                 ) : (
                   <>

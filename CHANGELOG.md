@@ -11,18 +11,22 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ### Added
 
-- **Complex chats** — a middle mode between quick chats and tasks: project workspace, files
-  tab, `@` references and the tools selected in **Settings → Chats** (default all 11
-  non-workflow built-ins; workflow tools are task-only). No workflow plan, PR links,
-  Changes/Review tabs or change gate. Sidebar/Home section **Complex chats**, header chip,
-  dialog **New complex chat**, delete wording, `kind="chat"` in the DB/API.
-- **Attachments in every chat mode** — paperclip / paste / drag-and-drop in the composer
-  (8 files, 25 MB each, 40 MB per message); images become native multimodal content parts
-  (OpenAI-compatible `image_url` data URLs, Anthropic base64 `image`, Responses
-  `input_image`; newest 3 replayed), text/PDF/Office files are extracted into an
-  `<attachments>` message block, other binaries get a path note. New `attachments` table,
-  `POST/DELETE /api/tasks/{id}/attachments`, authenticated inline `GET /api/attachments/{id}`,
-  per-task storage under `<home>/attachments/<task>/` (0600), cleanup on delete.
+- **Complex chats** — a quick-chat-like middle mode with more tools: created immediately
+  from the sidebar/home button (local server, no workspace dialog, no tabs) and using the
+  tools selected in **Settings → Chats** (default all 11 non-workflow built-ins; workflow
+  tools are task-only). File tools work without a workspace (shell cwd = home folder,
+  relative paths under home, absolute paths anywhere); MCP servers and custom tools are
+  called through the `salfa` CLI shell bridge. No workflow plan, PR links, tab bar or change
+  gate. Sidebar/Home section **Complex chats**, delete wording, `kind="chat"` in the DB/API.
+- **Attachments in every chat mode** — the composer paperclip opens a small menu with
+  **Insert image** (picker filtered to `image/*`) and **Insert file** (any file); paste and
+  drag-and-drop also work (8 files, 25 MB each, 40 MB per message); images become native
+  multimodal content parts (OpenAI-compatible `image_url` data URLs, Anthropic base64
+  `image`, Responses `input_image`; newest 3 replayed), text/PDF/Office files are extracted
+  into an `<attachments>` message block, other binaries get a path note. New `attachments`
+  table, `POST/DELETE /api/tasks/{id}/attachments`, authenticated inline
+  `GET /api/attachments/{id}`, per-task storage under `<home>/attachments/<task>/` (0600),
+  cleanup on delete.
 - **Inline images from the agent** — the operating rules teach `MEDIA:/absolute/path.png`
   in answers; runtime also harvests `MEDIA:` lines, local Markdown image links and tool-result
   `image_path`/`screenshot_path` values, copies them into attachment storage and records

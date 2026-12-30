@@ -1,9 +1,12 @@
-"""Complex chats (configured tools + workspace) and chat attachments / inline images."""
+"""Complex chats (configured tools, no workspace) and chat attachments / inline images."""
 
 from __future__ import annotations
 
 import base64
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -17,6 +20,7 @@ from salfa.providers.openai_compat import to_wire_messages
 from salfa.providers.responses import _convert_input
 from salfa.server.app import create_app
 from salfa.tool_sets import DEFAULT_CHAT_TOOLS
+from salfa.tools.executor import execute_builtin
 
 TOKEN = "test-token"
 H = {"x-salfa-token": TOKEN}
@@ -39,7 +43,7 @@ def b64(data: bytes) -> str:
 # --------------------------------------------------------------------------- complex chat mode
 
 
-async def test_chat_kind_settings_tools_and_workspace(home: Path, repo: Path):
+async def test_chat_kind_settings_tools_and_no_workspace(home: Path, repo: Path):
     rt = mock_runtime(home)
     assert rt.settings.chat.tools == list(DEFAULT_CHAT_TOOLS)
 
@@ -47,12 +51,19 @@ async def test_chat_kind_settings_tools_and_workspace(home: Path, repo: Path):
     rt.sm.patch({"chat": {"tools": ["read_file", "write_file", "workflow_plan", "bogus", "read_file", "web_search"]}})
     assert rt.settings.chat.tools == ["read_file", "write_file", "web_search"]
 
-    task = rt.create_task(kind="chat", workdir=str(repo))
-    assert task["kind"] == "chat" and task["workdir"] == str(repo.resolve())
+    # Complex chats are quick-chat-like: no workspace folders, even if an old client sends some.
+    task = rt.create_task(kind="chat", workdir=str(repo), extra_dirs=[str(repo)])
+    assert task["kind"] == "chat" and task["workdir"] == "" and task["extra_dirs"] == []
     assert task["baseline"] is None and task["title"] == "New chat"
     agent = rt.agent_for(task)
     names = [t["function"]["name"] for t in task_tools(task, agent, rt.settings)]
     assert names == ["read_file", "write_file", "web_search"]
+    # Its prompt is the complex-chat prompt: no workspace, no workflow plan, MCP CLI guidance present.
+    prompt = task["system_prompt"]
+    assert "complex-chat mode" in prompt and "no project workspace" in prompt
+    assert "MCP servers and custom tools" in prompt and "salfa tool list" in prompt
+    assert "Execution plan (Workflow tab)" not in prompt and "Project standards" not in prompt
+    assert "Default working directory" in prompt
 
     # web.enabled still gates the web tools in complex chats
     rt.sm.patch({"web": {"enabled": False}})
@@ -70,18 +81,72 @@ async def test_chat_kind_settings_tools_and_workspace(home: Path, repo: Path):
     nnames = [t["function"]["name"] for t in task_tools(normal, agent, rt.settings)]
     assert "workflow_plan" in nnames and "workflow_update" in nnames and "read_file" in nnames
 
-    # extra dirs are allowed on complex chats
+    # no workspace operations on complex chats
     extra = repo.parent / "extra"
     extra.mkdir()
-    updated = rt.update_task(task["id"], extra_dirs=[str(extra)])
-    assert updated and [e["path"] for e in updated["extra_dirs"]] == [str(extra.resolve())]
-    branches = rt.task_branches(updated)
-    assert len(branches["roots"]) == 2 and branches["roots"][0]["is_git"] is True
+    try:
+        rt.update_task(task["id"], extra_dirs=[str(extra)])
+        raise AssertionError("complex chat accepted extra_dirs")
+    except ValueError as exc:
+        assert "no workspace" in str(exc)
+    assert rt.workspace(task) == []
+    assert rt.task_branches(task)["roots"] == []
+    try:
+        rt.add_pr(task["id"], url="https://github.com/o/r/pull/1")
+        raise AssertionError("complex chat accepted a PR link")
+    except ValueError as exc:
+        assert "only tasks" in str(exc)
+
+
+async def test_complex_chat_file_tools_work_without_workspace(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    task = rt.create_task(kind="chat")
+    ctx = rt.tool_context(task)
+    assert ctx.workdir == Path.home() and ctx.allow_any_path is True
+    normal = rt.create_task(workdir=str(repo))
+    nctx = rt.tool_context(normal)
+    assert nctx.workdir == repo.resolve() and nctx.allow_any_path is False
+
+    # File tools accept absolute paths anywhere (even outside the home folder) in complex chats.
+    fd, raw_path = tempfile.mkstemp(prefix="salfa-complex-chat-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("outside-the-home-folder-content\n")
+        result = await execute_builtin(ctx, "read_file", {"path": raw_path})
+        assert result["ok"] and "outside-the-home-folder-content" in result["content"]
+        # A regular task still refuses paths outside its workspace.
+        denied = await execute_builtin(nctx, "read_file", {"path": raw_path})
+        assert denied["ok"] is False and "escapes the workspace" in denied["content"]
+        # Relative paths resolve against the home folder.
+        home_file = Path.home() / f".salfa-chat-relative-{os.getpid()}.txt"
+        home_file.write_text("relative-home-content\n", encoding="utf-8")
+        try:
+            rel = await execute_builtin(ctx, "read_file", {"path": home_file.name})
+            assert rel["ok"] and "relative-home-content" in rel["content"]
+        finally:
+            home_file.unlink(missing_ok=True)
+    finally:
+        Path(raw_path).unlink(missing_ok=True)
+
+    # write_file/shell work from the home folder and absolute paths, including outside home.
+    tmpdir = tempfile.mkdtemp(prefix="salfa-chat-write-")
+    target = Path(tmpdir) / "written-by-chat.txt"
+    try:
+        wrote = await execute_builtin(ctx, "write_file", {"path": str(target), "content": "chat-wrote-this-file\n"})
+        assert wrote["ok"] and target.read_text(encoding="utf-8") == "chat-wrote-this-file\n"
+        denied_write = await execute_builtin(nctx, "write_file", {"path": str(target), "content": "nope\n"})
+        assert denied_write["ok"] is False and "escapes the workspace" in denied_write["content"]
+        preview = rt.build_preview(task, "write_file", {"path": str(target), "content": "chat-wrote-this-file\n"})
+        assert preview.get("kind") in ("diff", "summary") and "escapes the workspace" not in str(preview.get("note", ""))
+        ran = await execute_builtin(ctx, "shell", {"command": "echo chat-shell-ok", "workdir": tmpdir})
+        assert ran["ok"] and "chat-shell-ok" in ran["content"]
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 async def test_complex_chat_configured_tool_enforced_and_no_workflow(home: Path, repo: Path):
     rt = mock_runtime(home, chat={"tools": ["read_file", "web_search"]})
-    task = rt.create_task(kind="chat", workdir=str(repo), title="Tool-limited chat")
+    task = rt.create_task(kind="chat", title="Tool-limited chat")
     # mock:shell asks the model to call shell, which is not configured for complex chats.
     await rt.send_message(task["id"], "mock:shell echo hi")
     settled = await wait_idle(rt, task["id"])
@@ -89,9 +154,23 @@ async def test_complex_chat_configured_tool_enforced_and_no_workflow(home: Path,
     tool_msgs = [m for m in rt.db.list_messages(task["id"]) if m["role"] == "tool"]
     assert tool_msgs and tool_msgs[0]["meta"].get("ok") is False
     assert "not enabled for complex chats" in tool_msgs[0]["content"]
+    # An enabled file tool (read_file) works on an absolute path with no workspace.
+    fd, raw_path = tempfile.mkstemp(prefix="salfa-chat-read-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("chat-read-file-token-42\n")
+        await rt.send_message(task["id"], f"mock:reads {raw_path}")
+        settled = await wait_idle(rt, task["id"])
+        assert settled["status"] != "error"
+        msgs = rt.db.list_messages(task["id"])
+        ok_tool = next(m for m in msgs if m["role"] == "tool" and m["tool_name"] == "read_file")
+        assert ok_tool["meta"].get("ok") is True and "chat-read-file-token-42" in ok_tool["content"]
+        assert any(m["role"] == "assistant" and "Done — read_file" in (m["content"] or "") for m in msgs)
+    finally:
+        Path(raw_path).unlink(missing_ok=True)
 
     # workflow tools are never offered / accepted in complex chats
-    chat2 = rt.create_task(kind="chat", workdir=str(repo), title="Plan-free chat")
+    chat2 = rt.create_task(kind="chat", title="Plan-free chat")
     await rt.send_message(chat2["id"], "mock:wfplan Goal :: Step one")
     await wait_idle(rt, chat2["id"])
     wf_tool = next(m for m in rt.db.list_messages(chat2["id"]) if m["role"] == "tool" and m["tool_name"] == "workflow_plan")
@@ -99,19 +178,39 @@ async def test_complex_chat_configured_tool_enforced_and_no_workflow(home: Path,
     assert (rt.db.get_task(chat2["id"]) or {}).get("workflow") is None
 
 
+async def test_complex_chat_legacy_rows_are_normalized(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    task = rt.create_task(kind="chat")
+    # Simulate a complex chat created by the earlier workspace-based build.
+    rt.db.update_task(
+        task["id"], workdir=str(repo), extra_dirs=[{"name": "repo", "path": str(repo)}],
+        system_prompt="You are Salfa, an agentic assistant working directly inside a project.",
+    )
+    rt._normalize_legacy_chat_tasks()
+    fixed = rt.db.get_task(task["id"]) or {}
+    assert fixed["workdir"] == "" and fixed["extra_dirs"] == [] and fixed["baseline"] is None
+    assert "complex-chat mode" in fixed["system_prompt"]
+    assert rt.workspace(fixed) == []
+
+
 async def test_complex_chat_http_create_and_settings_roundtrip(home: Path, repo: Path):
     rt = mock_runtime(home)
     async with make_client(rt) as c:
-        r = await c.post("/api/tasks", headers=H, json={"kind": "chat", "workdir": str(repo)})
+        # complex chats need no workspace: ready immediately, like quick chats
+        r = await c.post("/api/tasks", headers=H, json={"kind": "chat"})
         assert r.status_code == 200, r.text
         task = r.json()["task"]
-        assert task["kind"] == "chat" and "system_prompt" not in task
+        assert task["kind"] == "chat" and task["workdir"] == "" and task.get("baseline") is None
+        assert "system_prompt" not in task
+        # a workdir from an older client is ignored rather than stored
+        r = await c.post("/api/tasks", headers=H, json={"kind": "chat", "workdir": str(repo)})
+        assert r.status_code == 200 and r.json()["task"]["workdir"] == ""
+        # regular tasks still require a workspace
+        r = await c.post("/api/tasks", headers=H, json={})
+        assert r.status_code == 400
         r = await c.patch("/api/settings", headers=H, json={"chat": {"tools": ["shell", "read_file", "workflow_plan"]}})
         assert r.status_code == 200
         assert r.json()["chat"]["tools"] == ["shell", "read_file"]
-        # complex chat without a workspace is rejected
-        r = await c.post("/api/tasks", headers=H, json={"kind": "chat"})
-        assert r.status_code == 400
 
 
 # --------------------------------------------------------------------------- attachments: upload / serve
@@ -224,8 +323,9 @@ async def test_attachments_in_quick_complex_and_task_messages(home: Path, repo: 
         resp_user = next(m for m in resp if m.get("role") == "user")
         assert resp_user["content"][1]["type"] == "input_image"
 
-        # complex chat: text file attachment
-        chat = (await c.post("/api/tasks", headers=H, json={"kind": "chat", "workdir": str(repo)})).json()["task"]
+        # complex chat: text file attachment (no workspace)
+        chat = (await c.post("/api/tasks", headers=H, json={"kind": "chat"})).json()["task"]
+        assert chat["workdir"] == ""
         cid = chat["id"]
         c_file = (await c.post(
             f"/api/tasks/{cid}/attachments", headers=H,

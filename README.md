@@ -24,11 +24,11 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Files, search & quick open** — tabbed CodeMirror editor, project-wide search (`Ctrl+Shift+F`), fuzzy quick open (`Ctrl+Shift+P`), workspace folders and `@file#symbol` references.
 - **Task states, PRs & workspace branches** — mark tasks Active / Done / Abandoned with distinct sidebar icons and colours; attach PR links per workspace repository; see the current branch of every workspace folder (with GitHub link and dirty count) in the status-bar dropdown.
 - **Live workflow plan & statistics** — the agent plans each task with `workflow_plan`, updates steps as it executes (green when done), adds later steps with an *Added later* badge, and the Workflow tab shows the full timeline; Settings → Statistics aggregates tokens, cache rate, cost, models, purposes and task/learning counts per period.
-- **Three modes — quick chats, complex chats, tasks** — quick chats stay context-free with only web search/extraction; **complex chats** add a project workspace and the tools you pick in **Settings → Chats** (read/write files, shell, grep/glob, memory, skills, web — default all 11, no workflow tools) without task planning or review; tasks keep the full workflow + change-review + PR machinery.
-- **Image, file & screenshot support in chat** — attach images and text/PDF/Office files with the composer clip (or paste/drop) in quick chats, complex chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript.
+- **Three modes — quick chats, complex chats, tasks** — quick chats stay context-free with only web search/extraction; **complex chats** are quick-chat-like (no workspace, no tabs, no dialog — just like a quick chat) but use the tools you pick in **Settings → Chats** (read/write files, shell, grep/glob, memory, skills, web — default all 11, no workflow tools; file tools take absolute paths or your home folder, and MCP/custom tools run through the shell bridge) without task planning or review; tasks keep the full workflow + change-review + PR machinery.
+- **Image, file & screenshot support in chat** — the composer paperclip opens *Insert image* / *Insert file* (paste/drop also work) in quick chats, complex chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript.
 - **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
 - **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
-- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
+- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick and complex chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
 
@@ -95,7 +95,7 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 281 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 283 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
 cd e2e && npx playwright test                         # 46 Playwright specs, isolated backend + git fixture

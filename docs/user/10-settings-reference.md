@@ -42,8 +42,10 @@ chat tools**.
 
 - Unknown names, workflow tools and duplicates are dropped when saving/loading.
 - Each chat's agent allowlist and **Web access** (`web.enabled`) still filter the selection.
-- Changes affect **new** complex chats immediately; existing complex chats pick them up after
-  **Reload context** (a tool call outside the selection is refused until then).
+- MCP servers and custom tools are not separate entries: they run through the `shell` bridge
+  (`salfa tool list` / `schema` / `call`), so keep `shell` selected if you want them.
+- Changes affect **new** complex chats immediately; existing complex chats keep the tool
+  list frozen in their prompt epoch (a tool call outside the saved selection is refused).
 - Quick chats always use only `web_search` / `web_extract`; regular tasks keep their agent
   tools plus workflow tools, regardless of this setting.
 - The page also summarizes the three modes (quick / complex / task). See [Complex chats,

@@ -179,9 +179,9 @@ GUI — on the desktop app and localhost it signs in automatically) is always pr
 3. **New task** has a **Server** field: pick any server there and its agents, providers,
    models, recent folders and *Browse…* directory picker are loaded from that machine.
    Starting the task switches the default server to it and opens the task.
-4. **Quick chats always use the local server** — there is no server picker for them; starting
-   one while a remote server is active creates the quick chat locally and switches back.
-   Complex chats use the server picker in the **New complex chat** dialog like tasks.
+4. **Quick chats and complex chats always use the local server** — there is no server
+   picker for them; starting one while a remote server is active creates the conversation
+   locally and switches back (file tools and MCP servers are those of the local machine).
 
 Remote server profiles (including their tokens) are persisted by the local backend in
 `~/.salfa/servers.json` (`0600`) and cached in the browser's localStorage. That keeps them

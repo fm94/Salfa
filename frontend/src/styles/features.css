@@ -629,8 +629,15 @@
 
 /* ---------------------------------------------- chat attachments */
 .composer__file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.composer__attach-wrap { position: relative; display: inline-flex; flex: none; }
 .composer__attach { width: 28px; height: 28px; flex: none; color: var(--text-2); }
 .composer__attach:hover { color: var(--text); background: var(--panel-3); }
+.composer__attach-menu {
+  position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 6px);
+  min-width: 176px; padding: 5px; z-index: 60;
+}
+.composer__attach-menu .menu__item { white-space: nowrap; gap: 8px; padding: 7px 9px; }
+.composer__attach-menu .menu__item svg { color: var(--text-2); }
 .composer__drafts {
   display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 9px; margin-bottom: 4px;
   border-bottom: 1px dashed var(--border);

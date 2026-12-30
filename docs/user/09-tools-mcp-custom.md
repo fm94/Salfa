@@ -63,7 +63,11 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
 > every built-in except the two workflow tools (`shell`, `read_file`, `write_file`,
 > `edit_file`, `grep`, `glob`, `ask_user`, `memory`, `skill_view`, `web_search`,
 > `web_extract`); still filtered by the agent allowlist and Web access, never workflow tools.
-> **Tasks** get their agent-filtered built-ins plus `workflow_plan` and `workflow_update`.
+> Complex chats have **no workspace**: file tools resolve relative paths against your home
+> folder and accept absolute paths (or `~/…`) anywhere; shell starts in your home folder;
+> MCP/custom tools are called through the `shell` bridge (`salfa tool list` / `schema` /
+> `call`). **Tasks** get their agent-filtered built-ins plus `workflow_plan` and
+> `workflow_update`.
 > A call to a tool outside the conversation's tool set is rejected with an explanatory
 > result even if it appears in an old epoch. See [Complex
 > chats](14-complex-chats.md#choosing-the-tools-for-complex-chats).

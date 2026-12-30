@@ -8,9 +8,9 @@ does — messages, tool calls, approvals, questions, file changes — belongs to
 Tasks run **in parallel**: each one has its own background worker, so you can start task B
 while task A is still thinking.
 
-The sidebar lists conversations in three groups: **Tasks**, **Complex chats** (project-aware
-chat with configurable tools — see [Complex chats](14-complex-chats.md)) and **Quick chats**
-(see [Quick chats](03-quick-chats.md)). Each entry shows the title, a state icon and tag, and
+The sidebar lists conversations in three groups: **Tasks**, **Complex chats** (quick-chat-like
+conversations with configurable tools — see [Complex chats](14-complex-chats.md)) and **Quick
+chats** (see [Quick chats](03-quick-chats.md)). Each entry shows the title, a state icon and tag, and
 the agent/model/time meta. Runtime status and your own task lifecycle are both visible:
 
 - **Running** — animated spinner + a *Running* tag and a coloured left edge;
@@ -91,16 +91,18 @@ chats have no PR button (use a task for PR tracking).
 
 Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**, and —
 while debug capture is enabled in Settings — **Debug** (see
-[Debugging](13-debugging.md)). Quick chats only have Chat. Complex chats have **Chat**,
-**Files** and **Debug** (when capture is on) — no Changes, Review or Workflow. The selected
-tab (and the open file / search state) is remembered per task for the session.
+[Debugging](13-debugging.md)). Quick chats and complex chats have no tabs at all, except
+**Chat** + **Debug** while debug capture is on; Files, Changes, Review and Workflow are
+task-only. The selected tab (and the open file / search state) is remembered per task for
+the session.
 
 **Workflow** shows the agent's live plan for this task — planned steps, which step is in
 progress, completed steps turning green, steps added later when the agent changed course, and
 the full timeline. See [Workflows](06-workflows.md).
 
 **Attachments & inline images:** every composer (quick chat, complex chat, task) has a
-paperclip button next to Queue/Steer — or paste/drop files onto it — for up to 8 images/files
+paperclip button next to Queue/Steer; clicking it opens a small menu with **Insert image**
+and **Insert file** (you can also paste/drop files onto the composer) for up to 8 images/files
 per message. Images render under your bubble and go to the model as native multimodal parts;
 text/PDF/Office files are inlined for the model and shown as download chips. The agent can
 show an image or screenshot inline by writing a `MEDIA:/absolute/path.png` line, and local
