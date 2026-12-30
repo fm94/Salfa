@@ -17,7 +17,13 @@ import { DiffView, statusLetter } from '../components/DiffView';
 import { Button, EmptyState, InlineError, Segmented } from '../components/ui';
 
 interface Entry { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }
-interface FileData { path: string; content: string; size: number; binary: boolean; truncated: boolean }
+interface FileData { path: string; content: string; size: number; mime?: string; binary: boolean; truncated: boolean }
+
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i;
+function isImageFile(file: FileData | null): boolean {
+  if (!file) return false;
+  return String(file.mime || '').toLowerCase().startsWith('image/') || IMAGE_EXT.test(file.path);
+}
 
 export interface FilesIntent { kind: 'search' | 'find'; nonce: number }
 
@@ -89,6 +95,9 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const [diskChanged, setDiskChanged] = useState<Record<string, boolean>>({});
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState('');
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageLoading, setImageLoading] = useState(false);
+  const [imageError, setImageError] = useState('');
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -231,6 +240,36 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id, filePath, activeRoot, reloadTick]);
+
+  // binary images get a real inline preview (authenticated raw fetch → object URL)
+  const activeIsImage = isImageFile(file);
+  const fileMime = file?.mime || '';
+  const fileSize = file?.size || 0;
+  const fileBinary = !!file?.binary;
+  useEffect(() => {
+    setImageUrl(null);
+    setImageError('');
+    if (!filePath || !file || !fileBinary || !activeIsImage || fileMode === 'diff') {
+      setImageLoading(false);
+      return;
+    }
+    let cancelled = false;
+    let url: string | null = null;
+    setImageLoading(true);
+    api.fileBlob(task.id, filePath, activeRoot)
+      .then((blob) => {
+        if (cancelled) return;
+        url = URL.createObjectURL(blob);
+        setImageUrl(url);
+      })
+      .catch((err) => { if (!cancelled) setImageError(parseErrorText(err)); })
+      .finally(() => { if (!cancelled) setImageLoading(false); });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id, filePath, activeRoot, reloadTick, fileMode, fileBinary, activeIsImage, fileMime, fileSize]);
 
   // a pending "open at line" targets its own file only
   useEffect(() => {
@@ -735,6 +774,20 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
                   </div>
                 ) : fileMode === 'diff' && !diffFile ? (
                   <EmptyState icon={GitCompareArrows} title="No pending changes for this file" hint="Every hunk has been reviewed. Switch to Code to read or edit the current version." action={<Button size="sm" onClick={() => setActiveMode('code')}>Show code</Button>} />
+                ) : file.binary && activeIsImage ? (
+                  <div className="files__image" data-testid="file-image-preview">
+                    {imageLoading && <div className="tree-loading"><Loader2 size={18} className="spin" /></div>}
+                    {imageError && <InlineError>{imageError}</InlineError>}
+                    {imageUrl && (
+                      <img
+                        src={imageUrl}
+                        alt={file.path}
+                        title={`${file.path} — click to open in a new tab`}
+                        onClick={() => window.open(imageUrl, '_blank', 'noopener,noreferrer')}
+                        data-testid="file-image"
+                      />
+                    )}
+                  </div>
                 ) : file.binary ? (
                   <EmptyState icon={FileIcon} title="Binary file" hint={`${file.size.toLocaleString()} bytes — preview is not available for binary content.`} />
                 ) : (

@@ -1,0 +1,151 @@
+"""Backend support for UI conveniences: folder creation, raw image previews, terminal sessions."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from conftest import mock_runtime
+from salfa.server.app import create_app
+from salfa.server.terminal import TerminalSession
+
+TOKEN = "test-token"
+H = {"x-salfa-token": TOKEN}
+
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+)
+
+
+def make_client(rt) -> httpx.AsyncClient:
+    app = create_app(rt, dist_dir=None)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver")
+
+
+async def test_fs_mkdir_creates_folder(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    parent = repo / "projects"
+    parent.mkdir()
+    async with make_client(rt) as c:
+        r = await c.post("/api/fs/mkdir", headers=H, json={"parent": str(parent), "name": "new-project"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        created = parent / "new-project"
+        assert body["path"] == str(created.resolve()) and body["name"] == "new-project"
+        assert created.is_dir()
+        # the browser lists the freshly created folder
+        r = await c.get("/api/fs/browse", headers=H, params={"path": str(parent)})
+        assert "new-project" in [d["name"] for d in r.json()["dirs"]]
+
+        # existing folder refused
+        r = await c.post("/api/fs/mkdir", headers=H, json={"parent": str(parent), "name": "new-project"})
+        assert r.status_code == 400 and "already exists" in r.json()["detail"]
+        # path separators / dot names / empty names refused
+        for bad in ["", "  ", ".", "..", "a/b", "a\\b"]:
+            r = await c.post("/api/fs/mkdir", headers=H, json={"parent": str(parent), "name": bad})
+            assert r.status_code == 400, bad
+        # missing parent refused
+        r = await c.post("/api/fs/mkdir", headers=H, json={"parent": str(repo / "nope"), "name": "x"})
+        assert r.status_code == 400
+        # auth required
+        assert (await c.post("/api/fs/mkdir", json={"parent": str(parent), "name": "y"})).status_code == 401
+
+
+async def test_file_raw_image_preview_and_mime(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    (repo / "pixel.png").write_bytes(PNG_1X1)
+    async with make_client(rt) as c:
+        tid = (await c.post("/api/tasks", headers=H, json={"workdir": str(repo)})).json()["task"]["id"]
+        # metadata reports binary + image mime (Files tab chooses the preview from this)
+        r = await c.get(f"/api/tasks/{tid}/file", headers=H, params={"path": "pixel.png"})
+        assert r.status_code == 200, r.text
+        meta = r.json()
+        assert meta["binary"] is True and meta["mime"] == "image/png" and meta["content"] == ""
+        # raw bytes served with image content type, inline and uncached
+        r = await c.get(f"/api/tasks/{tid}/file-raw", headers=H, params={"path": "pixel.png"})
+        assert r.status_code == 200 and r.content == PNG_1X1
+        assert r.headers["content-type"].startswith("image/png")
+        assert "inline" in r.headers.get("content-disposition", "")
+        assert "no-store" in r.headers.get("cache-control", "")
+        # raw endpoint stays inside the workspace and requires auth
+        assert (await c.get(f"/api/tasks/{tid}/file-raw", headers=H, params={"path": "../etc/passwd"})).status_code == 400
+        assert (await c.get(f"/api/tasks/{tid}/file-raw", headers=H, params={"path": "missing.png"})).status_code == 400
+        assert (await c.get(f"/api/tasks/{tid}/file-raw", params={"path": "pixel.png"})).status_code == 401
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="PTY terminal test runs on POSIX only")
+async def test_terminal_session_runs_in_task_directory(repo: Path):
+    session = TerminalSession(repo)
+    session.start()
+    try:
+        session.resize(120, 40)
+        session.write("test -f README.md && echo TERMINAL_README_OK\r")
+        text = ""
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and "TERMINAL_README_OK" not in text:
+            try:
+                chunk = await asyncio.wait_for(session.read(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+            if chunk is None:
+                break
+            text += chunk.decode("utf-8", "replace")
+        assert "TERMINAL_README_OK" in text, text
+        session.write("echo TERMINAL_ECHO_42\r")
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and "TERMINAL_ECHO_42" not in text:
+            try:
+                chunk = await asyncio.wait_for(session.read(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+            if chunk is None:
+                break
+            text += chunk.decode("utf-8", "replace")
+        assert "TERMINAL_ECHO_42" in text, text
+        assert session.exit_code() is None
+    finally:
+        session.close()
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="PTY terminal test runs on POSIX only")
+def test_terminal_websocket_auth_and_echo(home: Path, repo: Path):
+    from starlette.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    rt = mock_runtime(home, update={"enabled": False, "auto_check": False})
+    task = rt.create_task(workdir=str(repo), title="Terminal E2E")
+    app = create_app(rt, dist_dir=None)
+    with TestClient(app) as tc:
+        # wrong token is rejected before the shell starts
+        with pytest.raises(WebSocketDisconnect):
+            with tc.websocket_connect(f"/api/tasks/{task['id']}/terminal/ws", subprotocols=["salfa", "wrong"]) as ws:
+                ws.receive_json()
+        # non-task conversations have no terminal
+        with pytest.raises(WebSocketDisconnect):
+            with tc.websocket_connect("/api/tasks/nope/terminal/ws", subprotocols=["salfa", TOKEN]) as ws:
+                ws.receive_json()
+        with tc.websocket_connect(f"/api/tasks/{task['id']}/terminal/ws", subprotocols=["salfa", TOKEN]) as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready" and Path(ready["cwd"]) == repo.resolve() and ready["shell"]
+            ws.send_json({"type": "input", "data": "echo WS_TERMINAL_OK\r"})
+            text = ""
+            for _ in range(80):
+                msg = ws.receive_json()
+                if msg.get("type") == "output":
+                    text += str(msg.get("data") or "")
+                if "WS_TERMINAL_OK" in text:
+                    break
+            assert "WS_TERMINAL_OK" in text, text
+        # closing the socket terminates the shell session cleanly (server keeps running)
+        async def _still_ok() -> bool:
+            async with make_client(rt) as c:
+                r = await c.get("/api/health")
+                return r.status_code == 200
+
+        assert asyncio.run(_still_ok())

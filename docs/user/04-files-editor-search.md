@@ -50,8 +50,9 @@ Opening a text file shows it in a CodeMirror editor with VS Code-like colours:
 - If the file changed on disk since you opened it (the agent or another tool wrote it), a
   banner warns you; reload to see the new content before saving over it.
 - Markdown files open in a rendered preview by default; switch to code mode to edit them.
-- Binary files and files larger than ~2 MB are shown read-only (or refused) — edit them with
-  other tools.
+- **Image files** (PNG, JPEG, GIF, WebP, BMP, AVIF, SVG, ICO) show an inline preview instead
+  of a binary placeholder — click the image to open it in a new tab. Other binary files and
+  files larger than ~2 MB are shown read-only (or refused) — edit them with other tools.
 - Saving writes directly to the working directory (and the next tool call or change scan sees
   it). Editing in the GUI is not tracked by the approval system — you are the user.
 

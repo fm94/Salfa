@@ -69,6 +69,43 @@ test('connects and shows the landing screen on a fresh install', async ({ page }
   await expect(page.getByTestId('landing')).toHaveCount(0);
 });
 
+test('task terminal: collapsible right-side shell opens in the task directory', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E terminal');
+  // collapsed by default: a small rail on the right, no pane yet
+  await expect(page.getByTestId('terminal-rail')).toBeVisible();
+  await expect(page.getByTestId('terminal-pane')).toHaveCount(0);
+  await page.getByTestId('terminal-open').click();
+  await expect(page.getByTestId('terminal-pane')).toBeVisible();
+  const input = page.getByTestId('terminal-input');
+  await expect(input).toBeEnabled({ timeout: 10_000 });
+  // the shell starts in the task's main workspace directory
+  await input.fill('echo "PWD:$PWD"');
+  await input.press('Enter');
+  const output = page.getByTestId('terminal-output');
+  await expect(output).toContainText(`PWD:${REPO}`, { timeout: 10_000 });
+  await input.fill('echo TERM_E2E_OK');
+  await input.press('Enter');
+  await expect(output).toContainText('TERM_E2E_OK', { timeout: 10_000 });
+
+  // collapsing hides the pane but keeps the session alive; reopening restores the output
+  await page.getByTestId('terminal-collapse').click();
+  await expect(page.getByTestId('terminal-pane')).toHaveCount(0);
+  await expect(page.getByTestId('terminal-rail')).toBeVisible();
+  await page.getByTestId('terminal-open').click();
+  await expect(page.getByTestId('terminal-pane')).toBeVisible();
+  await expect(page.getByTestId('terminal-output')).toContainText('TERM_E2E_OK');
+
+  // clear and restart start a fresh shell in the same directory
+  await page.getByTestId('terminal-clear').click();
+  await expect(page.getByTestId('terminal-output')).not.toContainText('TERM_E2E_OK');
+  await page.getByTestId('terminal-restart').click();
+  await expect(input).toBeEnabled({ timeout: 10_000 });
+  await input.fill('echo RESTARTED_OK');
+  await input.press('Enter');
+  await expect(page.getByTestId('terminal-output')).toContainText('RESTARTED_OK', { timeout: 10_000 });
+});
+
 test('approval → file edit → hunk reject and accept', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E review flow');
@@ -218,6 +255,27 @@ test('files tab: directory tree and syntax-highlighted preview', async ({ page }
   await expect(page.locator('.files__view-head')).toContainText('JavaScript');
   // CodeMirror wraps tokens in styled spans when a language is active
   await expect.poll(() => page.locator('.cm-content .cm-line span').count()).toBeGreaterThan(3);
+});
+
+test('files tab: image files preview inline instead of a binary placeholder', async ({ page }) => {
+  const pngPath = path.join(REPO, 'e2e-pixel.png');
+  fs.writeFileSync(pngPath, PNG_1X1);
+  try {
+    await boot(page);
+    await createTask(page, 'E2E files image');
+    await page.getByTestId('tab-files').click();
+    const row = page.locator('[data-testid="tree-file"][data-path="e2e-pixel.png"]');
+    await expect(row).toBeVisible();
+    await row.click();
+    await expect(page.getByTestId('file-image-preview')).toBeVisible();
+    const img = page.getByTestId('file-image');
+    await expect(img).toBeVisible();
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+    await expect(img).toHaveAttribute('src', /^blob:/);
+    await expect(page.getByTestId('files-tab')).not.toContainText('Binary file');
+  } finally {
+    fs.rmSync(pngPath, { force: true });
+  }
 });
 
 test('review tab: branch compare, stash and commit diffs', async ({ page }) => {
@@ -727,6 +785,55 @@ test('multi-root workspace: extra folder, root switcher and cross-root search', 
   await expect(page.locator('.cm-activeLine')).toContainText('cross-root needle');
 });
 
+test('new task: create a folder from the Browse… picker and select it', async ({ page }) => {
+  const parent = path.join(E2E_DIR, 'e2e-browse-parent');
+  fs.rmSync(parent, { recursive: true, force: true });
+  fs.mkdirSync(parent, { recursive: true });
+  try {
+    await boot(page);
+    await page.getByTestId('new-task').click();
+    await page.getByTestId('browse-workspace-folder').click();
+    const pathInput = page.getByTestId('dir-path-input');
+    await expect(pathInput).toBeVisible();
+    await pathInput.fill(parent);
+    await page.getByTestId('dir-go').click();
+    await expect(page.getByTestId('dir-current')).toContainText('e2e-browse-parent');
+
+    await page.getByTestId('dir-new-folder').click();
+    const nameInput = page.getByTestId('dir-new-folder-input');
+    await expect(nameInput).toBeVisible();
+    await expect(nameInput).toHaveValue('New folder');
+    await expect(nameInput).toBeFocused();
+    await nameInput.fill('created-here');
+    await nameInput.press('Enter');
+    await expect(page.getByTestId('dir-new-folder-input')).toHaveCount(0);
+    expect(fs.statSync(path.join(parent, 'created-here')).isDirectory()).toBe(true);
+    // entering the new folder and selecting it adds it to the workspace
+    await expect(page.getByTestId('dir-current')).toContainText('created-here');
+    await page.getByTestId('dir-select').click();
+    await expect(page.getByTestId('workspace-folder-chip')).toHaveCount(1);
+    await expect(page.getByTestId('workspace-folders')).toContainText('created-here');
+
+    // Escape cancels the inline editor without creating anything
+    await page.getByTestId('browse-workspace-folder').click();
+    await page.getByTestId('dir-path-input').fill(parent);
+    await page.getByTestId('dir-go').click();
+    await page.getByTestId('dir-new-folder').click();
+    await page.getByTestId('dir-new-folder-input').fill('never-created');
+    await page.getByTestId('dir-new-folder-input').press('Escape');
+    await expect(page.getByTestId('dir-new-folder-input')).toHaveCount(0);
+    expect(fs.existsSync(path.join(parent, 'never-created'))).toBe(false);
+    // a duplicate name shows an inline error instead of creating anything
+    await page.getByTestId('dir-new-folder').click();
+    await page.getByTestId('dir-new-folder-input').fill('created-here');
+    await page.getByTestId('dir-new-folder-ok').click();
+    await expect(page.getByTestId('dir-new-folder-error')).toContainText('already exists');
+    await page.getByTestId('dir-new-folder-cancel').click();
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test('@ mentions reference files and symbols like Copilot', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E mentions');
@@ -768,6 +875,13 @@ test('workflow tab: agent plans the task, steps turn green, added steps and full
   await expect(page.locator('.chat__inner')).toContainText('Workflow plan created');
   await page.getByTestId('tab-workflow').click();
   await expect(wf).toHaveAttribute('data-has-plan', '1');
+  await expect(page.getByTestId('wf-tabs')).toBeVisible();
+  await expect(page.getByTestId('wf-tab-plan')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('wf-tab-compare')).toContainText('Planned vs executed');
+  await expect(page.getByTestId('wf-tab-timeline')).toContainText('Timeline');
+  // only the selected workflow tab's content is rendered
+  await expect(page.getByTestId('wf-breakdown-panel')).toHaveCount(0);
+  await expect(page.getByTestId('wf-timeline-panel')).toHaveCount(0);
   await expect(page.getByTestId('wf-goal')).toHaveText('Build the feature');
   const steps = page.getByTestId('wf-step');
   await expect(steps).toHaveCount(3);
@@ -800,10 +914,21 @@ test('workflow tab: agent plans the task, steps turn green, added steps and full
   await expect(added).toHaveCount(1);
   await expect(added).toContainText('Fix flaky test');
   await expect(added).toContainText('Added later');
+  // planned vs executed lives in its own tab
+  await page.getByTestId('wf-tab-compare').click();
+  await expect(page.getByTestId('wf-tab-compare')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('wf-diagram')).toHaveCount(0);
+  await expect(page.getByTestId('wf-breakdown')).toBeVisible();
   await expect(page.getByTestId('wf-added-step')).toHaveCount(1);
   await expect(page.getByTestId('wf-planned-step')).toHaveCount(3);
-  await expect(page.getByTestId('wf-timeline')).toContainText('Step added');
   await expect(page.getByTestId('wf-breakdown')).toContainText('Added while executing (1)');
+  // timeline lives in the third tab
+  await page.getByTestId('wf-tab-timeline').click();
+  await expect(page.getByTestId('wf-timeline')).toContainText('Step added');
+  await expect(page.getByTestId('wf-breakdown-panel')).toHaveCount(0);
+  await expect(page.getByTestId('wf-timeline-panel')).toBeVisible();
+  await page.getByTestId('wf-tab-plan').click();
+  await expect(page.getByTestId('wf-diagram')).toBeVisible();
 
   // complete the rest: the final workflow records planned, added, skipped and the timeline
   await page.getByTestId('tab-chat').click();
@@ -825,10 +950,13 @@ test('workflow tab: agent plans the task, steps turn green, added steps and full
   await expect(page.getByTestId('wf-progress')).toContainText('3/4');
   await expect(page.getByTestId('workflow-badge')).toHaveText('3/4');
   await expect(page.locator('.wf__stats')).toContainText('Workflow complete');
+  await page.getByTestId('wf-tab-compare').click();
   await expect(page.getByTestId('wf-breakdown')).toContainText('Completed');
+  await page.getByTestId('wf-tab-timeline').click();
   await expect(page.locator('[data-testid="wf-event"][data-action="added"]')).toHaveCount(1);
   await expect(page.locator('[data-testid="wf-event"][data-action="skipped"]')).toHaveCount(1);
   await expect(page.locator('[data-testid="wf-event"][data-action="done"]').first()).toBeVisible();
+  await expect(page.getByTestId('wf-tab-timeline')).toContainText('Timeline');
 
   // reload keeps the whole plan and progress
   await page.reload();
@@ -839,6 +967,8 @@ test('workflow tab: agent plans the task, steps turn green, added steps and full
   await expect(page.getByTestId('wf-goal')).toHaveText('Build the feature');
   await expect(page.locator('[data-testid="wf-step"]')).toHaveCount(4);
   await expect(page.locator('[data-testid="wf-step"][data-origin="added"]')).toHaveCount(1);
+  await page.getByTestId('wf-tab-timeline').click();
+  await expect(page.getByTestId('wf-timeline')).toContainText('Step added');
 });
 
 test('skill creator assistant drafts a skill and saves it', async ({ page }) => {
@@ -1043,6 +1173,54 @@ test('assistant replies stream progressively and thinking is collapsed until exp
   expect(fonts.body).toBeLessThanOrEqual(12);
   await tt.getByTestId('turn-thinking-toggle').click();
   await expect(tt).toHaveAttribute('data-open', '0');
+});
+
+test('live thinking appears once and folds into the turn section while streaming', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E live thinking');
+  await page.evaluate(() => {
+    (window as any).__think = [];
+    (window as any).__thinkTimer = window.setInterval(() => {
+      const cards = Array.from(document.querySelectorAll('[data-testid="turn-thinking"]'));
+      const tags = cards.map((c) => c.querySelector('.reasoning__tag')?.textContent || '');
+      const live = document.querySelector('[data-testid="live-message"]');
+      const line = document.querySelector('[data-testid="thinking-line"]');
+      (window as any).__think.push({
+        cards: cards.length,
+        thinkingWords: tags.filter((t) => t.startsWith('Thinking')).length,
+        live: live ? 1 : 0,
+        line: line ? 1 : 0,
+        reasoningBlocks: document.querySelectorAll('[data-testid="reasoning-block"]').length,
+      });
+    }, 20);
+  });
+  await send(page, 'mock:slow 1.8 mock:reason slow thinking before answering nicely');
+  const last = page.getByTestId('msg-assistant').last();
+  await expect(last).toContainText('slow thinking before answering nicely', { timeout: 20_000 });
+  await expect(page.getByTestId('statusbar')).toContainText('Idle');
+  const samples: { cards: number; thinkingWords: number; live: number; line: number; reasoningBlocks: number }[] = await page.evaluate(() => {
+    window.clearInterval((window as any).__thinkTimer);
+    return (window as any).__think;
+  });
+  const busy = samples.filter((s) => s.cards > 0 || s.live > 0);
+  expect(busy.length).toBeGreaterThan(3);
+  // no extra thinking-line, no second reasoning block, and never more than one "Thinking" header
+  for (const s of busy) {
+    expect(s.line).toBe(0);
+    expect(s.reasoningBlocks).toBe(0);
+    expect(s.thinkingWords).toBeLessThanOrEqual(1);
+    expect(s.cards).toBeLessThanOrEqual(1);
+  }
+  // during the answer stream both the single thinking section and the live answer bubble coexist
+  expect(samples.some((s) => s.live > 0 && s.cards === 1)).toBe(true);
+  // after completion the round is appended to the same collapsed section
+  const tt = page.getByTestId('turn-thinking').last();
+  await expect(tt).toHaveAttribute('data-rounds', '1');
+  await expect(tt).toHaveAttribute('data-open', '0');
+  await expect(tt).toContainText('Thinking');
+  await tt.getByTestId('turn-thinking-toggle').click();
+  await expect(tt.getByTestId('turnstep-reasoning')).toContainText('Thinking about the request.');
+  await expect(tt.getByTestId('turn-step')).toHaveCount(1);
 });
 
 test('gateway inline <think> blocks become the turn thinking section', async ({ page }) => {

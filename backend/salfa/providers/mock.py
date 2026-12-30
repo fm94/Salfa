@@ -305,13 +305,22 @@ class MockClient:
                 secs = float(secs_raw)
             except ValueError:
                 secs = 1.0
+            reasoning = "Thinking about the request." if body.startswith("mock:reason ") else ""
+            if reasoning:
+                body = body[len("mock:reason ") :]
             text = body or "Working…"
+            if reasoning:
+                rchunks = _chunk_text(reasoning, 4)
+                rdelay = max(0.01, (secs * 0.4) / max(1, len(rchunks)))
+                for c in rchunks:
+                    await asyncio.sleep(rdelay)
+                    yield {"type": "reasoning", "text": c}
             chunks = _chunk_text(text, 4)
-            delay = max(0.01, secs / max(1, len(chunks)))
+            delay = max(0.01, ((secs * 0.6) if reasoning else secs) / max(1, len(chunks)))
             for c in chunks:
                 await asyncio.sleep(delay)
                 yield {"type": "text", "text": c}
-            yield {"type": "done", "finish_reason": "stop", "usage": _mock_usage(req, text), "tool_calls": [], "text": text, "reasoning": ""}
+            yield {"type": "done", "finish_reason": "stop", "usage": _mock_usage(req, text), "tool_calls": [], "text": text, "reasoning": reasoning}
             return
         else:
             # the continuation nudge becomes the newest user message; the always_* flags above

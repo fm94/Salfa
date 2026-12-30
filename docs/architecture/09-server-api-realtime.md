@@ -172,7 +172,8 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | Method & path | Body → Response |
 | --- | --- |
 | `GET /api/tasks/{tid}/files?path=&root=` | lazy directory listing for a workspace root (`{path, entries: [{name, path, type, size?, changed?}]}`) |
-| `GET /api/tasks/{tid}/file?path=&root=` | file content `{path, content, size, binary, truncated?, editable, lang?, changed?}` (≤ ~600 KB read, 2 MB edit limit) |
+| `GET /api/tasks/{tid}/file?path=&root=` | file content `{path, content, size, mime, binary, truncated?, editable, lang?, changed?}` (≤ ~600 KB read, 2 MB edit limit) |
+| `GET /api/tasks/{tid}/file-raw?path=&root=` | raw workspace file bytes (`FileResponse`, guessed `Content-Type`, `Content-Disposition: inline`, `Cache-Control: no-store`, ≤ 64 MB) — used by the Files tab's image preview and downloads; requires auth and stays inside the workspace |
 | `PUT /api/tasks/{tid}/file` | `{path, content, root?}` → saves UTF-8 text to disk → `{ok, bytes}` |
 | `GET /api/tasks/{tid}/search?q=&case_sensitive=&regex=&whole_word=&limit=` | → `{results: [{path, root?, matches: [{line, text, col?, len?}]}], total, files, truncated?}` across all roots |
 | `GET /api/tasks/{tid}/file-index` | → `{files: [relative paths across roots, capped 20 000], truncated}` |
@@ -182,8 +183,9 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `POST /api/tasks/{tid}/changes/file` | `{path, action: "accept"|"reject"}` |
 | `GET /api/review/status?path=&refresh=` | → `{is_git, repo_root, error?, branch, detached, head, head_subject, dirty, working_copy: [file…], branches: [names], stashes: [{ref, message, date}], commits: [{sha, subject, author, date}…]}` (parallel git probes, 6 s cache; `refresh=1` bypasses) |
 | `GET /api/review/diff?path=&mode=&base=&head=&ref=&refresh=` | → `{ok, label, mode, files: [DiffFile…], summary?, error?}` per mode (working, branch, stash, commit); cached like status, `refresh=1` bypasses |
-| `GET /api/fs/browse?path=` | directory browser for pickers → `{path, parent, entries: [{name, path}], roots?}` |
-| `GET /api/fs/recent` | → `{dirs: [recent working directories]}` |
+| `GET /api/fs/browse?path=` | directory browser for pickers → `{path, name, parent, dirs: [{name, path, is_git, is_salfa_home}], is_git}` |
+| `POST /api/fs/mkdir` | `{parent, name}` → creates one folder inside `parent` (default home) → `{path, name, parent}`; rejects empty names, `.`/`..`, path separators and existing entries with 400 — used by the picker's **New folder** button |
+| `GET /api/fs/recent` | → `{recent: [recent working directories]}` |
 
 **Event-loop hygiene & caching:** the filesystem/git endpoints above (`/files`, `/file`,
 `/search`, `/file-index`, `/symbols`, `/changes`, hunk/file actions, `/review/*`) run their
@@ -247,6 +249,18 @@ projection. Clients ignore the omitted fields (the SPA `Task` type marks them op
   `unsubscribe`. Slow clients simply lose events from their bounded queue; the SPA then shows
   stale state until the next resync (it calls `refreshTasks`/`refreshDetail` on
   `__reconnected`).
+- `ws://host:port/api/tasks/{tid}/terminal/ws` — the task terminal (`server/terminal.py`). Same
+  Origin + token/subprotocol checks; only regular tasks (`kind == "task"`) are accepted (404
+  close otherwise), and the shell's working directory is the task's main `workdir`. JSON
+  frames: server → `{type: "ready", cwd, shell}`, `{type: "output", data}` (incremental UTF-8,
+  128 KiB max frame), `{type: "exit", code}`, `{type: "error", message}`; client →
+  `{type: "input", data}` (raw bytes written to the PTY, e.g. command + `\r` or `\x03`),
+  `{type: "resize", cols, rows}`, `{type: "close"}`. POSIX uses `pty.openpty()` with a
+  non-blocking master fd driven by `loop.add_reader` and a new session (`setsid` +
+  `TIOCSCTTY`) running `$SHELL -i` with `TERM=dumb`/`NO_COLOR=1`; Windows falls back to a
+  pipe shell (`pwsh`/`powershell`/`cmd`) with a reader thread. Disconnect/close terminates the
+  shell's process group (`killpg` SIGTERM, then wait/kill). Only the task's main `workdir` is
+  used — extra workspace folders are reachable from the shell by path as usual.
 
 ### Event types
 

@@ -1,6 +1,6 @@
 /* Task workflow tab: the agent's live execution plan (planned steps, added steps, progress). */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Activity, AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, Clock, History,
   ListChecks, Loader2, Play, SkipForward, Target, Workflow as WorkflowIcon,
@@ -156,6 +156,7 @@ function PlanBreakdown({ plan, steps }: { plan: WorkflowPlan; steps: WorkflowSte
 
 export function WorkflowTab({ task }: { task: Task }) {
   const refreshDetail = useStore((s) => s.refreshDetail);
+  const [tab, setTab] = useState<'plan' | 'compare' | 'timeline'>('plan');
   const plan = task.workflow || null;
   const steps = useMemo(
     () => (plan ? [...(plan.steps || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : []),
@@ -200,60 +201,89 @@ export function WorkflowTab({ task }: { task: Task }) {
 
   return (
     <div className="wf" data-testid="workflow-tab" data-has-plan="1" data-completed={finished ? '1' : '0'}>
-      <div className="wf__scroll">
-        <header className="wf__head">
-          <div className="wf__headtext">
-            <div className="wf__eyebrow"><WorkflowIcon size={14} /> Execution plan</div>
-            <h2 className="wf__goal" data-testid="wf-goal">{plan.goal}</h2>
-            <div className="wf__meta">
-              <span>Planned {dateTime(plan.created_at)}</span>
-              <span>·</span>
-              <span>Updated {relativeTime(plan.updated_at)}</span>
-              {addedCount > 0 && <><span>·</span><span className="wf__meta-added">{addedCount} step{addedCount === 1 ? '' : 's'} added later</span></>}
-            </div>
-          </div>
-          <div className="wf__headscores">
-            <div className={cls('wf-score', finished && 'is-complete')} data-testid="wf-progress">
-              <span className="wf-score__num">{done}<small>/{total}</small></span>
-              <span className="wf-score__label">{finished ? 'Complete' : active ? 'In progress' : 'Open'}</span>
-            </div>
-            <Button variant="ghost" size="xs" onClick={() => void refreshDetail(task.id)} data-testid="wf-refresh">Refresh</Button>
-          </div>
-        </header>
-
-        <div className="wf__progressbar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-          <div className={cls('wf__progressfill', finished && 'is-complete')} style={{ width: `${Math.max(2, pct)}%` }} />
-        </div>
-
-        <div className="wf__stats">
-          <span className="wf-chip is-done"><Check size={11} />{done} done</span>
-          {active && <span className="wf-chip is-open"><Loader2 size={11} className="spin" />Working on {active.id}: {active.title}</span>}
-          {skipped > 0 && <span className="wf-chip is-skipped"><SkipForward size={11} />{skipped} skipped</span>}
-          {steps.some((s) => s.status === 'blocked') && <span className="wf-chip is-blocked"><AlertTriangle size={11} />{steps.filter((s) => s.status === 'blocked').length} blocked</span>}
-          {finished && <span className="wf-chip is-complete"><CheckCircle2 size={11} />Workflow complete</span>}
-          {!finished && !active && <span className="wf-chip is-skipped"><Clock size={11} />No step active</span>}
-        </div>
-
-        <div className="wf-flow-wrap">
-          <div className="wf-flow" data-testid="wf-diagram">
-            {steps.map((step, i) => (
-              <div key={step.id} className="wf-flow__item">
-                <StepNode step={step} />
-                {i < steps.length - 1 && (
-                  <ArrowRight size={16} className={cls('wf-flow__arrow', step.status === 'done' && 'is-done')} aria-hidden />
-                )}
+      <div className="wf__tabs" role="tablist" aria-label="Workflow views" data-testid="wf-tabs">
+        <button
+          type="button" role="tab" aria-selected={tab === 'plan'}
+          className={cls('wf__tab', tab === 'plan' && 'is-active')}
+          onClick={() => setTab('plan')} data-testid="wf-tab-plan"
+        >
+          <WorkflowIcon size={13} /><span>Execution plan</span>
+        </button>
+        <button
+          type="button" role="tab" aria-selected={tab === 'compare'}
+          className={cls('wf__tab', tab === 'compare' && 'is-active')}
+          onClick={() => setTab('compare')} data-testid="wf-tab-compare"
+        >
+          <ListChecks size={13} /><span>Planned vs executed</span>
+        </button>
+        <button
+          type="button" role="tab" aria-selected={tab === 'timeline'}
+          className={cls('wf__tab', tab === 'timeline' && 'is-active')}
+          onClick={() => setTab('timeline')} data-testid="wf-tab-timeline"
+        >
+          <History size={13} /><span>Timeline</span>
+          {history.length > 0 && <span className="wf__tab-count">{history.length}</span>}
+        </button>
+      </div>
+      <div className="wf__scroll" data-testid="wf-tab-panel" data-tab={tab}>
+        {tab === 'plan' && (
+          <>
+            <header className="wf__head">
+              <div className="wf__headtext">
+                <div className="wf__eyebrow"><WorkflowIcon size={14} /> Execution plan</div>
+                <h2 className="wf__goal" data-testid="wf-goal">{plan.goal}</h2>
+                <div className="wf__meta">
+                  <span>Planned {dateTime(plan.created_at)}</span>
+                  <span>·</span>
+                  <span>Updated {relativeTime(plan.updated_at)}</span>
+                  {addedCount > 0 && <><span>·</span><span className="wf__meta-added">{addedCount} step{addedCount === 1 ? '' : 's'} added later</span></>}
+                </div>
               </div>
-            ))}
-          </div>
-        </div>
+              <div className="wf__headscores">
+                <div className={cls('wf-score', finished && 'is-complete')} data-testid="wf-progress">
+                  <span className="wf-score__num">{done}<small>/{total}</small></span>
+                  <span className="wf-score__label">{finished ? 'Complete' : active ? 'In progress' : 'Open'}</span>
+                </div>
+                <Button variant="ghost" size="xs" onClick={() => void refreshDetail(task.id)} data-testid="wf-refresh">Refresh</Button>
+              </div>
+            </header>
 
-        <div className="wf__panels">
-          <section className="wf-panel" data-testid="wf-breakdown-panel">
-            <h3 className="wf-panel__title"><ListChecks size={14} /> Planned vs. executed</h3>
+            <div className="wf__progressbar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <div className={cls('wf__progressfill', finished && 'is-complete')} style={{ width: `${Math.max(2, pct)}%` }} />
+            </div>
+
+            <div className="wf__stats">
+              <span className="wf-chip is-done"><Check size={11} />{done} done</span>
+              {active && <span className="wf-chip is-open"><Loader2 size={11} className="spin" />Working on {active.id}: {active.title}</span>}
+              {skipped > 0 && <span className="wf-chip is-skipped"><SkipForward size={11} />{skipped} skipped</span>}
+              {steps.some((s) => s.status === 'blocked') && <span className="wf-chip is-blocked"><AlertTriangle size={11} />{steps.filter((s) => s.status === 'blocked').length} blocked</span>}
+              {finished && <span className="wf-chip is-complete"><CheckCircle2 size={11} />Workflow complete</span>}
+              {!finished && !active && <span className="wf-chip is-skipped"><Clock size={11} />No step active</span>}
+            </div>
+
+            <div className="wf-flow-wrap">
+              <div className="wf-flow" data-testid="wf-diagram">
+                {steps.map((step, i) => (
+                  <div key={step.id} className="wf-flow__item">
+                    <StepNode step={step} />
+                    {i < steps.length - 1 && (
+                      <ArrowRight size={16} className={cls('wf-flow__arrow', step.status === 'done' && 'is-done')} aria-hidden />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'compare' && (
+          <section className="wf-panel wf-panel--tab" data-testid="wf-breakdown-panel">
             <PlanBreakdown plan={plan} steps={steps} />
           </section>
-          <section className="wf-panel" data-testid="wf-timeline-panel">
-            <h3 className="wf-panel__title"><History size={14} /> Timeline ({history.length})</h3>
+        )}
+
+        {tab === 'timeline' && (
+          <section className="wf-panel wf-panel--tab" data-testid="wf-timeline-panel">
             {history.length === 0 ? (
               <div className="wf-muted">No events recorded yet.</div>
             ) : (
@@ -262,7 +292,7 @@ export function WorkflowTab({ task }: { task: Task }) {
               </ol>
             )}
           </section>
-        </div>
+        )}
       </div>
     </div>
   );

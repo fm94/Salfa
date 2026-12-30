@@ -46,6 +46,12 @@ can reopen them by setting them back to Active.
 | Reasoning effort | Optional override (off / low / medium / high / max), depends on the model. |
 | Approval mode | **Manual** (every write/edit/shell/CLI call needs your ok), **Auto** (default: read-only tools run silently, writes/shell still ask), **YOLO** (never ask — use carefully). |
 
+The *Browse…* folder picker has a **New folder** button next to the path bar: click it, the
+new folder name appears inline with **New folder** pre-selected — type the name and press
+**Enter** (or the check button) to create it. The picker enters the new folder, so **Select
+this folder** adds it right away. **Escape** / the ✕ cancels without creating anything; a
+name that already exists (or contains path separators) shows an inline error.
+
 ## The task view
 
 The header shows the title (click to rename), the working directory and workspace folders,
@@ -96,9 +102,18 @@ while debug capture is enabled in Settings — **Debug** (see
 task-only. The selected tab (and the open file / search state) is remembered per task for
 the session.
 
-**Workflow** shows the agent's live plan for this task — planned steps, which step is in
-progress, completed steps turning green, steps added later when the agent changed course, and
-the full timeline. See [Workflows](06-workflows.md).
+**Workflow** has three tabs under the task's tab bar — **Execution plan**, **Planned vs
+executed** and **Timeline** — so the goal and step diagram, the plan-versus-added breakdown
+and the event history stay separate. See [Workflows](06-workflows.md).
+
+**Terminal sidebar (regular tasks only):** on the right side of the task workspace there is a
+thin **Terminal** bar. Click it to open a shell panel that starts in the task's main working
+directory (the first workspace folder); the header shows the directory and shell. The panel
+is collapsible — the chevron hides it back to the small bar while the shell session stays
+alive, and reopening shows the same session and output. It has **Clear** (output only),
+**Restart** (fresh shell in the same folder), a Ctrl+C interrupt in the command line, and
+command history with ↑/↓. Output is plain text (ANSI colours/cursor codes are stripped).
+Quick chats and complex chats have no terminal since they have no task directory.
 
 **Attachments & inline images:** every composer (quick chat, complex chat, task) has a
 paperclip button next to Queue/Steer; clicking it opens a small menu with **Insert image**
@@ -159,9 +174,13 @@ Messages, tool calls, approvals and questions all appear in one timeline:
   the final answer collapses into a single **Thought · N rounds** bar: every round's
   reasoning, intermediate narration, tool calls and their results. Click it to expand the
   rounds (reasoning in dimmer, smaller text; each tool call as a card with its output). While
-  the agent is working the bar shows *Thinking…* with a pulse and the live answer streams in
-  a growing bubble with a caret. Internal loop nudges (length/empty continuations, budget
-  reminders, verification prompts) are not shown as chat messages.
+  the agent is working, the word **Thinking** appears once in that section's header; the
+  in-progress round sits inside the expanded section as **Round N** (live reasoning or
+  *Waiting for the model…*) and, when the round completes, it is appended to the history and
+  the round count in the header grows (`Thinking · 1 round`, `Thinking · 2 rounds`, …).
+  There is no second thinking box and no separate reasoning preview — the live answer streams
+  below in a growing bubble with a caret. Internal loop nudges (length/empty continuations,
+  budget reminders, verification prompts) are not shown as chat messages.
 - **The final answer** — the last reply of the turn, rendered as Markdown with
   syntax-highlighted code, with its small meta line (time, model, tokens, cost, latency).
 - **Tool calls** live inside the thinking section (in *Everything* mode) — one card per call

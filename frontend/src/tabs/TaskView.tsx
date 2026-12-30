@@ -14,6 +14,7 @@ import { Badge, Button, Modal, useDismissable } from '../components/ui';
 import { EffortPicker } from '../components/EffortPicker';
 import { ModelPicker } from '../components/ModelPicker';
 import { QuickOpen } from '../components/QuickOpen';
+import { TerminalPane } from '../components/TerminalPane';
 import { ChatTab } from './ChatTab';
 import type { FilesIntent } from './FilesTab';
 
@@ -426,6 +427,8 @@ export function TaskView({ taskId }: { taskId: string }) {
         </div>
       </header>
 
+      <div className="tv__workspace">
+        <div className="tv__content">
       {(!simpleChat || debugEnabled) && (
         <nav className="tv__tabs" role="tablist">
           {fullTask && (
@@ -479,6 +482,9 @@ export function TaskView({ taskId }: { taskId: string }) {
           {fullTask && effTab === 'workflow' && <WorkflowTab task={task} />}
           {debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
         </Suspense>
+      </div>
+        </div>
+        {fullTask && <TerminalPane key={task.id} task={task} />}
       </div>
 
       <Modal

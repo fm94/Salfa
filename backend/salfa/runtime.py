@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import random
 import re
@@ -2401,6 +2402,14 @@ class Runtime:
         except ValueError:
             return str(p)
 
+    def workfile_path(self, task: dict[str, Any], rel: str, root: str = "") -> Path:
+        """Resolve a Files-tab workspace file to a real path inside the task workspace."""
+        _info, wd = self._root_for(task, root)
+        target = ensure_within(wd, Path(rel or ""))
+        if not target.is_file():
+            raise ValueError("file not found")
+        return target
+
     def read_workfile(self, task: dict[str, Any], rel: str, root: str = "") -> dict[str, Any]:
         info, wd = self._root_for(task, root)
         target = ensure_within(wd, Path(rel or ""))
@@ -2408,12 +2417,13 @@ class Runtime:
             raise ValueError("file not found")
         raw = target.read_bytes()
         size = len(raw)
+        mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         binary = b"\x00" in raw[:8192]
         truncated = size > 600_000
         content = ""
         if not binary:
             content = raw[:600_000].decode("utf-8", errors="replace")
-        return {"path": rel, "root": info["name"], "size": size, "binary": binary, "truncated": truncated, "content": content}
+        return {"path": rel, "root": info["name"], "size": size, "mime": mime, "binary": binary, "truncated": truncated, "content": content}
 
     def write_workfile(self, task: dict[str, Any], rel: str, content: str, root: str = "") -> dict[str, Any]:
         """Save an editor buffer into one of the task's workspace folders (Files-tab editing)."""

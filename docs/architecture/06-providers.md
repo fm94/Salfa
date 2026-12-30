@@ -295,7 +295,7 @@ matched on the last user message (or the system prompt for the two markers):
 | `mock:wfupdate <step_id> <status> [note]` / `mock:wfupdate {json}` | `workflow_update` tool call |
 | `mock:wfadd <after\|-> :: <step> \| <step>` | `workflow_update` with `add_steps` (+ `insert_after`) |
 | `mock:show <path>` | final answer text `Here is the image.\nMEDIA:<path>` (inline screenshot tests) |
-| `mock:slow <seconds> <text>` | streams `<text>` in 4-char chunks spread over `<seconds>` (steer/queue/stream tests) |
+| `mock:slow <seconds> <text>` / `mock:slow <seconds> mock:reason <text>` | streams `<text>` in 4-char chunks spread over `<seconds>` (steer/queue/stream tests); with `mock:reason` first streams slow reasoning (40 % of the time) then the text (60 %) |
 | `mock:burst [mock:reason] <text>` | one single `text` delta after 0.15 s (smooth reveal/finish tests); `mock:reason` also emits reasoning |
 | `mock:inline <thinking> | <answer>` | streams `<think>…</think><answer>` in 7-char chunks through the content channel (tests `ThinkSplitter`) |
 | `mock:reason` anywhere in the message | adds the reasoning text “Thinking about the request.” streamed in small chunks |

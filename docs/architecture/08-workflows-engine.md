@@ -141,21 +141,26 @@ is unaffected. The chat UI renders the expanded `<workflow-status>` only where i
 
 - **No plan**: friendly waiting state (`data-has-plan="0"`) explaining the agent will plan
   when the task starts.
-- **Plan present** (`data-has-plan="1"`, `data-completed` when `completed_at`):
-  - Header: goal, created/updated timestamps, "N steps added later", done/total score,
-    Refresh button (`refreshDetail`).
-  - Progress bar + chips (done, currently working on `id: title`, skipped, blocked, complete,
-    no step active).
-  - Flow diagram (`wf-diagram`): horizontally scrollable cards, each `wf-step` with
-    `data-step-id`, `data-status`, `data-origin`; classes `is-<status>` and `is-added` drive
-    colours (done = green border/tint, in progress = accent ring + spinner, blocked = red,
-    skipped = dimmed, added = dashed border, origin badge "Planned" / "Added later"); arrows
-    connect consecutive cards (green when the preceding step is done). Notes, start/finish
-    times and duration appear on the card.
-  - *Planned vs. executed* panel: initial plan list (`wf-planned-step`), added list
-    (`wf-added-step`), summary chips and completion time.
-  - *Timeline* panel (`wf-timeline`): chronological `workflow.history` events (`wf-event`
-    with `data-action`), action labels, step id, title, note, relative time.
+- **Plan present** (`data-has-plan="1"`, `data-completed` when `completed_at`): three
+  sub-tabs under the task's Workflow tab (`wf-tabs`, `role="tablist"`):
+  - **Execution plan** (`wf-tab-plan`, default): header (goal, created/updated timestamps,
+    "N steps added later", done/total score, Refresh button → `refreshDetail`), progress bar
+    + chips (done, currently working on `id: title`, skipped, blocked, complete, no step
+    active), and the flow diagram (`wf-diagram`): horizontally scrollable cards, each
+    `wf-step` with `data-step-id`, `data-status`, `data-origin`; classes `is-<status>` and
+    `is-added` drive colours (done = green border/tint, in progress = accent ring + spinner,
+    blocked = red, skipped = dimmed, added = dashed border, origin badge "Planned" / "Added
+    later"); arrows connect consecutive cards (green when the preceding step is done). Notes,
+    start/finish times and duration appear on the card.
+  - **Planned vs executed** (`wf-tab-compare`): initial plan list (`wf-planned-step`), added
+    list (`wf-added-step`), summary chips and completion time (`wf-breakdown`), inside
+    `wf-breakdown-panel`.
+  - **Timeline** (`wf-tab-timeline`, with event-count badge): chronological
+    `workflow.history` events (`wf-timeline` / `wf-event` with `data-action`), action labels,
+    step id, title, note, relative time, inside `wf-timeline-panel`.
+  - Only the selected sub-tab's content is mounted (`wf-tab-panel` carries `data-tab`), so
+    the diagram, breakdown and timeline never crowd one screen; switching away from the
+    Workflow tab and back resets to **Execution plan**.
 - The TaskView tab badge shows `done/total` (`workflow-badge`); no badge when no plan exists.
 
 ## 5. Mock provider directives (tests)

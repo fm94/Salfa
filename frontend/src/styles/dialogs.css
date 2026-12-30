@@ -14,6 +14,14 @@
 .dirbrowser__row:hover { background: var(--panel-3); }
 .dirbrowser__row > svg { color: var(--amber); flex: none; }
 .dirbrowser__chev { color: var(--text-3); font-size: 15px; line-height: 1; }
+.dirbrowser__new {
+  display: flex; align-items: center; gap: 7px; padding: 0 8px 0 12px; height: 38px;
+  border-bottom: 1px solid var(--border); background: var(--accent-softer); flex: none;
+}
+.dirbrowser__new-icon { color: var(--amber); flex: none; }
+.dirbrowser__new-input { height: 26px; padding: 0 7px; font-size: 12px; }
+.dirbrowser__new .iconbtn { width: 24px; height: 24px; flex: none; }
+.dirbrowser__error { padding: 7px 10px; border-bottom: 1px solid var(--border); }
 .dirbrowser__current {
   display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: var(--r-xs);
   background: var(--accent-softer); border: 1px solid var(--accent-line); font-size: 11.5px; color: var(--text-2);

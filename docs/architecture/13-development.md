@@ -36,7 +36,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 283 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 287 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -87,7 +87,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 46 specs, ~1.8 min (serial, 1 worker)
+npx playwright test                  # 50 specs, ~2 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -248,9 +248,30 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `Runtime._BAD_TITLE_RE` so the first-message fallback is used instead.
 - **`mock:` directives in the transcript-detail tests**: `mock:memory` (a SAFE tool) gives a
   tool step without an approval card; `mock:burst mock:reason …` gives the turn's thinking
-  section its reasoning. Tool cards only exist in the DOM while the turn's thinking section
-  is expanded in `everything` mode (`turn-thinking` toggle → `tool-card`), and
-  `ui.chat_detail` is read live from the settings store, so the effect is instant.
+  section its reasoning. `mock:slow <s> mock:reason <text>` yields slow reasoning followed by
+  slow text — used by the e2e spec that samples the live DOM every 20 ms and asserts there is
+  only one thinking section/one "Thinking" header, no `reasoning-block`/`thinking-line`, and
+  the live round is appended with `data-rounds` incremented after completion. Tool cards only
+  exist in the DOM while the turn's thinking section is expanded in `everything` mode
+  (`turn-thinking` toggle → `tool-card`), and `ui.chat_detail` is read live from the settings
+  store, so the effect is instant.
+- **Terminal tests are POSIX-first**: `backend/tests/test_ui_features.py` skips the
+  `TerminalSession` and terminal-WebSocket tests on Windows (`pty` is POSIX-only; Windows
+  uses the pipe fallback). The WS test uses `starlette.testclient.TestClient` with
+  `subprotocols=["salfa", token]`, asserts `ready.cwd == task.workdir` and echoes a marker;
+  the e2e spec opens the terminal rail, checks `PWD:<repo>`, collapses/reopens (session
+  survives because `TerminalPane` stays mounted) and restarts.
+- **DirBrowser async guard**: the initial `GET /api/fs/browse` must not clobber a path the
+  user typed while it was in flight — `DirBrowser` keeps `loadSeqRef` (ignore superseded
+  responses) and `pathEditedRef` (initial load only fills the input while untouched). The
+  e2e folder-creation test fills the path and clicks **Go** immediately after opening.
+- **Image preview blob lifecycle**: `FilesTab` fetches `/file-raw` via `api.fileBlob` and
+  revokes the object URL in the effect cleanup; e2e writes a 1×1 PNG into the fixture repo
+  and removes it in `finally` so untracked files never leak into changes-tab specs.
+- **Workflow sub-tabs in e2e**: content is conditionally mounted, so `wf-breakdown-panel` and
+  `wf-timeline-panel` assert `toHaveCount(0)` on the default plan tab, then click
+  `wf-tab-compare` / `wf-tab-timeline`; returning to the workflow task tab remounts
+  WorkflowTab at the plan tab.
 - **Multi-root file tools**: `_resolve` accepts workdir-relative paths, `<folder>/…` paths
   for extra workspace folders and absolute paths inside any workspace root; always display
   paths with `_display_path` (never `path.relative_to(ctx.workdir)`, which raises for extra

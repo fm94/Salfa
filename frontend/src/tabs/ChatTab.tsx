@@ -1,11 +1,11 @@
 /* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
 import { statusLetter } from '../components/DiffView';
-import { useLiveStore, useStore, type DetailState } from '../lib/store';
+import { useLiveStore, useStore, type DetailState, type LiveState } from '../lib/store';
 import type { Approval, Attachment, Message, Question, Task, ToolCall } from '../lib/types';
 import { GeneratedImages, UserAttachments } from '../components/AttachmentView';
 import { ApprovalCard } from './chat/ApprovalCard';
@@ -43,34 +43,6 @@ function AssistantOrb({ pulse }: { pulse?: boolean }) {
   );
 }
 
-function ReasoningBlock({ text, live, defaultOpen }: { text: string; live?: boolean; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(!!defaultOpen);
-  const firstLine = text.trim().split('\n').find((l) => l.trim()) || '';
-  const tokens = Math.round(text.length / 4);
-  return (
-    <div className={cls('reasoning', live && 'is-live', open && 'is-open')} data-testid="reasoning-block" data-open={open ? '1' : '0'} data-live={live ? '1' : '0'}>
-      <button
-        type="button" className="reasoning__head" aria-expanded={open} aria-label={open ? 'Hide thinking' : 'Show thinking'}
-        onClick={() => setOpen((o) => !o)} data-testid="reasoning-toggle"
-      >
-        <Brain size={12} className={cls(live && !text && 'spin-slow')} />
-        <span className="reasoning__label">
-          <span className="reasoning__tag">{live && !firstLine ? 'Thinking…' : live ? 'Thinking' : 'Thought'}</span>
-          {!open && firstLine ? <span className="reasoning__preview">{firstLine}</span> : null}
-        </span>
-        {tokens > 0 && <span className="reasoning__meta">{fmtTokens(tokens)} tok</span>}
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-      </button>
-      {open && (
-        <div className="reasoning__body" data-testid="reasoning-body">
-          {text ? text : 'Waiting for the model…'}
-          {live && <span className="caret" />}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** Gateways sometimes inline thinking as `<think>…</think>` in content — show it as a reasoning block. */
 function splitInlineThink(content: string, reasoning?: string | null): { content: string; reasoning: string } {
   const c = content || '';
@@ -83,8 +55,8 @@ function splitInlineThink(content: string, reasoning?: string | null): { content
   return { content: c, reasoning: r };
 }
 
-/** The streaming assistant message: reasoning block (collapsed) + smoothly revealed markdown. */
-function LiveMessage({ streamId, text, reasoning, showReasoning, onGrow }: { streamId: string; text: string; reasoning: string; showReasoning: boolean; onGrow?: (streamId: string, revealed: number) => void }) {
+/** The streaming answer text (reasoning lives in the turn's single thinking section). */
+function LiveText({ streamId, text, onGrow }: { streamId: string; text: string; onGrow?: (streamId: string, revealed: number) => void }) {
   const { text: shown, revealed, total } = useSmoothText(text, true);
   const lastRef = useRef(-1);
   useEffect(() => {
@@ -93,36 +65,54 @@ function LiveMessage({ streamId, text, reasoning, showReasoning, onGrow }: { str
       onGrow?.(streamId, revealed);
     }
   }, [revealed, streamId, onGrow]);
+  if (total === 0) return null;
   return (
     <div className="msg msg--assistant is-live" data-testid="live-message" data-stream-id={streamId}>
       <div className="msg__orb"><AssistantOrb pulse /></div>
       <div className="msg__col">
-        {showReasoning && reasoning ? <ReasoningBlock text={reasoning} live /> : null}
-        {total > 0 ? (
-          <div className="live-text" data-testid="live-text" data-revealed={revealed} data-total={total}>
-            <Markdown text={shown} streaming />
-            <span className="caret" data-testid="live-caret" />
-          </div>
-        ) : (
-          <div className="thinking-line" data-testid="thinking-line">
-            <Brain size={14} className="spin-slow" /> Thinking<span className="dots"><i>.</i><i>.</i><i>.</i></span>
-          </div>
-        )}
+        <div className="live-text" data-testid="live-text" data-revealed={revealed} data-total={total}>
+          <Markdown text={shown} streaming />
+          <span className="caret" data-testid="live-caret" />
+        </div>
       </div>
     </div>
   );
 }
 
+/** Records the very start of a stream (revealed=0) as soon as any live frame exists, even
+ * while only reasoning is streaming and the answer bubble is not mounted yet. If the final
+ * message lands before the live text had a paint, AnswerMessage hands off to FinishMessage
+ * from 0 instead of snapping the whole answer in. */
+function LiveRevealStart({ streamId, onGrow }: { streamId: string; onGrow: (streamId: string, revealed: number) => void }) {
+  const fired = useRef('');
+  useEffect(() => {
+    if (fired.current === streamId) return;
+    fired.current = streamId;
+    onGrow(streamId, 0);
+  }, [streamId, onGrow]);
+  return null;
+}
+
 /** Subscribes to the live stream of one task — token flushes only re-render this slot, not
- * the whole TaskView/ChatTab transcript. */
-function LiveSlot({ taskId, showReasoning, onGrow }: { taskId: string; showReasoning: boolean; onGrow: (streamId: string, revealed: number) => void }) {
+ * the whole TaskView/ChatTab transcript. While a stream is active without answer text the
+ * thinking section already shows the single "Thinking" indicator, so this renders nothing
+ * there (except in Answers-only mode, where the thinking section is hidden). */
+function LiveSlot({ taskId, level, onGrow }: { taskId: string; level: ChatDetail; onGrow: (streamId: string, revealed: number) => void }) {
   const live = useLiveStore((s) => s.streams[taskId]);
   if (!live) return null;
   return (
-    <LiveMessage
-      streamId={live.streamId} text={live.text} reasoning={live.reasoning}
-      showReasoning={showReasoning} onGrow={onGrow}
-    />
+    <>
+      <LiveRevealStart streamId={live.streamId} onGrow={onGrow} />
+      {!live.text ? (
+        level === 'answer' ? (
+          <div className="thinking-line" data-testid="thinking-line">
+            <Brain size={14} className="spin-slow" /> Thinking<span className="dots"><i>.</i><i>.</i><i>.</i></span>
+          </div>
+        ) : null
+      ) : (
+        <LiveText streamId={live.streamId} text={live.text} onGrow={onGrow} />
+      )}
+    </>
   );
 }
 
@@ -275,29 +265,52 @@ function ChangesCard({ task, detail }: { task: Task; detail: DetailState }) {
 }
 
 /** One collapsible thinking section per user turn: every round's reasoning, intermediate
- * narration and (in `everything` mode) its tool cards, collapsed by default. */
-function TurnThinking({ rounds, answerSeq, showTools, active }: { rounds: TurnStep[]; answerSeq: number | null; showTools: boolean; active: boolean }) {
+ * narration and (in `everything` mode) its tool cards, collapsed by default. An active turn
+ * shows its in-progress round inside this same section — the header word "Thinking" appears
+ * once, and when the round completes it is appended to the history and the round count grows. */
+function TurnThinking({ rounds, answerSeq, showTools, active, live }: {
+  rounds: TurnStep[]; answerSeq: number | null; showTools: boolean; active: boolean; live?: LiveState | null;
+}) {
   const [open, setOpen] = useState(false);
   const visible = rounds.filter((step) => (step.msg.seq === answerSeq ? !!step.reasoning : !!(step.reasoning || step.content || step.calls.length || step.interrupted)));
-  if (visible.length === 0) return null;
   const roundCount = visible.length;
+  const liveReasoning = active ? (live?.reasoning || '') : '';
+  const liveText = active ? (live?.text || '') : '';
+  const liveExists = active && !!live;
+  const liveWaiting = liveExists && !liveReasoning && !liveText;
+  const showLiveRound = active && (!!liveReasoning || liveWaiting);
+  // While answer text is streaming after the thinking (no live reasoning), the header is a
+  // finished "Thought" history section; while waiting/reasoning (or before any stream) it is
+  // the single "Thinking" indicator.
+  const thinkingActive = active && (!liveExists || !!liveReasoning || !liveText);
+  if (roundCount === 0 && !showLiveRound) return null;
   const toolCount = rounds.reduce((n, r) => n + r.calls.length, 0);
-  const tokens = Math.round(rounds.reduce((n, r) => n + r.reasoning.length, 0) / 4);
+  const tokens = Math.round((rounds.reduce((n, r) => n + r.reasoning.length, 0) + liveReasoning.length) / 4);
   let firstLine = '';
   for (const step of visible) {
     const src = step.reasoning || (step.msg.seq === answerSeq ? '' : step.content);
     firstLine = src.split('\n').map((l) => l.trim()).find(Boolean) || '';
     if (firstLine) break;
   }
-  const base = active ? 'Thinking' : 'Thought';
-  const tag = roundCount > 1 ? `${base} · ${roundCount} rounds` : base;
+  if (!firstLine && liveReasoning) {
+    firstLine = liveReasoning.split('\n').map((l) => l.trim()).find(Boolean) || '';
+  }
+  if (!firstLine && liveWaiting) firstLine = 'Waiting for the model…';
+  const base = thinkingActive ? 'Thinking' : 'Thought';
+  const tag = roundCount > 1
+    ? `${base} · ${roundCount} rounds`
+    : (roundCount === 1 && thinkingActive ? `${base} · 1 round` : base);
   return (
-    <div className={cls('turn-thinking', active && 'is-live', open && 'is-open')} data-testid="turn-thinking" data-open={open ? '1' : '0'} data-rounds={roundCount} data-steps={rounds.length}>
+    <div
+      className={cls('turn-thinking', thinkingActive && 'is-live', open && 'is-open')}
+      data-testid="turn-thinking" data-open={open ? '1' : '0'} data-rounds={roundCount}
+      data-steps={rounds.length} data-live={thinkingActive ? '1' : '0'}
+    >
       <button
         type="button" className="reasoning__head" aria-expanded={open} aria-label={open ? 'Hide thinking' : 'Show thinking'}
         onClick={() => setOpen((o) => !o)} data-testid="turn-thinking-toggle"
       >
-        <Brain size={12} className={cls(active && 'spin-slow')} />
+        <Brain size={12} className={cls(thinkingActive && 'spin-slow')} />
         <span className="reasoning__label">
           <span className="reasoning__tag">{tag}</span>
           {!open && firstLine ? <span className="reasoning__preview">{firstLine}</span> : null}
@@ -338,10 +351,34 @@ function TurnThinking({ rounds, answerSeq, showTools, active }: { rounds: TurnSt
               </div>
             );
           })}
+          {showLiveRound && (
+            <div className="turnstep turnstep--live" data-testid="turn-step-live" data-round={roundCount + 1}>
+              <div className="turnstep__head">
+                <span className="turnstep__round">Round {roundCount + 1}</span>
+                <span className="turnstep__live"><Loader2 size={10} className="spin" /> live</span>
+              </div>
+              {liveReasoning ? (
+                <div className="turnstep__reasoning" data-testid="turnstep-live-reasoning">
+                  {liveReasoning}<span className="caret" />
+                </div>
+              ) : (
+                <div className="turnstep__waiting" data-testid="turnstep-live-waiting">Waiting for the model…</div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
   );
+}
+
+/** Subscribes to the live stream only for the active turn's thinking section, so token
+ * flushes re-render just this card instead of the whole transcript. */
+function ActiveTurnThinking({ taskId, rounds, answerSeq, showTools }: {
+  taskId: string; rounds: TurnStep[]; answerSeq: number | null; showTools: boolean;
+}) {
+  const live = useLiveStore((s) => s.streams[taskId]);
+  return <TurnThinking rounds={rounds} answerSeq={answerSeq} showTools={showTools} active live={live} />;
 }
 
 /** The final (tool-free) answer of a turn — clean markdown, no per-step thinking boxes. */
@@ -444,6 +481,8 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
     };
   }, [detail.messages, detail.pendingApprovals, detail.pendingQuestions, detail.changes, task.status, task.error, dismissedError, running, liveActive]);
   const lastTurnKey = [...items].reverse().find((it) => it.kind === 'turn')?.key;
+  const lastItem = items.length ? items[items.length - 1] : null;
+  const hasActiveTurn = !!lastItem && lastItem.kind === 'turn' && running && !lastItem.answer;
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -543,15 +582,25 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
             if (it.kind === 'turn') {
               const pendingApprovals = it.rounds.flatMap((r) => r.approvals);
               const pendingQuestions = it.rounds.flatMap((r) => r.questions);
+              const isActiveTurn = running && it.key === lastTurnKey && !it.answer;
               return (
                 <div key={it.key} className="turn" data-testid="turn">
                   {level !== 'answer' && (
-                    <TurnThinking
-                      rounds={it.rounds}
-                      answerSeq={it.answer ? it.answer.msg.seq : null}
-                      showTools={level === 'everything'}
-                      active={running && it.key === lastTurnKey && !it.answer}
-                    />
+                    isActiveTurn ? (
+                      <ActiveTurnThinking
+                        taskId={task.id}
+                        rounds={it.rounds}
+                        answerSeq={it.answer ? it.answer.msg.seq : null}
+                        showTools={level === 'everything'}
+                      />
+                    ) : (
+                      <TurnThinking
+                        rounds={it.rounds}
+                        answerSeq={it.answer ? it.answer.msg.seq : null}
+                        showTools={level === 'everything'}
+                        active={false}
+                      />
+                    )
                   )}
                   {pendingApprovals.map((a) => <ApprovalCard key={a.id} approval={a} />)}
                   {pendingQuestions.map((q) => <QuestionCard key={q.id} question={q} />)}
@@ -581,7 +630,20 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
             return null;
           })}
 
-          <LiveSlot taskId={task.id} showReasoning={level !== 'answer'} onGrow={handleLiveGrow} />
+          {/* A fresh turn (no persisted assistant step yet) still gets the one live thinking
+              section; once the first step lands it is the same turn's section above. */}
+          {running && !hasActiveTurn && level !== 'answer' && (
+            <div className="turn" data-testid="turn">
+              <ActiveTurnThinking
+                taskId={task.id}
+                rounds={[]}
+                answerSeq={null}
+                showTools={level === 'everything'}
+              />
+            </div>
+          )}
+
+          <LiveSlot taskId={task.id} level={level} onGrow={handleLiveGrow} />
 
           {leftoverApprovals.map((a) => <ApprovalCard key={a.id} approval={a} />)}
           {leftoverQuestions.map((q) => <QuestionCard key={q.id} question={q} />)}

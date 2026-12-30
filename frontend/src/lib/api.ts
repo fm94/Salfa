@@ -207,7 +207,8 @@ function buildApi(getTarget: () => ApiTarget) {
 
   // files
   files: (taskId: string, path = '', root = '') => get<{ path: string; root?: string; entries: { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }[] }>(`/api/tasks/${taskId}/files${qs({ path, root })}`),
-  file: (taskId: string, path: string, root = '') => get<{ path: string; root?: string; content: string; size: number; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path, root })}`),
+  file: (taskId: string, path: string, root = '') => get<{ path: string; root?: string; content: string; size: number; mime?: string; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path, root })}`),
+  fileBlob: (taskId: string, path: string, root = '') => requestBlob(`/api/tasks/${taskId}/file-raw${qs({ path, root })}`),
   writeFile: (taskId: string, path: string, content: string, root = '') => put<{ ok: boolean; path: string; root?: string; size: number }>(`/api/tasks/${taskId}/file`, { path, content, root }),
   searchText: (taskId: string, q: string, opts: { case_sensitive?: boolean; regex?: boolean; whole_word?: boolean; limit?: number } = {}) =>
     get<SearchResponse>(`/api/tasks/${taskId}/search${qs({ q, ...opts })}`),
@@ -231,6 +232,7 @@ function buildApi(getTarget: () => ApiTarget) {
   // fs browser
   browse: (path?: string) => get<BrowseResult>(`/api/fs/browse${qs({ path })}`),
   recentDirs: () => get<{ recent: string[] }>('/api/fs/recent'),
+  mkdirDir: (parent: string, name: string) => post<{ path: string; name: string; parent?: string }>('/api/fs/mkdir', { parent, name }),
   };
 }
 

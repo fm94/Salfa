@@ -7,23 +7,27 @@ the agent while it works.
 
 ## What the Workflow tab shows
 
-- **Goal** — one line describing what the task will achieve.
-- **Progress** — done/total steps, a progress bar, and chips for the current step, skipped
-  or blocked steps, and whether the workflow is complete. The tab badge shows `done/total`.
-- **Diagram** — one card per step in execution order with a status colour:
-  - **Pending** — not started yet;
-  - **In progress** — the step the agent is working on (pulsing accent outline);
-  - **Done** — finished (green), with the agent's short outcome note;
-  - **Skipped** — dropped on purpose, with the reason (dimmed);
-  - **Blocked** — could not proceed, with a note.
-  Each card carries a **Planned** or **Added later** tag. Steps discovered while executing
-  (when the agent gets stuck or changes approach) are appended/inserted to the flow and
-  marked **Added later** with a dashed outline.
+The Workflow tab has three sub-tabs — **Execution plan** (the default), **Planned vs
+executed** and **Timeline** — with the same progress summary available in the tab badge.
+
+- **Execution plan** — the goal, progress and the step diagram:
+  - **Goal** — one line describing what the task will achieve.
+  - **Progress** — done/total steps, a progress bar, and chips for the current step, skipped
+    or blocked steps, and whether the workflow is complete. The tab badge shows `done/total`.
+  - **Diagram** — one card per step in execution order with a status colour:
+    - **Pending** — not started yet;
+    - **In progress** — the step the agent is working on (pulsing accent outline);
+    - **Done** — finished (green), with the agent's short outcome note;
+    - **Skipped** — dropped on purpose, with the reason (dimmed);
+    - **Blocked** — could not proceed, with a note.
+    Each card carries a **Planned** or **Added later** tag. Steps discovered while executing
+    (when the agent gets stuck or changes approach) are appended/inserted to the flow and
+    marked **Added later** with a dashed outline.
 - **Planned vs. executed** — the initial plan and the added steps listed side by side, with
   counts of done / open / skipped / blocked and the completion timestamp.
 - **Timeline** — every event in order: plan created, step started, completed, skipped,
   blocked, added later, notes. At the end of a task this is the full record of what was
-  planned from the beginning and what changed along the way.
+  planned from the beginning and what changed along the way. Its tab shows the event count.
 
 The tab is read-only: the plan is the agent's record of intent and progress. It updates live
 while the task runs and survives reloads and restarts (it is stored on the task).
@@ -61,9 +65,11 @@ chats):
 4. After each step, the agent calls `workflow_update` with `done` and a one-line note; the
    card turns green and the next one starts.
 5. A test fails unexpectedly; the agent adds *Fix flaky timezone test* after *Run tests* —
-   it appears in the flow tagged **Added later**, and in the timeline.
-6. At the end the progress score is complete, the *Planned vs. executed* panel separates the
-   four planned steps from the added one, and the timeline lists the whole session in order.
+   it appears in the flow tagged **Added later**, under *Planned vs. executed*, and in the
+   timeline.
+6. At the end the progress score is complete, the *Planned vs. executed* tab separates the
+   four planned steps from the added one, and the *Timeline* tab lists the whole session in
+   order.
 
 ## Quick chats
 

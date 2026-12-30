@@ -12,7 +12,9 @@ In the **New task** dialog, use the *Workspace folders* field:
 
 1. Type a path (or click **Browse…**) and press **Enter** / **Add folder** — the folder is
    added as a chip. Repeat for as many folders as you need (chips of recently used folders
-   are one-click adds too).
+   are one-click adds too). Inside the *Browse…* picker the **New folder** button creates a
+   folder inline: click it, rename the pre-filled name, press **Enter**, and the picker
+   opens the new folder so **Select this folder** adds it to the workspace.
 2. The **first** folder is marked **main**: it is the primary folder used for relative paths,
    project standards (`AGENTS.md`) and change tracking/baselines. The other folders are
    additional roots. Removing a chip and re-adding changes which folder is main.

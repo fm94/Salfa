@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import mimetypes
 import os
 import platform
 import secrets
@@ -1067,6 +1068,29 @@ async def task_file(request: Request, tid: str, path: str, root: str = "") -> di
         raise _bad(str(exc)) from exc
 
 
+@router.get("/tasks/{tid}/file-raw", dependencies=[Depends(require_auth)])
+async def task_file_raw(request: Request, tid: str, path: str, root: str = "") -> FileResponse:
+    """Serve a workspace file as raw bytes (Files-tab image previews and binary downloads)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    try:
+        target = await asyncio.to_thread(rt.workfile_path, task, path, root=root)
+    except ValueError as exc:
+        raise _bad(str(exc)) from exc
+    try:
+        size = target.stat().st_size
+    except OSError as exc:
+        raise _bad(f"could not read file: {exc}") from exc
+    if size > 64 * 1024 * 1024:
+        raise _bad("file is larger than the 64 MB raw preview limit")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(
+        target,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store", "Content-Disposition": f'inline; filename="{target.name}"'},
+    )
+
+
 @router.put("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
 async def task_file_write(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
     """Save the Files-tab editor buffer back to disk (inside one of the task's workspace folders)."""
@@ -1183,6 +1207,32 @@ async def fs_browse(request: Request, path: str | None = None) -> dict[str, Any]
 @router.get("/fs/recent", dependencies=[Depends(require_auth)])
 async def fs_recent(request: Request) -> dict[str, Any]:
     return {"recent": rt_of(request).recent_dirs()}
+
+
+@router.post("/fs/mkdir", dependencies=[Depends(require_auth)])
+async def fs_mkdir(request: Request, body: dict = Body(...)) -> dict[str, Any]:
+    """Create a new folder inside an existing directory (used by the workspace folder browser)."""
+    parent_raw = str(body.get("parent") or "").strip()
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise _bad("folder name is required")
+    if name in (".", "..") or any(ch in name for ch in ("/", "\\", "\x00")):
+        raise _bad("folder name cannot contain path separators")
+    parent = Path(parent_raw).expanduser() if parent_raw else Path.home()
+    try:
+        parent = parent.resolve()
+    except OSError:
+        raise _bad("invalid parent path") from None
+    if not parent.is_dir():
+        raise _bad(f"not a directory: {parent}")
+    target = parent / name
+    if target.exists():
+        raise _bad(f"a file or folder named '{name}' already exists")
+    try:
+        target.mkdir()
+    except OSError as exc:
+        raise _bad(f"could not create folder: {exc}") from exc
+    return {"path": str(target), "name": target.name, "parent": str(parent)}
 
 
 # ---------------------------------------------------------------------------

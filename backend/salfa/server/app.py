@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from .. import __version__
 from ..runtime import Runtime
 from .api import router
+from .terminal import serve_terminal
 
 # Only browser origins served from the local machine (the Vite dev server or another local
 # Salfa instance) may make cross-origin requests by default. Remote UIs are served by the
@@ -201,6 +202,27 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
             pass
         finally:
             rt.events.unsubscribe(queue)
+
+    @app.websocket("/api/tasks/{tid}/terminal/ws")
+    async def terminal_endpoint(websocket: WebSocket, tid: str) -> None:
+        if not _websocket_origin_allowed(websocket):
+            await websocket.close(code=4403)
+            return
+        protocols = [p.strip() for p in (websocket.headers.get("sec-websocket-protocol") or "").split(",") if p.strip()]
+        token = websocket.query_params.get("token") or websocket.headers.get("x-salfa-token") or ""
+        subprotocol: str | None = None
+        if not token and len(protocols) >= 2 and protocols[0] == "salfa":
+            token = protocols[1]
+            subprotocol = "salfa"
+        if not token or not secrets.compare_digest(token, rt.token):
+            await websocket.close(code=4401)
+            return
+        task = rt.db.get_task(tid)
+        if task is None or str(task.get("kind") or "task") != "task":
+            await websocket.close(code=4404)
+            return
+        await websocket.accept(subprotocol=subprotocol)
+        await serve_terminal(websocket, task)
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str, request: Request):
