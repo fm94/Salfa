@@ -15,7 +15,6 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .paths import Paths
-from .tool_sets import CHAT_TOOL_NAMES, CHAT_TOOL_NAME_SET
 from .util import (
     atomic_write_text,
     env_ref,
@@ -111,20 +110,6 @@ class WebSettings(_Model):
     timeout_s: int = 20                        # per HTTP request / search budget
     extract_max_chars: int = 15_000            # default per-page char budget for web_extract
     allow_private_urls: bool = False           # SSRF guard off for localhost/LAN pages (metadata endpoints stay blocked)
-
-
-class ChatSettings(_Model):
-    """Complex chat defaults (Settings → Chats). Quick chats always use the web tools."""
-
-    tools: list[str] = Field(default_factory=lambda: list(CHAT_TOOL_NAMES))
-
-    def normalized_tools(self) -> list[str]:
-        out: list[str] = []
-        for raw in self.tools or []:
-            name = str(raw or "").strip()
-            if name in CHAT_TOOL_NAME_SET and name not in out:
-                out.append(name)
-        return out
 
 
 class AgentSettings(_Model):
@@ -288,7 +273,6 @@ class Settings(_Model):
     auxiliary: AuxSettings = Field(default_factory=AuxSettings)
     providers: dict[str, ProviderSettings] = Field(default_factory=dict)
     agent: AgentSettings = Field(default_factory=AgentSettings)
-    chat: ChatSettings = Field(default_factory=ChatSettings)
     approvals: ApprovalsSettings = Field(default_factory=ApprovalsSettings)
     learning: LearningSettings = Field(default_factory=LearningSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
@@ -371,10 +355,15 @@ class SettingsManager:
             except OSError:
                 pass
         if paths.config.exists():
+            legacy_chat_key = False
             try:
                 raw = yaml.safe_load(paths.config.read_text(encoding="utf-8")) or {}
             except yaml.YAMLError as exc:  # pragma: no cover - corrupted file path
                 raise SettingsError(f"config.yaml is not valid YAML: {exc}") from exc
+            if isinstance(raw, dict) and "chat" in raw:
+                # Complex chats were removed; drop the obsolete `chat` section on next save.
+                raw.pop("chat", None)
+                legacy_chat_key = True
             try:
                 self.settings = Settings.model_validate(raw)
             except ValidationError as exc:
@@ -382,8 +371,9 @@ class SettingsManager:
         else:
             self.settings = Settings()
             self.save()
+            legacy_chat_key = False
         # Upgrade configs that still hold the pre-web-tools quick-chat prompt verbatim.
-        changed = False
+        changed = legacy_chat_key
         if str(self.settings.context.quick_chat_prompt or "").strip() == OLD_QUICK_CHAT_PROMPT:
             self.settings.context.quick_chat_prompt = QUICK_CHAT_PROMPT_DEFAULT
             changed = True
@@ -423,12 +413,6 @@ class SettingsManager:
             # The old `learning.trigger` field is ignored by the schema; saving the migrated
             # config removes it. Reflection is only ever triggered explicitly now.
             self.settings.migrations = [*self.settings.migrations, MIGRATION_LEARNING_MANUAL_ONLY]
-            changed = True
-        # Keep complex-chat tools clean even when edited by hand: only known built-in tools,
-        # no duplicates. A config without `chat` gets the defaults from ChatSettings.
-        clean_chat_tools = self.settings.chat.normalized_tools()
-        if clean_chat_tools != list(self.settings.chat.tools or []):
-            self.settings.chat.tools = clean_chat_tools
             changed = True
         if MIGRATION_COMMANDCODE_ZDR not in done:
             for pid, prov in self.settings.providers.items():
@@ -493,7 +477,6 @@ class SettingsManager:
             new_settings = Settings.model_validate(merged)
         except ValidationError as exc:
             raise SettingsError(str(exc)) from exc
-        new_settings.chat.tools = new_settings.chat.normalized_tools()
 
         # Persist any new literal provider API keys into .env
         for pid, prov in new_settings.providers.items():

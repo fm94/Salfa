@@ -4,7 +4,7 @@
 
 | Goal | How the architecture serves it |
 | --- | --- |
-| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`, `<attachments>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (11 builtins + task-only `workflow_plan` / `workflow_update`; complex chats use a settings-selected subset); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
+| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`, `<attachments>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (11 builtins + task-only `workflow_plan` / `workflow_update`; quick chats use only the two web tools); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
 | **Own agent loop, no framework** | `runtime.py` implements the loop directly on top of provider clients (`providers/*`). This gives control over the exact wire bytes (prefix stability), reasoning passthrough (`reasoning_content` echo), approvals, steering, streaming, usage/cache accounting and error retries — things third-party loops abstract away or fight against. |
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
@@ -40,7 +40,7 @@ backend/salfa/
 ├── db.py                      SQLite schema + DAO (tasks, messages, approvals, questions, …)
 ├── runtime.py                 Runtime + TaskSession (the agent core), workspace tools, refs, events, usage/cost accounting, attachment storage/image harvesting
 ├── attachments.py             upload validation (base64/size/mime sniffing), filename sanitization, text/PDF/Office extraction, `<attachments>` block, MEDIA/tool image-ref scanning
-├── tool_sets.py               shared builtin tool name sets (`CHAT_TOOL_NAMES`, `WEB_TOOL_NAMES`, `WORKFLOW_TOOL_NAMES`)
+├── tool_sets.py               shared builtin tool name sets (`WEB_TOOL_NAMES`, `WORKFLOW_TOOL_NAMES`)
 ├── pricing.py                 models.dev pricing catalog (CommandCode / Copilot cost estimates, 24 h cache)
 ├── events.py                  EventBus (subscriber queues + persistence hook)
 ├── approval.py                needs_approval policy, remember rules, previews helpers (with runtime)
@@ -79,9 +79,9 @@ frontend/src/
 ├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts, attachments.ts (authenticated blob URL cache/download)
 ├── components/                ui.tsx, Sidebar, Landing, HomeScreen, NewTaskDialog, DirBrowser, ModelPicker, CodeView, QuickOpen, DiffView, StatusBar, ChipSelect, SalfaMark, AttachmentView (inline images/files), TerminalPane (collapsible task terminal)
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
-├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/{ProvidersSettings, ChatsSection, StatsSection, UpdateSection}
+├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/{ProvidersSettings, StatsSection, UpdateSection}
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (50 specs)
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (53 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1, install-release.sh/.ps1/.cmd (prebuilt binary), build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
 packaging/                     PyInstaller entry.py + salfa.spec for standalone binaries
 desktop/                       Electron shell (main.js) + electron-builder config + build/ icons (bundles the standalone binary)

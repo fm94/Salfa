@@ -205,7 +205,7 @@ database, config, frontend build, token and reports readable answers.
   GitHub branch link appears only when the folder has a `github.com` remote.
 - **PR list is empty after reload** — PR links are saved on the task the moment you press
   *Add PR link* (`tasks.prs`); check you are looking at the same task and that the URL starts
-  with `http://` or `https://`. Quick chats and complex chats have no PR button (use a task).
+  with `http://` or `https://`. Quick chats have no PR button (use a task).
 - **Statistics show 0 tokens for the period** — usage is recorded per model call; check the
   selected period (try *All time*) and that the provider reports usage. Old calls outside the
   window are excluded by design.
@@ -251,7 +251,7 @@ database, config, frontend build, token and reports readable answers.
   plan with `workflow_plan`. If your task was created before 0.6.0 and its existing prompt
   epoch has no workflow instructions, start a new task (or use *Reload context*) so the agent
   gets them; otherwise check the chat for a tool error (plan already exists → the agent must
-  use `workflow_update`; quick chats and complex chats cannot have a plan).
+  use `workflow_update`; quick chats cannot have a plan).
 - **A step stays "in progress"** — the agent updates the plan with `workflow_update`. You can
   steer it: “mark the current workflow step done and continue”. Marking a step `done` or
   `skipped` starts the next pending one automatically.
@@ -289,14 +289,10 @@ database, config, frontend build, token and reports readable answers.
 
 ## Tools, MCP and the CLI bridge
 
-- **Complex chat doesn't have a tool I expect** — open **Settings → Chats**, tick the tool and
-  save, then start a new complex chat (existing ones keep the tool list frozen in their prompt
-  epoch). Also check the agent's tool allowlist and Web access (`web.enabled`); workflow tools
-  are task-only. For MCP servers/custom tools keep `shell` enabled and use the CLI bridge
+- **A task doesn't have a tool I expect** — check the agent's tool allowlist and Web access
+  (`web.enabled`); workflow tools are task-only and quick chats always get only the web
+  tools. For MCP servers/custom tools keep `shell` enabled and use the CLI bridge
   (`salfa tool list` / `salfa tool schema` / `salfa tool call`).
-- **Complex chat can't find a relative file** — complex chats have no workspace folder:
-  shell and relative file paths resolve against your home folder; use absolute paths (or
-  `~/…`) for files anywhere else. Reads/writes/commands still follow the approval mode.
 - **A message with an image fails at the model** — the provider rejected image input for that
   model (not every model accepts `image_url` parts). Switch to a vision-capable model or send
   the content as text/file; text attachments never use vision support. Upload limits are 8

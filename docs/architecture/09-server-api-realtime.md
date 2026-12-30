@@ -136,16 +136,16 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | Method & path | Body → Response |
 | --- | --- |
 | `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
-| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick"|"chat", extra_dirs?}` → `{task}`; quick chats and **complex chats (`kind:"chat"`)** need no workspace (complex chats ignore any `workdir`/`extra_dirs`, store `workdir: ""`, `extra_dirs: []`, `baseline = None`, use `settings.chat.tools` / no workflow tools, and are created immediately like quick chats); non-quick tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
+| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?}` → `{task}`; `kind` must be `task` or `quick` (anything else → 400); quick chats need no workspace (`workdir: ""`, `extra_dirs: []`, `baseline = None`, web tools only, created immediately); regular tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
 | `POST /api/tasks/{tid}/prs` · `DELETE /api/tasks/{tid}/prs/{pr_id}` | add `{root, url, title?}` / remove a PR link (validated http/https URL, known workspace root); returns `{task}` |
-| `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); regular tasks only (quick and complex chats return `roots: []`); 4 s cache, `refresh=1` bypasses |
+| `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); regular tasks only (quick chats return `roots: []`); 4 s cache, `refresh=1` bypasses |
 | `GET /api/stats?days=` | usage/task/learning statistics; `days` ∈ `7|30|90|365|0` (0 = all time; invalid → 400) |
 | `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
-| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, extra_dirs?, lifecycle?}` → `{task}` (`extra_dirs` rebuilds the epoch; forbidden on quick and complex chats; `reasoning_effort`/`approval_mode`/`lifecycle` are plain updates — no epoch bump) |
+| `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, extra_dirs?, lifecycle?}` → `{task}` (`extra_dirs` rebuilds the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode`/`lifecycle` are plain updates — no epoch bump) |
 | `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
 | `DELETE /api/tasks/{tid}` | → `{ok}`; stops the worker, deletes rows, emits `task.deleted` |
 | `GET /api/tasks/{tid}/messages?after_seq=` | → `{messages, stream}` |
-| `POST /api/tasks/{tid}/messages` | `{text, mode?, attachment_ids?}` → `{seq, mode}` (`sent` / `queue` / `steer`); validates + binds attachments, appends `<attachments>` block, expands refs (task/chat) & workflow status (task only); idle → starts the worker |
+| `POST /api/tasks/{tid}/messages` | `{text, mode?, attachment_ids?}` → `{seq, mode}` (`sent` / `queue` / `steer`); validates + binds attachments, appends `<attachments>` block, expands refs (task only) & workflow status (task only); idle → starts the worker |
 | `POST /api/tasks/{tid}/attachments` | `{name, mime?, data}` (raw base64 or `data:` URL; ≤ 25 MB) → `{attachment: {id, name, mime, size, kind, source, created_at}}`; image bytes are sniffed; text/PDF/Office files get extracted `text_content`; blob stored under `<home>/attachments/<tid>/<id>.<ext>` (0600) |
 | `DELETE /api/tasks/{tid}/attachments/{aid}` | remove an uploaded (not yet sent) attachment → `{ok}`; deletes row + file |
 | `GET /api/attachments/{aid}?download=` | authenticated blob download/inline response (`FileResponse`, `Cache-Control: private, max-age=3600`, `Content-Disposition` inline by default, attachment with `download=1`) |
@@ -174,6 +174,9 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `GET /api/tasks/{tid}/files?path=&root=` | lazy directory listing for a workspace root (`{path, entries: [{name, path, type, size?, changed?}]}`) |
 | `GET /api/tasks/{tid}/file?path=&root=` | file content `{path, content, size, mime, binary, truncated?, editable, lang?, changed?}` (≤ ~600 KB read, 2 MB edit limit) |
 | `GET /api/tasks/{tid}/file-raw?path=&root=` | raw workspace file bytes (`FileResponse`, guessed `Content-Type`, `Content-Disposition: inline`, `Cache-Control: no-store`, ≤ 64 MB) — used by the Files tab's image preview and downloads; requires auth and stays inside the workspace |
+| `POST /api/tasks/{tid}/file/rename` | `{path, name, root?}` → `{path, old_path, root, name}`; renames one file in place (same folder), refusing invalid names, path escapes, existing targets and missing files |
+| `POST /api/tasks/{tid}/file/duplicate` | `{path, root?}` → `{path, root, name}`; copies the file next to itself as `<name> copy.<ext>` (or `copy 2`, …) |
+| `DELETE /api/tasks/{tid}/file?path=&root=` | `{ok, path}`; deletes one workspace file (never a directory), auth required |
 | `PUT /api/tasks/{tid}/file` | `{path, content, root?}` → saves UTF-8 text to disk → `{ok, bytes}` |
 | `GET /api/tasks/{tid}/search?q=&case_sensitive=&regex=&whole_word=&limit=` | → `{results: [{path, root?, matches: [{line, text, col?, len?}]}], total, files, truncated?}` across all roots |
 | `GET /api/tasks/{tid}/file-index` | → `{files: [relative paths across roots, capped 20 000], truncated}` |
@@ -257,8 +260,9 @@ projection. Clients ignore the omitted fields (the SPA `Task` type marks them op
   `{type: "input", data}` (raw bytes written to the PTY, e.g. command + `\r` or `\x03`),
   `{type: "resize", cols, rows}`, `{type: "close"}`. POSIX uses `pty.openpty()` with a
   non-blocking master fd driven by `loop.add_reader` and a new session (`setsid` +
-  `TIOCSCTTY`) running `$SHELL -i` with `TERM=dumb`/`NO_COLOR=1`; Windows falls back to a
-  pipe shell (`pwsh`/`powershell`/`cmd`) with a reader thread. Disconnect/close terminates the
+  `TIOCSCTTY`) running `$SHELL -i` with `TERM=xterm-256color` / `COLORTERM=truecolor` (full
+  readline/tab-completion/colour behaviour; `NO_COLOR` removed from the shell env); Windows
+  falls back to a pipe shell (`pwsh`/`powershell`/`cmd`) with a reader thread. Disconnect/close terminates the
   shell's process group (`killpg` SIGTERM, then wait/kill). Only the task's main `workdir` is
   used — extra workspace folders are reachable from the shell by path as usual.
 

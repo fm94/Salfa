@@ -54,9 +54,6 @@ class ToolContext:
     # Additional workspace folders (name → path) from the task's extra_dirs. File tools accept
     # absolute paths inside any of them and `<name>/…` paths relative to their root.
     extra_roots: dict[str, Path] = field(default_factory=dict)
-    # Complex chats have no workspace folder: absolute paths are accepted anywhere and relative
-    # paths resolve against workdir (the user's home folder).
-    allow_any_path: bool = False
 
     def skill_disabled(self) -> list[str]:
         return list(self.settings.skills.disabled)
@@ -217,8 +214,6 @@ def _is_within(root: Path, target: Path) -> bool:
 
 def _allowed_roots(ctx: ToolContext) -> str:
     parts = [str(ctx.workdir.resolve())] + [f"{name}: {path.resolve()}" for name, path in ctx.extra_roots.items()]
-    if not ctx.extra_roots and ctx.allow_any_path:
-        return f"{ctx.workdir.resolve()} (and absolute paths anywhere)"
     return ", ".join(parts)
 
 
@@ -229,9 +224,6 @@ def _resolve(ctx: ToolContext, path: Any, *, must_exist: bool = False) -> Path |
       - relative to the primary working directory (`src/app.py`)
       - `<folder-name>/…` for an additional workspace folder (`salfa/backend/…`)
       - absolute paths inside any workspace folder
-
-    Complex chats (``allow_any_path``) have no workspace: absolute paths (and `~/…`) are
-    accepted anywhere; relative paths still resolve against ``ctx.workdir`` (the home folder).
     """
     if not isinstance(path, str) or not path.strip():
         return "path must be a non-empty string"
@@ -241,10 +233,9 @@ def _resolve(ctx: ToolContext, path: Any, *, must_exist: bool = False) -> Path |
             target = raw.resolve()
         except OSError as exc:
             return f"invalid path {path}: {exc}"
-        if not ctx.allow_any_path:
-            roots = [ctx.workdir, *ctx.extra_roots.values()]
-            if not any(_is_within(root, target) for root in roots):
-                return f"path escapes the workspace: {path} (allowed roots: {_allowed_roots(ctx)})"
+        roots = [ctx.workdir, *ctx.extra_roots.values()]
+        if not any(_is_within(root, target) for root in roots):
+            return f"path escapes the workspace: {path} (allowed roots: {_allowed_roots(ctx)})"
     else:
         try:
             target = ensure_within(ctx.workdir, raw)

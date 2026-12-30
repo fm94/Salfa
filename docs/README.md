@@ -39,7 +39,7 @@ browser (React GUI) ──HTTP/WS──▶ FastAPI (server/app.py, server/api.py
 
 ## Where things are
 
-- User guides → [`docs/user/`](user/README.md) — including [Complex chats, attachments & inline screenshots](user/14-complex-chats.md)
+- User guides → [`docs/user/`](user/README.md) — including [Attachments & inline screenshots](user/14-attachments.md)
 - Architecture & developer guides → [`docs/architecture/`](architecture/README.md)
 - Maintainer: cutting a release → [`RELEASING.md`](RELEASING.md) (versioning, GitHub Actions
   pipeline, release binaries, installers, optional PyPI / code signing) and

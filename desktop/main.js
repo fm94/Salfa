@@ -1,7 +1,7 @@
 // Salfa desktop shell: starts the bundled Salfa backend on a free local port, waits until it
 // answers /api/health, then shows the web UI in its own window (taskbar entry, Start menu /
 // dock shortcut from the installer). The CLI (`salfa serve`) and the browser UI stay available.
-const { app, BrowserWindow, Menu, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, shell, session } = require('electron');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -159,6 +159,7 @@ function stopServer() {
 }
 
 function createWindow(url) {
+  const isMac = process.platform === 'darwin';
   const win = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -168,7 +169,13 @@ function createWindow(url) {
     backgroundColor: '#0f1117',
     autoHideMenuBar: true,
     show: false,
+    // Native-feeling chrome: macOS keeps the inset traffic lights (hidden title bar); Windows
+    // and Linux remove the OS title frame entirely and the web UI draws its own controls.
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 10 } }
+      : { frame: false }),
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -179,6 +186,13 @@ function createWindow(url) {
     },
   });
   win.once('ready-to-show', () => win.show());
+  const sendMaximized = () => {
+    if (!win.isDestroyed()) win.webContents.send('window:maximized-changed', win.isMaximized());
+  };
+  win.on('maximize', sendMaximized);
+  win.on('unmaximize', sendMaximized);
+  win.on('enter-full-screen', sendMaximized);
+  win.on('leave-full-screen', sendMaximized);
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (isAppUrl(target)) return { action: 'allow' };
     openExternalSafely(target);
@@ -236,6 +250,27 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function registerWindowIpc() {
+  ipcMain.on('window:minimize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) win.minimize();
+  });
+  ipcMain.on('window:toggle-maximize', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+  ipcMain.on('window:close', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) win.close();
+  });
+  ipcMain.handle('window:is-maximized', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return !!(win && win.isMaximized());
+  });
+}
+
 async function boot() {
   const port = await findFreePort();
   serverUrl = `http://127.0.0.1:${port}`;
@@ -255,6 +290,7 @@ if (!gotLock) {
     }
   });
   app.whenReady().then(async () => {
+    registerWindowIpc();
     // The UI only needs clipboard writes; deny camera, mic, geolocation, notifications, etc.
     try {
       const allowed = new Set(['clipboard-sanitized-write']);

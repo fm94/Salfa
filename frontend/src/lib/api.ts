@@ -210,6 +210,9 @@ function buildApi(getTarget: () => ApiTarget) {
   file: (taskId: string, path: string, root = '') => get<{ path: string; root?: string; content: string; size: number; mime?: string; binary: boolean; truncated: boolean }>(`/api/tasks/${taskId}/file${qs({ path, root })}`),
   fileBlob: (taskId: string, path: string, root = '') => requestBlob(`/api/tasks/${taskId}/file-raw${qs({ path, root })}`),
   writeFile: (taskId: string, path: string, content: string, root = '') => put<{ ok: boolean; path: string; root?: string; size: number }>(`/api/tasks/${taskId}/file`, { path, content, root }),
+  renameFile: (taskId: string, path: string, name: string, root = '') => post<{ path: string; old_path: string; root?: string; name: string }>(`/api/tasks/${taskId}/file/rename`, { path, name, root }),
+  duplicateFile: (taskId: string, path: string, root = '') => post<{ path: string; root?: string; name: string }>(`/api/tasks/${taskId}/file/duplicate`, { path, root }),
+  deleteFile: (taskId: string, path: string, root = '') => del<{ ok: boolean; path: string }>(`/api/tasks/${taskId}/file${qs({ path, root })}`),
   searchText: (taskId: string, q: string, opts: { case_sensitive?: boolean; regex?: boolean; whole_word?: boolean; limit?: number } = {}) =>
     get<SearchResponse>(`/api/tasks/${taskId}/search${qs({ q, ...opts })}`),
   fileIndex: (taskId: string) => get<{ files: string[]; truncated: boolean; roots?: WorkspaceRoot[] }>(`/api/tasks/${taskId}/file-index`),

@@ -3,14 +3,26 @@
 
 /* ------------------------------------------------------------ quick chats + sidebar */
 
-.quickchat-btn {
-  display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; height: 32px;
-  border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--panel);
-  color: var(--text-2); font-size: 12.5px; font-weight: 600; transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+.sidebar__new { position: relative; }
+.newtask-btn { position: relative; }
+.newtask-btn__chev { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); opacity: 0.8; pointer-events: none; }
+.newmenu {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; padding: 5px;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel);
+  box-shadow: var(--shadow-md, 0 16px 40px rgba(0, 0, 0, 0.35));
+  display: flex; flex-direction: column; gap: 2px;
 }
-.quickchat-btn:hover { background: var(--panel-2); color: var(--text); border-color: var(--border-strong); }
-.quickchat-btn:disabled { opacity: 0.6; }
-.quickchat-btn svg { color: var(--amber); }
+.newmenu__item {
+  display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 8px 9px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text);
+  text-align: left; cursor: pointer;
+}
+.newmenu__item:hover { background: var(--panel-2); }
+.newmenu__item:disabled { opacity: 0.6; cursor: default; }
+.newmenu__item svg { color: var(--accent-strong); flex: none; margin-top: 2px; }
+.newmenu__item span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.newmenu__item b { font-size: 12.5px; font-weight: 620; }
+.newmenu__item small { font-size: 10.5px; color: var(--text-3); }
 
 .tasklist__section {
   display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em;
@@ -521,12 +533,6 @@
 .task-item.task-life-abandoned:not(.is-active) { opacity: 0.62; box-shadow: inset 2px 0 0 color-mix(in srgb, var(--red) 50%, transparent); }
 .task-item.task-life-abandoned:not(.is-active) .task-item__title { text-decoration: line-through; text-decoration-color: var(--text-3); }
 .task-item.task-item--running:not(.is-active) { box-shadow: inset 2px 0 0 var(--accent); }
-.task-state-tag { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 4px; border-radius: 4px; white-space: nowrap; }
-.task-state-tag.is-done { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
-.task-state-tag.is-abandoned { color: var(--text-3); background: var(--panel-3); }
-.task-state-tag.is-running { color: var(--accent-strong); background: var(--accent-soft); }
-.task-state-tag.is-waiting { color: var(--amber); background: var(--amber-soft); }
-.task-state-tag.is-error { color: var(--red); background: var(--red-soft); }
 .task-item__prs { display: inline-flex; align-items: center; gap: 2px; color: var(--accent-strong); font-size: 10.5px; margin-left: 2px; }
 
 .prs { display: flex; flex-direction: column; gap: 14px; }
@@ -646,11 +652,6 @@
   .stats-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* ---------------------------------------------- complex chats (middle mode) */
-.complexchat-btn svg { color: var(--sky, var(--accent-strong)); }
-.task-item__chaticon { color: var(--sky, var(--accent-strong)); margin-right: 4px; flex: none; }
-.task-item--chat .task-item__title { font-weight: 560; }
-
 /* ---------------------------------------------- chat attachments */
 .composer__file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 .composer__attach-wrap { position: relative; display: inline-flex; flex: none; }
@@ -706,35 +707,30 @@
 .toolcard > .msg__images { padding: 0 10px 9px; margin-top: 0; }
 .toolcard > .msg__images .att-image-btn img { max-width: 320px; max-height: 240px; }
 
-/* ---------------------------------------------- Settings → Chats */
-.toolcfg__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-.toolcfg__count { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); font-weight: 560; }
-.toolcfg { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 7px; max-height: 430px; overflow-y: auto; padding-right: 2px; }
-.toolcfg__row {
-  position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px;
-  border: 1px solid var(--border); border-radius: 9px; background: var(--panel); cursor: pointer;
-  transition: border-color var(--t-fast), background var(--t-fast);
+/* ---------------------------------------------- prompt copy + file context menu */
+.msg__copy {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-3);
+  cursor: pointer; transition: background var(--t-fast), color var(--t-fast);
 }
-.toolcfg__row:hover { border-color: var(--border-strong); background: var(--panel-2); }
-.toolcfg__row.is-on { border-color: var(--accent-line); background: var(--accent-soft); }
-.toolcfg__check { position: absolute; opacity: 0; pointer-events: none; }
-.toolcfg__box {
-  width: 16px; height: 16px; flex: none; margin-top: 1px; border-radius: 5px; border: 1px solid var(--border-strong);
-  display: grid; place-items: center; background: var(--panel-2); color: var(--accent-ink);
+.msg__copy:hover { background: var(--panel-3); color: var(--text); }
+.msg__copy.is-copied { color: var(--green); }
+.ctxmenu {
+  position: fixed; z-index: 230; min-width: 190px; padding: 5px;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel);
+  box-shadow: var(--shadow-md, 0 16px 40px rgba(0, 0, 0, 0.38));
+  display: flex; flex-direction: column; gap: 1px;
 }
-.toolcfg__row.is-on .toolcfg__box { background: var(--accent); border-color: var(--accent); }
-.toolcfg__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.toolcfg__name { font-size: 12px; font-weight: 650; color: var(--text); }
-.toolcfg__desc { font-size: 10.5px; line-height: 1.35; color: var(--text-3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.toolcfg__warn { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--amber-line, var(--border)); border-radius: 8px; background: var(--amber-soft, var(--panel-2)); font-size: 11.5px; color: var(--text-2); }
-.chatmodes { display: flex; flex-direction: column; gap: 8px; }
-.chatmodes__row { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: baseline; font-size: 12px; color: var(--text-2); padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.chatmodes__row:last-child { border-bottom: none; padding-bottom: 0; }
-.chatmodes__row b { color: var(--text); font-weight: 620; }
-@media (max-width: 620px) {
-  .chatmodes__row { grid-template-columns: 1fr; gap: 2px; }
-  .toolcfg { grid-template-columns: 1fr; max-height: none; }
+.ctxmenu__item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text);
+  font-size: 12.5px; text-align: left; cursor: pointer;
 }
+.ctxmenu__item:hover { background: var(--panel-2); }
+.ctxmenu__item svg { color: var(--text-2); flex: none; }
+.ctxmenu__item.is-danger { color: var(--red); }
+.ctxmenu__item.is-danger svg { color: var(--red); }
+.ctxmenu__sep { height: 1px; margin: 4px 6px; background: var(--border); }
 
 /* ---------------------------------------------- task terminal sidebar */
 .terminal-rail {
@@ -768,27 +764,22 @@
 .terminal-pane__shell { color: var(--text-3); font-size: 10px; flex: none; opacity: 0.75; }
 .terminal-pane__actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .terminal-pane__actions .iconbtn { width: 25px; height: 25px; }
+.terminal-pane--hidden { display: none; }
 .terminal-pane__body {
-  flex: 1; min-height: 0; overflow-y: auto; padding: 9px 11px; background: var(--bg);
-  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45;
+  position: relative; flex: 1; min-height: 0; overflow: hidden; padding: 6px 4px 6px 8px;
+  background: var(--bg); display: flex;
 }
-.terminal-pane__output { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-family: inherit; font-size: inherit; line-height: inherit; }
-.terminal-pane__hint { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; margin-bottom: 6px; }
-.terminal-pane__hint.is-err { color: var(--red); }
-.terminal-pane__hint .linkbtn { color: var(--accent-strong); text-decoration: underline; font-size: 11px; }
-.terminal-pane__form {
-  display: flex; align-items: center; gap: 6px; flex: none; padding: 6px 8px;
-  border-top: 1px solid var(--border); background: var(--panel);
+.terminal-pane__host { flex: 1; min-width: 0; min-height: 0; height: 100%; }
+.terminal-pane__host .xterm { height: 100%; }
+.terminal-pane__host .xterm-viewport { background: transparent !important; }
+.terminal-pane__host .xterm-screen { outline: none; }
+.terminal-pane__overlay {
+  position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 6px;
+  padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel);
+  color: var(--text-3); font-size: 11px; box-shadow: var(--shadow-sm);
 }
-.terminal-pane__prompt { color: var(--accent-strong); font-family: var(--font-mono); font-size: 12.5px; flex: none; }
-.terminal-pane__input {
-  flex: 1; min-width: 0; height: 28px; padding: 0 7px; border-radius: var(--r-xs);
-  border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-  font-family: var(--font-mono); font-size: 11.5px; outline: none;
-}
-.terminal-pane__input:focus { border-color: var(--accent-line); box-shadow: var(--ring); }
-.terminal-pane__input:disabled { opacity: 0.55; }
-.terminal-pane__form .btn { flex: none; }
+.terminal-pane__overlay.is-err { color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+.terminal-pane__overlay .linkbtn { color: var(--accent-strong); text-decoration: underline; font-size: 11px; }
 
 @media (max-width: 1050px) {
   .terminal-pane { width: 320px; }

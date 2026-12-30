@@ -703,6 +703,9 @@ async def list_tasks(request: Request) -> dict[str, Any]:
 async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any]:
     rt = rt_of(request)
     try:
+        kind = str(body.get("kind") or "task")
+        if kind not in ("task", "quick"):
+            raise _bad("kind must be 'task' or 'quick'")
         task = rt.create_task(
             agent_id=body.get("agent_id"),
             workdir=str(body.get("workdir") or ""),
@@ -712,7 +715,7 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             approval_mode=body.get("approval_mode") or None,
             title=body.get("title") or None,
             send_mode=body.get("send_mode") or None,
-            kind=str(body.get("kind") or "task"),
+            kind=kind,
             extra_dirs=body.get("extra_dirs") if isinstance(body.get("extra_dirs"), list) else None,
             defer_baseline=True,
         )
@@ -1089,6 +1092,50 @@ async def task_file_raw(request: Request, tid: str, path: str, root: str = "") -
         media_type=media_type,
         headers={"Cache-Control": "no-store", "Content-Disposition": f'inline; filename="{target.name}"'},
     )
+
+
+@router.post("/tasks/{tid}/file/rename", dependencies=[Depends(require_auth)])
+async def task_file_rename(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Rename a workspace file in place (Files tab context menu)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    path = str(body.get("path") or "")
+    name = str(body.get("name") or "")
+    root = str(body.get("root") or "")
+    if not path or not name.strip():
+        raise _bad("path and name are required")
+    try:
+        return await asyncio.to_thread(rt.file_rename, task, path, name, root)
+    except (ValueError, OSError) as exc:
+        raise _bad(str(exc)) from exc
+
+
+@router.post("/tasks/{tid}/file/duplicate", dependencies=[Depends(require_auth)])
+async def task_file_duplicate(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    """Duplicate a workspace file next to itself (Files tab context menu)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    path = str(body.get("path") or "")
+    root = str(body.get("root") or "")
+    if not path:
+        raise _bad("path is required")
+    try:
+        return await asyncio.to_thread(rt.file_duplicate, task, path, root)
+    except (ValueError, OSError) as exc:
+        raise _bad(str(exc)) from exc
+
+
+@router.delete("/tasks/{tid}/file", dependencies=[Depends(require_auth)])
+async def task_file_delete(request: Request, tid: str, path: str, root: str = "") -> dict[str, Any]:
+    """Delete a workspace file (Files tab context menu)."""
+    rt = rt_of(request)
+    task = _task_or_404(rt, tid)
+    if not path:
+        raise _bad("path is required")
+    try:
+        return await asyncio.to_thread(rt.delete_workfile, task, path, root)
+    except (ValueError, OSError) as exc:
+        raise _bad(str(exc)) from exc
 
 
 @router.put("/tasks/{tid}/file", dependencies=[Depends(require_auth)])

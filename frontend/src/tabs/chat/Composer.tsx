@@ -82,7 +82,6 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   const sendMessage = useStore((s) => s.sendMessage);
   const toast = useStore((s) => s.toast);
   const quick = task.kind === 'quick';
-  const complexChat = task.kind === 'chat';
   const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
 
   useEffect(() => {
@@ -511,9 +510,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
           rows={1}
           placeholder={quick
             ? 'Ask anything — quick chat searches the web and can read attached images…'
-            : complexChat
-              ? (running ? (mode === 'steer' ? 'Steer the agent — injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Ask anything — complex chat uses the tools from Settings → Chats…')
-              : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Message Salfa — type @ to reference a file or function…'}
+            : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Message Salfa — type @ to reference a file or function…'}
           value={text}
           onChange={(e) => {
             const v = e.target.value;
@@ -577,7 +574,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
               ]}
             />
             <span className="composer__hint">
-              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick || complexChat ? 'Enter to send · attach up to 8 images/files' : 'Enter to send · @ references · Shift+Enter for a new line')}
+              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? 'Enter to send · attach up to 8 images/files' : 'Enter to send · @ references · Shift+Enter for a new line')}
             </span>
           </div>
           <div className="composer__right">

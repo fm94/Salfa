@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3, Bot, Brain, Check, Cpu, Info, KeyRound, MessagesSquare, Palette, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2, Unplug,
+  BarChart3, Bot, Brain, Check, Cpu, Info, KeyRound, Palette, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2, Unplug,
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
@@ -12,14 +12,12 @@ import { serverUrl } from '../lib/servers';
 import { STATUS_ITEMS } from '../components/StatusBar';
 import { Badge, Button, Field, InlineError, Input, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
 import { ProvidersSettings } from './settings/ProvidersSettings';
-import { ChatsSection } from './settings/ChatsSection';
 import { StatsSection } from './settings/StatsSection';
 import { UpdateSection } from './settings/UpdateSection';
 import type { ApprovalMode, AuxTask, SendMode, WebSettings } from '../lib/types';
 
 const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[] = [
   { id: 'general', label: 'General', icon: SlidersHorizontal, desc: 'Defaults for new tasks' },
-  { id: 'chats', label: 'Chats', icon: MessagesSquare, desc: 'Complex chat tools' },
   { id: 'stats', label: 'Statistics', icon: BarChart3, desc: 'Tokens, cost, cache, tasks' },
   { id: 'providers', label: 'Providers', icon: KeyRound, desc: 'Endpoints, keys, models' },
   { id: 'models', label: 'Models & auxiliary', icon: Cpu, desc: 'Default model + per-purpose routing' },
@@ -913,7 +911,7 @@ export function SettingsPage({ section }: { section?: string }) {
   const current = useMemo(() => SECTIONS.find((s) => s.id === sec) || SECTIONS[0], [sec]);
   return (
     <div className="settings" data-testid="settings-page">
-      <PageHeader icon={current.icon} title="Settings" subtitle="Everything about Salfa lives here — statistics, providers and models, complex-chat tools, the agent loop, compaction, approvals, context standards, learning and appearance." />
+      <PageHeader icon={current.icon} title="Settings" subtitle="Everything about Salfa lives here — statistics, providers and models, the agent loop, compaction, approvals, context standards, learning and appearance." />
       <div className="settings__layout">
         <nav className="settings__nav">
           {SECTIONS.map((s) => (
@@ -925,7 +923,6 @@ export function SettingsPage({ section }: { section?: string }) {
         </nav>
         <div className="settings__content scroll-y" data-testid={`settings-section-${sec}`}>
           {sec === 'general' && <GeneralSection />}
-          {sec === 'chats' && <ChatsSection />}
           {sec === 'stats' && <StatsSection />}
           {sec === 'providers' && <ProvidersSettings />}
           {sec === 'models' && <ModelsSection />}

@@ -32,8 +32,10 @@ Download the installer for your platform from the
 | Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; the AppImage is portable: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
 
 The app starts the bundled backend on a free local port, opens the Salfa UI in its own window
-(taskbar / dock entry) and stops the backend when you close it. Fewer moving parts than the
-CLI, same data: tasks, settings and memory live in `~/.salfa`.
+(taskbar / dock entry) and stops the backend when you close it. The window is frameless like a
+native app: macOS keeps the inset traffic lights, Windows and Linux draw their own
+minimize / maximize / close buttons in the app's title bar. Fewer moving parts than the CLI,
+same data: tasks, settings and memory live in `~/.salfa`.
 
 ### Option A — standalone CLI binary (recommended for servers / terminals)
 
@@ -179,9 +181,9 @@ GUI — on the desktop app and localhost it signs in automatically) is always pr
 3. **New task** has a **Server** field: pick any server there and its agents, providers,
    models, recent folders and *Browse…* directory picker are loaded from that machine.
    Starting the task switches the default server to it and opens the task.
-4. **Quick chats and complex chats always use the local server** — there is no server
-   picker for them; starting one while a remote server is active creates the conversation
-   locally and switches back (file tools and MCP servers are those of the local machine).
+4. **Quick chats always use the local server** — there is no server picker for them;
+   starting one while a remote server is active creates the conversation locally and
+   switches back.
 
 Remote server profiles (including their tokens) are persisted by the local backend in
 `~/.salfa/servers.json` (`0600`) and cached in the browser's localStorage. That keeps them

@@ -108,6 +108,18 @@ async def test_terminal_session_runs_in_task_directory(repo: Path):
                 break
             text += chunk.decode("utf-8", "replace")
         assert "TERMINAL_ECHO_42" in text, text
+        # interactive terminal: full xterm terminfo + colour, so readline/tab completion work
+        session.write("printf 'TERMVAL:%s\\n' \"$TERM\"\r")
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline and "TERMVAL:xterm-256color" not in text:
+            try:
+                chunk = await asyncio.wait_for(session.read(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+            if chunk is None:
+                break
+            text += chunk.decode("utf-8", "replace")
+        assert "TERMVAL:xterm-256color" in text, text
         assert session.exit_code() is None
     finally:
         session.close()
@@ -149,3 +161,52 @@ def test_terminal_websocket_auth_and_echo(home: Path, repo: Path):
                 return r.status_code == 200
 
         assert asyncio.run(_still_ok())
+
+
+async def test_file_rename_duplicate_delete_and_guards(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    nested = repo / "sub"
+    nested.mkdir()
+    (nested / "notes.txt").write_text("alpha\n", encoding="utf-8")
+    (nested / "other.txt").write_text("beta\n", encoding="utf-8")
+    async with make_client(rt) as c:
+        tid = (await c.post("/api/tasks", headers=H, json={"workdir": str(repo)})).json()["task"]["id"]
+        base = f"/api/tasks/{tid}/file"
+
+        # rename keeps the folder and moves the content
+        r = await c.post(f"{base}/rename", headers=H, json={"path": "sub/notes.txt", "name": "renamed.txt"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["path"] == "sub/renamed.txt" and body["old_path"] == "sub/notes.txt"
+        assert not (nested / "notes.txt").exists()
+        assert (nested / "renamed.txt").read_text(encoding="utf-8") == "alpha\n"
+
+        # invalid names, clashes, escapes and missing files are refused
+        for bad in ["", " ", ".", "..", "a/b", "a\\b"]:
+            r = await c.post(f"{base}/rename", headers=H, json={"path": "sub/renamed.txt", "name": bad})
+            assert r.status_code == 400, bad
+        r = await c.post(f"{base}/rename", headers=H, json={"path": "sub/renamed.txt", "name": "other.txt"})
+        assert r.status_code == 400 and "already exists" in r.json()["detail"]
+        r = await c.post(f"{base}/rename", headers=H, json={"path": "../escape.txt", "name": "x.txt"})
+        assert r.status_code == 400
+        r = await c.post(f"{base}/rename", headers=H, json={"path": "sub/missing.txt", "name": "x.txt"})
+        assert r.status_code == 400
+
+        # duplicate creates unique sibling copies with the same bytes
+        r = await c.post(f"{base}/duplicate", headers=H, json={"path": "sub/renamed.txt"})
+        assert r.status_code == 200, r.text
+        assert r.json()["path"] == "sub/renamed copy.txt"
+        assert (nested / "renamed copy.txt").read_text(encoding="utf-8") == "alpha\n"
+        r = await c.post(f"{base}/duplicate", headers=H, json={"path": "sub/renamed.txt"})
+        assert r.json()["path"] == "sub/renamed copy 2.txt"
+        assert (nested / "renamed copy 2.txt").is_file()
+
+        # delete removes only the file (never a folder), and auth is enforced
+        r = await c.delete(base, headers=H, params={"path": "sub/renamed copy.txt"})
+        assert r.status_code == 200 and r.json()["ok"] is True
+        assert not (nested / "renamed copy.txt").exists()
+        r = await c.delete(base, headers=H, params={"path": "sub"})
+        assert r.status_code == 400 and "file not found" in r.json()["detail"]
+        r = await c.delete(base, headers=H, params={"path": "../escape.txt"})
+        assert r.status_code == 400
+        assert (await c.delete(base, params={"path": "sub/renamed.txt"})).status_code == 401

@@ -36,7 +36,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 289 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 286 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -57,8 +57,8 @@ env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # 
 Tests cover: config/settings & secrets, db, memory store (budgets/history), skills store,
 diffutil, changes (accept/reject), review, providers (httpx `MockTransport`, error
 classification, effort mapping, SSE parsing), agent loop (steering, queue, approvals,
-questions, stop/resume, retries, compaction, `@refs`, workflows, quick chats, complex chats &
-configured tools, attachments/multimodal wire parts, inline generated images, context toggles,
+questions, stop/resume, retries, compaction, `@refs`, workflows, quick chats,
+attachments/multimodal wire parts, inline generated images, context toggles,
 streaming/think splitter), API endpoints (FastAPI `TestClient`/httpx ASGI), MCP manager
 (fake stdio/http server objects), update (scratch git repos), workspace tools (list/read/
 write/search/symbols), learning (reflection parsing, apply/undo), cost (gateway `usage.cost`
@@ -87,7 +87,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 50 specs, ~2 min (serial, 1 worker)
+npx playwright test                  # 53 specs, ~2 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```

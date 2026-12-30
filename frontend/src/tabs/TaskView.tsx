@@ -160,9 +160,8 @@ export function TaskView({ taskId }: { taskId: string }) {
   const setTab = (t: TabId) => patchDetail(taskId, { tab: t });
 
   const quick = task.kind === 'quick';
-  const chat = task.kind === 'chat';
-  // Quick chats and complex chats are chat-like: no workspace, no task tabs, no task controls.
-  const simpleChat = quick || chat;
+  // Quick chats are chat-only: no workspace, no task tabs, no task controls.
+  const simpleChat = quick;
   const fullTask = !simpleChat;
   const extraDirs = task.extra_dirs || [];
   const wsRoots = [
@@ -223,7 +222,7 @@ export function TaskView({ taskId }: { taskId: string }) {
     }
   };
   const debugEnabled = !!settings?.debug.enabled;
-  // Chat-like views (quick + complex) have no tabs, except Chat + Debug while capture is enabled.
+  // Quick chats have no tabs, except Chat + Debug while capture is enabled.
   const taskTab: TabId = tab === 'debug' && !debugEnabled ? 'chat' : tab;
   const effTab: TabId = simpleChat
     ? (tab === 'debug' && debugEnabled ? 'debug' : 'chat')

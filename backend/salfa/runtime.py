@@ -14,6 +14,7 @@ import mimetypes
 import os
 import random
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -710,8 +711,6 @@ class TaskSession:
                 p["pre"] = (False, "Web access is disabled — enable it in Settings → Agent & compaction → Web access (web.enabled).", {})
             elif not agent.allows_tool(name):
                 p["pre"] = (False, f"Tool `{name}` is not enabled for agent '{agent.name}'.", {})
-            elif str(task.get("kind") or "task") == "chat" and name not in set(settings.chat.normalized_tools()):
-                p["pre"] = (False, f"Tool `{name}` is not enabled for complex chats. Enable it in Settings → Chats or use another tool.", {})
             elif str(task.get("kind") or "task") == "quick" and name not in WEB_TOOL_NAMES:
                 p["pre"] = (False, f"Tool `{name}` is not available in quick chats.", {})
             else:
@@ -779,9 +778,6 @@ class TaskSession:
         if str(fresh.get("kind") or "task") == "quick":
             await finish(False, "Quick chats have no workspace or workflow plan.")
             return
-        if str(fresh.get("kind") or "task") == "chat":
-            await finish(False, "Complex chats have no task workflow plan — use a task for workflow planning.")
-            return
         existing = fresh.get("workflow")
         if isinstance(existing, dict) and existing.get("steps"):
             await finish(
@@ -815,9 +811,6 @@ class TaskSession:
         fresh = db.get_task(task_id) or task
         if str(fresh.get("kind") or "task") == "quick":
             await finish(False, "Quick chats have no workspace or workflow plan.")
-            return
-        if str(fresh.get("kind") or "task") == "chat":
-            await finish(False, "Complex chats have no task workflow plan — use a task for workflow planning.")
             return
         current = fresh.get("workflow")
         if not isinstance(current, dict) or not current.get("steps"):
@@ -889,11 +882,6 @@ class TaskSession:
         if not agent.allows_tool(name):
             await finish(False, f"Tool `{name}` is not enabled for agent '{agent.name}'.")
             return
-        if str(task.get("kind") or "task") == "chat":
-            configured = set(settings.chat.normalized_tools())
-            if name not in configured:
-                await finish(False, f"Tool `{name}` is not enabled for complex chats. Enable it in Settings → Chats or use another tool.")
-                return
         if str(task.get("kind") or "task") == "quick" and name not in WEB_TOOL_NAMES:
             await finish(False, f"Tool `{name}` is not available in quick chats.")
             return
@@ -1000,15 +988,14 @@ class Runtime:
         self.update_cache_file = self.paths.home / "cache" / "update_status.json"
         self._update_lock = threading.Lock()
         self._auto_update_task: asyncio.Task | None = None
-        self._normalize_legacy_chat_tasks()
+        self._migrate_legacy_chat_tasks()
 
-    def _normalize_legacy_chat_tasks(self) -> None:
-        """Turn complex chats created by an earlier build into workspace-less quick-chat-like chats.
+    def _migrate_legacy_chat_tasks(self) -> None:
+        """Turn legacy complex chats (kind="chat") into workspace-less quick chats.
 
-        Older builds stored a workdir/extra_dirs and a full workspace prompt for kind="chat".
-        Complex chats now have no workspace; clear those columns and rebuild the frozen prompt
-        epoch (same epoch number, no cache-busting bump) so existing conversations match the UI
-        and the new tool semantics.
+        The complex-chat mode was removed; existing conversations keep their messages and
+        attachments but become quick chats (no workspace, web tools only) with a rebuilt
+        prompt epoch so their frozen prompt matches the new kind.
         """
         try:
             tasks = self.db.list_tasks()
@@ -1020,14 +1007,11 @@ class Runtime:
             task = self.db.get_task(str(summary["id"]))
             if task is None:
                 continue
-            legacy = bool(task.get("workdir")) or bool(task.get("extra_dirs")) or "complex-chat mode" not in str(task.get("system_prompt") or "")
-            if not legacy:
-                continue
             try:
-                self.db.update_task(task["id"], workdir="", extra_dirs=[], baseline=None)
+                self.db.update_task(task["id"], kind="quick", workdir="", extra_dirs=[], baseline=None)
                 self.build_epoch(task["id"], bump=False)
             except Exception:  # noqa: BLE001
-                logger.warning("could not normalize legacy complex chat %s", task["id"], exc_info=True)
+                logger.warning("could not migrate legacy complex chat %s", task["id"], exc_info=True)
 
     @property
     def settings(self):
@@ -1179,10 +1163,9 @@ class Runtime:
     def workspace(self, task: dict[str, Any]) -> list[dict[str, Any]]:
         """All folders of a task's workspace: primary first, then extra_dirs.
 
-        Quick chats and complex chats have no workspace (complex-chat file tools use the home
-        folder as their base and accept absolute paths anywhere).
+        Quick chats have no workspace.
         """
-        if str(task.get("kind") or "task") in ("quick", "chat"):
+        if str(task.get("kind") or "task") == "quick":
             return []
         roots: list[dict[str, Any]] = []
         wd = task.get("workdir") or ""
@@ -1355,7 +1338,7 @@ class Runtime:
         defer_baseline: bool = False,
     ) -> dict[str, Any]:
         settings = self.settings
-        kind = kind if kind in ("task", "quick", "chat") else "task"
+        kind = kind if kind in ("task", "quick") else "task"
         agent = self.resolve_agent(agent_id or "default")
         if agent is None:
             raise ValueError("no agent profiles exist")
@@ -1369,9 +1352,6 @@ class Runtime:
                 raise ValueError(f"working directory does not exist: {workdir}")
             wd = wd.resolve()
             extras = self._normalize_extra_dirs(extra_dirs, primary=str(wd))
-        # Complex chats are quick-chat-like: no workspace folders. Any workdir/extra_dirs an
-        # older client sends is ignored; file tools work from the home folder and accept
-        # absolute paths anywhere.
 
         if not provider_id or not model:
             ap, am = (None, None)
@@ -1404,7 +1384,7 @@ class Runtime:
             reasoning_effort=eff or None,
             approval_mode=appr,
             send_mode=send,
-            title=(title or ("Quick chat" if kind == "quick" else "New chat" if kind == "chat" else "New task")).strip() or "New task",
+            title=(title or ("Quick chat" if kind == "quick" else "New task")).strip() or "New task",
             title_source="user" if title else "auto",
             context_window=int(mspec.get("context_window") or 128_000),
         )
@@ -1540,7 +1520,7 @@ class Runtime:
         allowed = {"title", "approval_mode", "send_mode", "reasoning_effort", "extra_dirs", "lifecycle"}
         clean: dict[str, Any] = {}
         rebuild_epoch = False
-        if str(task.get("kind") or "task") in ("quick", "chat") and "extra_dirs" in fields:
+        if str(task.get("kind") or "task") == "quick" and "extra_dirs" in fields:
             raise ValueError("this conversation has no workspace folders")
         if "lifecycle" in fields:
             life = str(fields["lifecycle"] or "").strip().lower()
@@ -1548,7 +1528,7 @@ class Runtime:
                 raise ValueError("lifecycle must be one of: active, done, abandoned")
             clean["lifecycle"] = life
         if "extra_dirs" in fields:
-            if str(task.get("kind") or "task") in ("quick", "chat"):
+            if str(task.get("kind") or "task") == "quick":
                 raise ValueError("this conversation has no workspace folders")
             clean["extra_dirs"] = self._normalize_extra_dirs(fields["extra_dirs"], primary=task.get("workdir") or "")
             rebuild_epoch = True
@@ -1681,7 +1661,7 @@ class Runtime:
         seen_paths = {str(im.get("source_path") or "") for im in existing if im.get("source_path")}
         content = str(msg.get("content") or "")
         kind = str(task.get("kind") or "task")
-        workdir = str(self._task_fs_root(task)) if kind in ("task", "chat") else None
+        workdir = str(self._task_fs_root(task)) if kind == "task" else None
         paths = attachments_mod.extract_media_refs(content, tool_result=(source == "tool"), workdir=workdir)
         # Quick chats have no filesystem tools: only serve images that already live in task storage.
         if str(task.get("kind") or "task") == "quick":
@@ -1887,21 +1867,20 @@ class Runtime:
 
     # --- approvals & questions -------------------------------------------
     def _task_fs_root(self, task: dict[str, Any]) -> Path:
-        """Base directory for file/shell tools: the task workspace, or home for chats."""
+        """Base directory for file/shell tools: the task workspace, or home for quick chats."""
         if str(task.get("kind") or "task") == "task" and task.get("workdir"):
             return Path(task["workdir"])
         return Path.home()
 
     def build_preview(self, task: dict[str, Any], name: str, args: dict[str, Any]) -> dict[str, Any]:
         workdir = self._task_fs_root(task)
-        chat = str(task.get("kind") or "task") == "chat"
         try:
             if name == "shell":
                 return {"kind": "command", "command": str(args.get("command") or "")}
             if name in ("write_file", "edit_file"):
                 rel = str(args.get("path") or "")
                 raw_target = Path(rel).expanduser()
-                target = (raw_target if (chat and raw_target.is_absolute()) else ensure_within(workdir, raw_target)).resolve()
+                target = ensure_within(workdir, raw_target).resolve()
                 old_text = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
                 if name == "write_file":
                     new_text = str(args.get("content") or "")
@@ -2264,7 +2243,6 @@ class Runtime:
 
     # --- tools (catalog + CLI bridge) ------------------------------------
     def tool_context(self, task: dict[str, Any]) -> ToolContext:
-        kind = str(task.get("kind") or "task")
         extra_roots: dict[str, Path] = {}
         for w in self.workspace(task):
             if not w.get("primary") and w.get("path"):
@@ -2281,7 +2259,6 @@ class Runtime:
             salfa_home=self.paths.home,
             spill_dir=self.paths.home / "cache" / "tool-output" / task["id"],
             extra_roots=extra_roots,
-            allow_any_path=(kind == "chat"),
         )
 
     async def tool_catalog(self, agent: Agent | None, *, discover: bool = True) -> list[dict[str, Any]]:
@@ -2443,6 +2420,60 @@ class Runtime:
         if not binary:
             content = raw[:600_000].decode("utf-8", errors="replace")
         return {"path": rel, "root": info["name"], "size": size, "mime": mime, "binary": binary, "truncated": truncated, "content": content}
+
+    def _workfile_target(self, task: dict[str, Any], rel: str, root: str = ""):
+        info, wd = self._root_for(task, root)
+        if not str(rel or "").strip():
+            raise ValueError("path is required")
+        target = ensure_within(wd, Path(rel))
+        return info, wd, target
+
+    def file_rename(self, task: dict[str, Any], rel: str, new_name: str, root: str = "") -> dict[str, Any]:
+        """Rename one workspace file in place (same folder), refusing path escapes and clashes."""
+        info, wd, target = self._workfile_target(task, rel, root)
+        if not target.is_file():
+            raise ValueError("file not found")
+        name = str(new_name or "").strip()
+        if not name or name in (".", "..") or any(ch in name for ch in ("/", "\\", "\x00")):
+            raise ValueError("invalid file name")
+        dest = target.parent / name
+        ensure_within(wd, dest)
+        if dest.exists() or dest.is_symlink():
+            raise ValueError(f"a file named '{name}' already exists")
+        old_rel = self._rel(wd, target)
+        target.rename(dest)
+        self.emit_files_changed(task["id"])
+        return {"path": self._rel(wd, dest), "old_path": old_rel, "root": info["name"], "name": name}
+
+    def file_duplicate(self, task: dict[str, Any], rel: str, root: str = "") -> dict[str, Any]:
+        """Copy one workspace file next to itself as `<name> copy.<ext>` (unique name)."""
+        info, wd, target = self._workfile_target(task, rel, root)
+        if not target.is_file():
+            raise ValueError("file not found")
+        stem, suffix = target.stem, target.suffix
+        for i in range(1, 1000):
+            name = f"{stem} copy{suffix}" if i == 1 else f"{stem} copy {i}{suffix}"
+            dest = target.parent / name
+            if not dest.exists() and not dest.is_symlink():
+                break
+        else:
+            raise ValueError("could not find a free duplicate name")
+        ensure_within(wd, dest)
+        shutil.copy2(target, dest)
+        self.emit_files_changed(task["id"])
+        return {"path": self._rel(wd, dest), "root": info["name"], "name": name}
+
+    def delete_workfile(self, task: dict[str, Any], rel: str, root: str = "") -> dict[str, Any]:
+        """Delete one workspace file (never a directory)."""
+        _info, wd, target = self._workfile_target(task, rel, root)
+        if not (target.is_file() or target.is_symlink()):
+            raise ValueError("file not found")
+        if target.is_dir() and not target.is_symlink():
+            raise ValueError("not a file")
+        old_rel = self._rel(wd, target)
+        target.unlink()
+        self.emit_files_changed(task["id"])
+        return {"ok": True, "path": old_rel}
 
     def write_workfile(self, task: dict[str, Any], rel: str, content: str, root: str = "") -> dict[str, Any]:
         """Save an editor buffer into one of the task's workspace folders (Files-tab editing)."""

@@ -39,9 +39,9 @@ replace field appears when the file is editable.
 The GUI is responsive; below **860 px** width it switches to a phone layout:
 
 - **Home is the task list** — opening Salfa on a phone never drops you straight into a task.
-  The home screen is clean: **New task**, **Quick chat** and **Complex chat** buttons, a search box, then a
-  **Quick chats** section, a **Complex chats** section and a **Tasks** section (title, agent/model, working / needs-you state
-  or time, unread/busy dot). Tap a row to open that conversation.
+  The home screen is clean: **New task** and **Quick chat** buttons, a search box, then a
+  **Quick chats** section and a **Tasks** section (title, working / needs-you state or time,
+  unread/busy dot). Tap a row to open that conversation.
 - **Pages behind one icon** — the desktop sidebar (and its Tools, MCP servers, Agents, Skills,
   Memory & learning, Settings list) is not shown on phones. Tap the **grid icon** at the top
   right of the home screen to open the *Pages* sheet and jump to one of them instead.
@@ -59,8 +59,7 @@ The GUI is responsive; below **860 px** width it switches to a phone layout:
   (CodeMirror is touch-friendly); use the Save button — `Ctrl+S` doesn't exist on a phone.
 - **Modals** (new task, settings forms, providers) fit the viewport and scroll internally.
 - **Quick chat** is the fastest way to use Salfa on a phone: Home → ⚡ Quick chat → type.
-  **Complex chat** opens immediately the same way (local server, no dialog), with the tools
-  from Settings → Chats and no workspace or task tabs; attachments work in every mode.
+  Attachments work in every mode.
 
 ### Connecting a phone to your computer
 

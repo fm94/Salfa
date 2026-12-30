@@ -3,18 +3,20 @@
    "reveal the open file in the tree" so neighbouring files stay visible. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  ChevronDown, ChevronRight, File as FileIcon, FileCode2, Folder, FolderOpen, GitCompareArrows, Loader2, RefreshCw,
-  Save, Search, Undo2, WrapText, X,
+  ChevronDown, ChevronRight, ClipboardCopy, Copy, File as FileIcon, FileCode2, Folder, FolderOpen, GitCompareArrows, Link2, Loader2, Pencil, RefreshCw,
+  Save, Search, Trash2, Undo2, WrapText, X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { cls, fmtTokens, parseErrorText } from '../lib/format';
 import { languageLabel } from '../lib/langs';
 import { emptyDetail, useStore, type DetailState, type OpenFileTab } from '../lib/store';
 import type { DiffFile, Hunk, SearchResponse, Task } from '../lib/types';
 import { CodeView, type CodeViewHandle } from '../components/CodeView';
 import { DiffView, statusLetter } from '../components/DiffView';
-import { Button, EmptyState, InlineError, Segmented } from '../components/ui';
+import { Button, EmptyState, Field, InlineError, Input, Modal, Segmented } from '../components/ui';
 
 interface Entry { name: string; path: string; type: 'dir' | 'file'; size?: number; changed?: boolean }
 interface FileData { path: string; content: string; size: number; mime?: string; binary: boolean; truncated: boolean }
@@ -37,9 +39,9 @@ function without<T>(rec: Record<string, T>, k: string): Record<string, T> {
   return copy;
 }
 
-function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, activePath, changed }: {
+function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, activePath, changed, onContextMenu }: {
   entry: Entry; depth: number; expanded: boolean; children?: Entry[]; onToggle: (e: Entry) => void; onOpen: (e: Entry) => void;
-  activePath: string; changed?: DiffFile;
+  activePath: string; changed?: DiffFile; onContextMenu?: (e: React.MouseEvent, entry: Entry) => void;
 }) {
   const isDir = entry.type === 'dir';
   const st = changed ? statusLetter(changed.status) : null;
@@ -51,6 +53,12 @@ function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, activePat
         className={cls('tree-row', active && 'is-active')}
         style={{ paddingLeft: 8 + depth * TREE_INDENT }}
         onClick={() => (isDir ? onToggle(entry) : onOpen(entry))}
+        onContextMenu={(e) => {
+          if (isDir || !onContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(e, entry);
+        }}
         data-testid={isDir ? 'tree-dir' : 'tree-file'} data-path={entry.path} data-name={entry.name}
         data-active={active ? '1' : '0'}
         title={entry.path}
@@ -71,6 +79,7 @@ function TreeRow({ entry, depth, expanded, children, onToggle, onOpen, activePat
             <TreeRow
               key={c.path} entry={c} depth={depth + 1} expanded={!!(c as any)._open} children={(c as any)._children}
               onToggle={onToggle} onOpen={onOpen} activePath={activePath} changed={c.type === 'file' ? (c as any)._changed : undefined}
+              onContextMenu={onContextMenu}
             />
           ))
         )
@@ -112,6 +121,13 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const [searchError, setSearchError] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [focusTick, setFocusTick] = useState(0);
+  const [ctxMenu, setCtxMenu] = useState<{ entry: Entry; root: string; x: number; y: number } | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ entry: Entry; root: string } | null>(null);
+  const [renameName, setRenameName] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ entry: Entry; root: string } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   // editor plumbing
   const codeRef = useRef<CodeViewHandle>(null);
@@ -552,6 +568,151 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const decoratedRoot = useMemo(() => (rootEntries ? decorate(rootEntries) : null), [rootEntries, expanded, children, changedFor]);
   const activeTreePath = filePath && activeRoot === root ? filePath : '';
 
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
+
+  const parentDirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+
+  const duplicateFile = async (target: { entry: Entry; root: string }) => {
+    setCtxMenu(null);
+    try {
+      const res = await api.duplicateFile(task.id, target.entry.path, target.root);
+      await loadDir(parentDirOf(res.path));
+      void fetchChanges(task.id, true);
+      toast('success', 'File duplicated', res.path);
+    } catch (err) {
+      toast('error', 'Could not duplicate the file', parseErrorText(err));
+    }
+  };
+
+  const copyFilePath = async (target: { entry: Entry; root: string }) => {
+    setCtxMenu(null);
+    const base = rootPath.replace(/[\\/]+$/, '');
+    const absolute = `${base}/${target.entry.path}`;
+    const ok = await copyText(absolute);
+    if (ok) toast('success', 'Path copied', absolute);
+    else toast('error', 'Copy failed', 'Your browser blocked clipboard access.');
+  };
+
+  const copyFileContents = async (target: { entry: Entry; root: string }) => {
+    setCtxMenu(null);
+    try {
+      const res = await api.file(task.id, target.entry.path, target.root);
+      if (res.binary) {
+        toast('info', 'Binary file', 'Copy contents is only available for text files.');
+        return;
+      }
+      const ok = await copyText(res.content);
+      if (ok) toast('success', 'Contents copied', target.entry.path);
+      else toast('error', 'Copy failed', 'Your browser blocked clipboard access.');
+    } catch (err) {
+      toast('error', 'Could not read the file', parseErrorText(err));
+    }
+  };
+
+  const beginRename = (target: { entry: Entry; root: string }) => {
+    setCtxMenu(null);
+    setRenameTarget(target);
+    setRenameName(target.entry.name);
+    setRenameError('');
+  };
+
+  const submitRename = async () => {
+    if (!renameTarget || renameBusy) return;
+    const name = renameName.trim();
+    if (!name) {
+      setRenameError('Name is required');
+      return;
+    }
+    if (name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+      setRenameError('Name cannot contain path separators');
+      return;
+    }
+    if (name === renameTarget.entry.name) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenameBusy(true);
+    setRenameError('');
+    const target = renameTarget;
+    try {
+      const res = await api.renameFile(task.id, target.entry.path, name, target.root);
+      const oldPath = target.entry.path;
+      const newPath = res.path;
+      const oldKey = tabKey(target.root, oldPath);
+      const newKey = tabKey(target.root, newPath);
+      setDrafts((d) => {
+        if (!(oldKey in d)) return d;
+        const copy = { ...d, [newKey]: d[oldKey] };
+        delete copy[oldKey];
+        return copy;
+      });
+      setDiskChanged((d) => {
+        if (!(oldKey in d)) return d;
+        const copy = { ...d, [newKey]: d[oldKey] };
+        delete copy[oldKey];
+        return copy;
+      });
+      const cur = curDetail();
+      const tabs = (cur.openFiles || []).map((t) =>
+        t.root === target.root && t.path === oldPath ? { ...t, path: newPath } : t,
+      );
+      const wasActive = cur.filePath === oldPath && (cur.fileRoot || '') === target.root;
+      patchDetail(task.id, { openFiles: tabs, ...(wasActive ? { filePath: newPath } : {}) });
+      await loadDir(parentDirOf(newPath));
+      void fetchChanges(task.id, true);
+      setRenameTarget(null);
+      toast('success', 'File renamed', newPath);
+    } catch (err) {
+      setRenameError(parseErrorText(err));
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
+  const submitDelete = async () => {
+    if (!deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    const target = deleteTarget;
+    try {
+      await api.deleteFile(task.id, target.entry.path, target.root);
+      const open = (curDetail().openFiles || []).find((t) => t.root === target.root && t.path === target.entry.path);
+      if (open) closeTab(open);
+      await loadDir(parentDirOf(target.entry.path));
+      void fetchChanges(task.id, true);
+      setDeleteTarget(null);
+      toast('success', 'File deleted', target.entry.path);
+    } catch (err) {
+      toast('error', 'Could not delete the file', parseErrorText(err));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const openContextMenu = (e: React.MouseEvent, entry: Entry) => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    setCtxMenu({
+      entry,
+      root: rootRef.current,
+      x: Math.max(6, Math.min(e.clientX, vw - 204)),
+      y: Math.max(6, Math.min(e.clientY, vh - 224)),
+    });
+  };
+
   return (
     <div className="files" data-testid="files-tab">
       <div className="files__tree">
@@ -661,6 +822,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
                 key={e.path} entry={e} depth={0} expanded={!!e._open} children={e._children}
                 onToggle={toggleDir} onOpen={openFile} activePath={activeTreePath}
                 changed={e.type === 'file' ? e._changed : undefined}
+                onContextMenu={openContextMenu}
               />
             ))}
           </div>
@@ -809,6 +971,80 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
           </>
         )}
       </div>
+
+      {ctxMenu && createPortal(
+        <div
+          className="ctxmenu" role="menu" data-testid="file-context-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button type="button" role="menuitem" className="ctxmenu__item" data-testid="file-menu-rename" onClick={() => beginRename(ctxMenu)}>
+            <Pencil size={13} /><span>Rename…</span>
+          </button>
+          <button type="button" role="menuitem" className="ctxmenu__item" data-testid="file-menu-duplicate" onClick={() => { void duplicateFile(ctxMenu); }}>
+            <Copy size={13} /><span>Duplicate</span>
+          </button>
+          <button type="button" role="menuitem" className="ctxmenu__item" data-testid="file-menu-copy-path" onClick={() => { void copyFilePath(ctxMenu); }}>
+            <Link2 size={13} /><span>Copy path</span>
+          </button>
+          <button type="button" role="menuitem" className="ctxmenu__item" data-testid="file-menu-copy-contents" onClick={() => { void copyFileContents(ctxMenu); }}>
+            <ClipboardCopy size={13} /><span>Copy contents</span>
+          </button>
+          <div className="ctxmenu__sep" />
+          <button
+            type="button" role="menuitem" className="ctxmenu__item is-danger" data-testid="file-menu-delete"
+            onClick={() => { setDeleteTarget({ entry: ctxMenu.entry, root: ctxMenu.root }); setCtxMenu(null); }}
+          >
+            <Trash2 size={13} /><span>Delete</span>
+          </button>
+        </div>,
+        document.body,
+      )}
+
+      <Modal
+        open={!!renameTarget}
+        onClose={() => { if (!renameBusy) setRenameTarget(null); }}
+        title="Rename file"
+        subtitle={renameTarget ? `${renameTarget.root ? `${renameTarget.root}/` : ''}${renameTarget.entry.path}` : ''}
+        width={440}
+        footer={
+          <>
+            <Button variant="ghost" disabled={renameBusy} onClick={() => setRenameTarget(null)}>Cancel</Button>
+            <Button variant="primary" loading={renameBusy} onClick={() => { void submitRename(); }} data-testid="rename-file-confirm">Rename</Button>
+          </>
+        }
+      >
+        <Field label="New name">
+          <Input
+            autoFocus value={renameName} disabled={renameBusy} data-testid="rename-file-input"
+            onChange={(e) => { setRenameName(e.target.value); setRenameError(''); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); void submitRename(); }
+              if (e.key === 'Escape' && !renameBusy) setRenameTarget(null);
+            }}
+          />
+        </Field>
+        {renameError && <InlineError>{renameError}</InlineError>}
+      </Modal>
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={() => { if (!deleteBusy) setDeleteTarget(null); }}
+        title="Delete file?"
+        subtitle={deleteTarget ? (deleteTarget.root ? `${deleteTarget.root}/${deleteTarget.entry.path}` : deleteTarget.entry.path) : ''}
+        width={440}
+        footer={
+          <>
+            <Button variant="ghost" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button variant="danger" loading={deleteBusy} onClick={() => { void submitDelete(); }} data-testid="confirm-delete-file">Delete file</Button>
+          </>
+        }
+      >
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          This removes the file from disk. It cannot be undone.
+        </div>
+      </Modal>
     </div>
   );
 }

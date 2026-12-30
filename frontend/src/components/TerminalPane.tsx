@@ -1,16 +1,18 @@
-/* Collapsible right-side terminal panel for regular tasks. The backend opens a PTY shell in
-   the task's main working directory over an authenticated WebSocket; this panel shows the
-   output, sends a line per Enter, keeps the session alive while collapsed and offers
-   Ctrl+C / restart / clear. */
+/* Collapsible right-side terminal panel for regular tasks. A real xterm.js terminal is wired
+   to the backend PTY over an authenticated WebSocket: keystrokes (including Tab completion,
+   Ctrl+C, arrows and colours) go straight to the shell, and the cursor lives inside the
+   terminal. Collapsing keeps the xterm + shell alive; only the first open creates them. */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, Loader2, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import { ChevronRight, Loader2, RotateCcw, Terminal as TerminalIcon, Trash2 } from 'lucide-react';
+import { Terminal as XTerm } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
 import { getApiBase, getToken } from '../lib/api';
 import { cls } from '../lib/format';
 import type { Task } from '../lib/types';
 
 const LS_OPEN = 'salfa.terminal.open';
-const MAX_OUTPUT_CHARS = 200_000;
 
 type TermStatus = 'idle' | 'connecting' | 'ready' | 'closed' | 'error';
 
@@ -20,32 +22,6 @@ function readOpenPreference(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Strip ANSI escape sequences and normalize PTY line endings for a plain-text terminal. */
-function cleanTerminalOutput(raw: string): string {
-  let out = raw;
-  // OSC (window title, etc.)
-  out = out.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '');
-  // CSI (colors, cursor movement, bracketed paste…)
-  out = out.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
-  // Other two-byte escapes
-  out = out.replace(/\x1b[@-_]/g, '');
-  out = out.replace(/\r\n/g, '\n');
-  out = out.replace(/\r/g, '');
-  // Backspaces erase the previous character on the current line.
-  if (out.includes('\b')) {
-    const lines = out.split('\n').map((line) => {
-      const stack: string[] = [];
-      for (const ch of line) {
-        if (ch === '\b') stack.pop();
-        else stack.push(ch);
-      }
-      return stack.join('');
-    });
-    out = lines.join('\n');
-  }
-  return out;
 }
 
 function terminalWsUrl(taskId: string): string {
@@ -62,58 +38,133 @@ function shortDir(path: string): string {
   return `…/${parts.slice(-2).join('/')}`;
 }
 
+function cssVar(styles: CSSStyleDeclaration, name: string, fallback: string): string {
+  return styles.getPropertyValue(name).trim() || fallback;
+}
+
 export function TerminalPane({ task }: { task: Task }) {
   const [open, setOpen] = useState(readOpenPreference);
   const [started, setStarted] = useState(readOpenPreference);
   const [status, setStatus] = useState<TermStatus>('idle');
-  const [output, setOutput] = useState('');
-  const [input, setInput] = useState('');
   const [cwd, setCwd] = useState(task.workdir);
   const [shellName, setShellName] = useState('');
   const [nonce, setNonce] = useState(0);
   const sockRef = useRef<WebSocket | null>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const historyRef = useRef<string[]>([]);
-  const historyIdxRef = useRef(-1);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const openRef = useRef(open);
+  const pendingRef = useRef('');
+  openRef.current = open;
 
   const setPanelOpen = useCallback((next: boolean) => {
     setOpen(next);
     try { localStorage.setItem(LS_OPEN, next ? '1' : '0'); } catch { /* private mode */ }
     if (next) {
       setStarted(true);
-      requestAnimationFrame(() => inputRef.current?.focus());
+      requestAnimationFrame(() => {
+        try { fitRef.current?.fit(); } catch { /* not laid out yet */ }
+        const t = termRef.current;
+        const s = sockRef.current;
+        if (t && s && s.readyState === WebSocket.OPEN) {
+          s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
+        }
+        t?.focus();
+      });
+    } else {
+      termRef.current?.blur();
     }
-  }, []);
-
-  const append = useCallback((chunk: string) => {
-    if (!chunk) return;
-    setOutput((prev) => {
-      const next = prev + chunk;
-      return next.length > MAX_OUTPUT_CHARS ? next.slice(next.length - MAX_OUTPUT_CHARS) : next;
-    });
   }, []);
 
   // Reset the session whenever the selected task changes (TaskView may be reused).
   useEffect(() => {
-    setOutput('');
-    setInput('');
     setStatus('idle');
     setCwd(task.workdir);
     setShellName('');
-    historyRef.current = [];
-    historyIdxRef.current = -1;
-    setStarted(open);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task.id]);
+    pendingRef.current = '';
+    setNonce(0);
+    setStarted(openRef.current);
+  }, [task.id, task.workdir]);
 
-  // Connect only after the panel has been opened once; collapsing keeps the session alive.
+  // Create the xterm instance only after the panel has been opened once. Collapsing only hides
+  // the pane (display: none), so the terminal buffer and scrollback survive.
+  useEffect(() => {
+    if (!started) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const styles = getComputedStyle(document.documentElement);
+    const term = new XTerm({
+      cursorBlink: true,
+      cursorStyle: 'block',
+      fontSize: 12,
+      lineHeight: 1.25,
+      fontFamily: cssVar(styles, '--font-mono', 'ui-monospace, Menlo, Consolas, monospace'),
+      allowTransparency: false,
+      convertEol: false,
+      scrollback: 5000,
+      macOptionIsMeta: true,
+      theme: {
+        background: cssVar(styles, '--panel', '#0f1117'),
+        foreground: cssVar(styles, '--text', '#e9ecf4'),
+        cursor: cssVar(styles, '--accent-strong', '#9aa4ff'),
+        cursorAccent: cssVar(styles, '--panel', '#0f1117'),
+        selectionBackground: 'rgba(125, 139, 255, 0.30)',
+      },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(host);
+    termRef.current = term;
+    fitRef.current = fit;
+    if (pendingRef.current) {
+      term.write(pendingRef.current);
+      pendingRef.current = '';
+    }
+
+    const fitNow = () => {
+      if (!openRef.current || !host.isConnected) return;
+      try { fit.fit(); } catch { /* hidden / zero-size */ }
+      const s = sockRef.current;
+      if (s && s.readyState === WebSocket.OPEN) {
+        s.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    };
+
+    const dataSub = term.onData((data) => {
+      const s = sockRef.current;
+      if (s && s.readyState === WebSocket.OPEN) {
+        s.send(JSON.stringify({ type: 'input', data }));
+      }
+    });
+
+    const ro = new ResizeObserver(() => {
+      if (openRef.current) requestAnimationFrame(fitNow);
+    });
+    ro.observe(host);
+
+    const raf = requestAnimationFrame(() => {
+      fitNow();
+      term.focus();
+    });
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      dataSub.dispose();
+      try { term.dispose(); } catch { /* already gone */ }
+      if (termRef.current === term) {
+        termRef.current = null;
+        fitRef.current = null;
+      }
+    };
+  }, [started, task.id, nonce]);
+
+  // Authenticated PTY WebSocket: raw bytes in, raw escape sequences out to xterm.
   useEffect(() => {
     if (!started || !task.workdir) return;
     setStatus('connecting');
-    setOutput('');
-    setShellName('');
     setCwd(task.workdir);
+    setShellName('');
     let sock: WebSocket;
     try {
       sock = new WebSocket(terminalWsUrl(task.id), ['salfa', getToken()]);
@@ -122,6 +173,20 @@ export function TerminalPane({ task }: { task: Task }) {
     }
     sockRef.current = sock;
     let disposed = false;
+
+    const write = (data: string) => {
+      if (!data) return;
+      const term = termRef.current;
+      if (term) term.write(data);
+      else pendingRef.current += data;
+    };
+    const resize = () => {
+      const term = termRef.current;
+      if (term && sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      }
+    };
+
     sock.onmessage = (ev) => {
       if (disposed) return;
       try {
@@ -130,22 +195,32 @@ export function TerminalPane({ task }: { task: Task }) {
           setStatus('ready');
           if (msg.cwd) setCwd(msg.cwd);
           if (msg.shell) setShellName(msg.shell);
+          requestAnimationFrame(() => {
+            if (!openRef.current) return;
+            try { fitRef.current?.fit(); } catch { /* hidden */ }
+            resize();
+            termRef.current?.focus();
+          });
         } else if (msg.type === 'output') {
-          append(cleanTerminalOutput(String(msg.data || '')));
+          write(String(msg.data || ''));
         } else if (msg.type === 'exit') {
           setStatus('closed');
         } else if (msg.type === 'error') {
           setStatus('error');
-          append(`\n${msg.message || 'Terminal error'}\n`);
+          write(`\r\n\x1b[31m${msg.message || 'Terminal error'}\x1b[0m\r\n`);
         }
       } catch { /* ignore malformed frame */ }
     };
-    sock.onopen = () => { if (!disposed) setStatus((s) => (s === 'connecting' ? 'ready' : s)); };
+    sock.onopen = () => {
+      if (disposed) return;
+      resize();
+    };
     sock.onclose = () => {
       if (disposed || sockRef.current !== sock) return;
       setStatus((s) => (s === 'ready' || s === 'connecting' ? 'closed' : s));
     };
     sock.onerror = () => { try { sock.close(); } catch { /* noop */ } };
+
     return () => {
       disposed = true;
       if (sockRef.current === sock) sockRef.current = null;
@@ -156,145 +231,104 @@ export function TerminalPane({ task }: { task: Task }) {
       try { sock.send(JSON.stringify({ type: 'close' })); } catch { /* noop */ }
       try { sock.close(); } catch { /* noop */ }
     };
-  }, [started, task.id, task.workdir, nonce, append]);
+  }, [started, task.id, task.workdir, nonce]);
 
+  // Refit + refocus when reopening a collapsed pane.
   useEffect(() => {
-    if (!open) return;
-    const el = bodyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [output, open, status]);
+    if (!open || !started) return;
+    const raf = requestAnimationFrame(() => {
+      if (!openRef.current) return;
+      try { fitRef.current?.fit(); } catch { /* hidden */ }
+      const t = termRef.current;
+      if (t) {
+        const s = sockRef.current;
+        if (s && s.readyState === WebSocket.OPEN) {
+          s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
+        }
+        t.focus();
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, started]);
 
-  const send = (data: string) => {
-    const sock = sockRef.current;
-    if (!sock || sock.readyState !== WebSocket.OPEN) return;
-    sock.send(JSON.stringify({ type: 'input', data }));
-  };
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (status !== 'ready') return;
-    const cmd = input;
-    if (cmd.trim()) {
-      historyRef.current = [cmd, ...historyRef.current.filter((h) => h !== cmd)].slice(0, 100);
-      historyIdxRef.current = -1;
-    }
-    send(cmd + '\r');
-    setInput('');
-  };
-
-  const interrupt = () => {
-    send('\x03');
-    setInput('');
-    requestAnimationFrame(() => inputRef.current?.focus());
+  const clear = () => {
+    const term = termRef.current;
+    if (!term) return;
+    term.clear();
+    term.focus();
   };
 
   const restart = () => {
-    setOutput('');
+    pendingRef.current = '';
     setStatus('connecting');
+    try { termRef.current?.clear(); } catch { /* noop */ }
     setNonce((n) => n + 1);
     setStarted(true);
-    requestAnimationFrame(() => inputRef.current?.focus());
+    setOpen(true);
+    try { localStorage.setItem(LS_OPEN, '1'); } catch { /* private mode */ }
   };
 
-  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.ctrlKey && e.key.toLowerCase() === 'c' && !e.shiftKey) {
-      e.preventDefault();
-      interrupt();
-      return;
-    }
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const hist = historyRef.current;
-      if (!hist.length) return;
-      historyIdxRef.current = Math.min(hist.length - 1, historyIdxRef.current + 1);
-      setInput(hist[historyIdxRef.current] || '');
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const hist = historyRef.current;
-      if (historyIdxRef.current <= 0) {
-        historyIdxRef.current = -1;
-        setInput('');
-      } else {
-        historyIdxRef.current -= 1;
-        setInput(hist[historyIdxRef.current] || '');
-      }
-    }
-  };
-
-  if (!open) {
-    return (
-      <aside className="terminal-rail" data-testid="terminal-rail">
-        <button
-          type="button" className="terminal-rail__btn"
-          onClick={() => setPanelOpen(true)}
-          title={`Open terminal in ${task.workdir}`}
-          data-testid="terminal-open"
-        >
-          <Terminal size={15} />
-          <span>Terminal</span>
-        </button>
-      </aside>
-    );
-  }
+  const rail = (
+    <aside className="terminal-rail" data-testid="terminal-rail">
+      <button
+        type="button" className="terminal-rail__btn"
+        onClick={() => setPanelOpen(true)}
+        title={`Open terminal in ${task.workdir}`}
+        data-testid="terminal-open"
+      >
+        <TerminalIcon size={15} />
+        <span>Terminal</span>
+      </button>
+    </aside>
+  );
 
   return (
-    <aside className="terminal-pane" data-testid="terminal-pane">
-      <header className="terminal-pane__head">
-        <div className="terminal-pane__title" title={cwd || task.workdir}>
-          <Terminal size={14} />
-          <b>Terminal</b>
-          <span className="terminal-pane__cwd mono truncate">{shortDir(cwd || task.workdir)}</span>
-          {shellName && <span className="terminal-pane__shell mono">{shellName}</span>}
-        </div>
-        <div className="terminal-pane__actions">
-          <button type="button" className="iconbtn" title="Clear terminal output" onClick={() => setOutput('')} data-testid="terminal-clear">
-            <Trash2 size={13} />
-          </button>
-          <button type="button" className="iconbtn" title="Restart shell" onClick={restart} data-testid="terminal-restart">
-            <RotateCcw size={13} />
-          </button>
-          <button type="button" className="iconbtn" title="Collapse terminal" onClick={() => setPanelOpen(false)} data-testid="terminal-collapse">
-            <ChevronRight size={15} />
-          </button>
-        </div>
-      </header>
-
-      <div className={cls('terminal-pane__body', 'scroll-y')} ref={bodyRef}>
-        {status === 'connecting' && (
-          <div className="terminal-pane__hint"><Loader2 size={12} className="spin" /> Starting shell in {task.workdir}…</div>
-        )}
-        {status === 'error' && (
-          <div className="terminal-pane__hint is-err">
-            Could not connect to the terminal. <button type="button" className="linkbtn" onClick={restart}>Retry</button>
+    <>
+      {!open && rail}
+      <aside className={cls('terminal-pane', !open && 'terminal-pane--hidden')} data-testid="terminal-pane" aria-hidden={!open}>
+        <header className="terminal-pane__head">
+          <div className="terminal-pane__title" title={cwd || task.workdir}>
+            <TerminalIcon size={14} />
+            <b>Terminal</b>
+            <span className="terminal-pane__cwd mono truncate">{shortDir(cwd || task.workdir)}</span>
+            {shellName && <span className="terminal-pane__shell mono">{shellName}</span>}
           </div>
-        )}
-        {status === 'closed' && (
-          <div className="terminal-pane__hint">
-            Session ended. <button type="button" className="linkbtn" onClick={restart}>Restart</button>
+          <div className="terminal-pane__actions">
+            <button type="button" className="iconbtn" title="Clear terminal output" onClick={clear} data-testid="terminal-clear">
+              <Trash2 size={13} />
+            </button>
+            <button type="button" className="iconbtn" title="Restart shell" onClick={restart} data-testid="terminal-restart">
+              <RotateCcw size={13} />
+            </button>
+            <button type="button" className="iconbtn" title="Collapse terminal" onClick={() => setPanelOpen(false)} data-testid="terminal-collapse">
+              <ChevronRight size={15} />
+            </button>
           </div>
-        )}
-        <pre className="terminal-pane__output" data-testid="terminal-output">{output}</pre>
-      </div>
+        </header>
 
-      <form className="terminal-pane__form" onSubmit={submit}>
-        <span className="terminal-pane__prompt">$</span>
-        <input
-          ref={inputRef}
-          className="terminal-pane__input"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={status === 'ready' ? 'Type a command and press Enter…' : status === 'connecting' ? 'Starting shell…' : 'Shell not running'}
-          disabled={status !== 'ready'}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          data-testid="terminal-input"
-        />
-        <button type="submit" className="btn btn--secondary btn--xs" disabled={status !== 'ready'} data-testid="terminal-send" title="Run command (Enter)">↵</button>
-      </form>
-    </aside>
+        <div className="terminal-pane__body">
+          <div
+            ref={hostRef} className="terminal-pane__host" data-testid="terminal-host"
+            onClick={() => termRef.current?.focus()}
+          />
+          {status === 'connecting' && (
+            <div className="terminal-pane__overlay" data-testid="terminal-status">
+              <Loader2 size={12} className="spin" /> Starting shell in {task.workdir}…
+            </div>
+          )}
+          {status === 'error' && (
+            <div className="terminal-pane__overlay is-err" data-testid="terminal-status">
+              Could not connect to the terminal. <button type="button" className="linkbtn" onClick={restart}>Retry</button>
+            </div>
+          )}
+          {status === 'closed' && (
+            <div className="terminal-pane__overlay" data-testid="terminal-status">
+              Session ended. <button type="button" className="linkbtn" onClick={restart}>Restart</button>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
   );
 }
 

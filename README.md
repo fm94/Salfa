@@ -24,11 +24,12 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Files, search & quick open** — tabbed CodeMirror editor, project-wide search (`Ctrl+Shift+F`), fuzzy quick open (`Ctrl+Shift+P`), workspace folders and `@file#symbol` references.
 - **Task states, PRs & workspace branches** — mark tasks Active / Done / Abandoned with distinct sidebar icons and colours; attach PR links per workspace repository; see the current branch of every workspace folder (with GitHub link and dirty count) in the status-bar dropdown.
 - **Live workflow plan & statistics** — the agent plans each task with `workflow_plan`, updates steps as it executes (green when done), adds later steps with an *Added later* badge, and the Workflow tab shows the full timeline; Settings → Statistics aggregates tokens, cache rate, cost, models, purposes and task/learning counts per period.
-- **Three modes — quick chats, complex chats, tasks** — quick chats stay context-free with only web search/extraction; **complex chats** are quick-chat-like (no workspace, no tabs, no dialog — just like a quick chat) but use the tools you pick in **Settings → Chats** (read/write files, shell, grep/glob, memory, skills, web — default all 11, no workflow tools; file tools take absolute paths or your home folder, and MCP/custom tools run through the shell bridge) without task planning or review; tasks keep the full workflow + change-review + PR machinery.
-- **Image, file & screenshot support in chat** — the composer paperclip opens *Insert image* / *Insert file* (paste/drop also work) in quick chats, complex chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript.
+- **Two modes — quick chats and tasks** — quick chats stay context-free with only web search/extraction and support image/file attachments; tasks keep a workspace, agent tools, the workflow plan and change-review/PR machinery, plus a real xterm.js terminal with tab completion inside the task view.
+- **Image, file & screenshot support in chat** — the composer paperclip opens *Insert image* / *Insert file* (paste/drop also work) in quick chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript. User prompt bubbles have a copy icon, and files in the Files tab have a right-click menu (rename, duplicate, copy path/contents, delete).
 - **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
 - **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
-- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick and complex chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
+- **Native desktop app** — Electron shell with a frameless window: macOS keeps the inset traffic lights, Windows/Linux draw custom minimize/maximize/close chrome in the web UI; the bundled binary starts its own local backend and the SPA loads with the local token injected.
+- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
 
@@ -95,10 +96,10 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 289 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 286 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 50 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 53 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/
@@ -109,7 +110,7 @@ After `npm run build`, copy `frontend/dist` to `backend/salfa/web_dist` before s
 
 ## Documentation
 
-- **[User guide](docs/user/README.md)** — install & first task, tasks & chat, quick chats, complex chats, attachments & inline screenshots, files/editor/changes/review, workspace folders & @refs, workflows, agents/providers/models, skills/memory/learning, tools & MCP, settings reference, shortcuts & phone UI, troubleshooting, debugging.
+- **[User guide](docs/user/README.md)** — install & first task, tasks & chat, quick chats, attachments & inline screenshots, files/editor/changes/review, workspace folders & @refs, workflows, agents/providers/models, skills/memory/learning, tools & MCP, settings reference, shortcuts & phone UI, troubleshooting, debugging.
 - **[Architecture & developer docs](docs/architecture/README.md)** — agent core, prompt epochs, tokens & compaction, tools, providers, memory/skills/learning, workflows, server & realtime API, frontend, persistence, changes/review/update, development, debugging.
 - **[Docs index](docs/README.md)** · **[Changelog](CHANGELOG.md)** · **[Releasing](docs/RELEASING.md)**
 

@@ -98,19 +98,17 @@ def to_wire_internal(
 
 
 def task_tools(task: dict[str, Any], agent: Agent, settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Tool schemas for this task: web-only for quick chats, configured tools for complex
-    chats, agent tools + workflow tools for regular tasks.
+    """Tool schemas for this conversation: web-only for quick chats, agent tools + workflow
+    tools for regular tasks.
 
     The web tools are offered only while ``settings.web.enabled`` is true (default on); without
     settings they are included (tests and callers that don't have the settings object).
     """
     web_enabled = bool(settings.web.enabled) if settings is not None else True
-    chat_tools = settings.chat.normalized_tools() if settings is not None else None
     return tools_for_task(
         agent,
         kind=str(task.get("kind") or "task"),
         web_enabled=web_enabled,
-        chat_tools=chat_tools,
     )
 
 

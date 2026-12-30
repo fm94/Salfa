@@ -19,7 +19,7 @@ flowchart LR
 ```
 frontend/src/
 ├── main.tsx              createRoot, imports styles (tokens, base, shell, chat, tabs, pages, dialogs, features)
-├── App.tsx               boot gate → ConnectScreen | shell (Sidebar, mobilebar, HomeScreen on phones / Landing on desktop, StatusBar, Toasts, NewTaskDialog); tracks `matchMedia('(max-width: 860px)')` → `store.setMobile`
+├── App.tsx               boot gate → ConnectScreen | shellwrap with DesktopTitleBar (Electron only) + app (Sidebar, mobilebar, HomeScreen on phones / Landing on desktop, StatusBar, Toasts, NewTaskDialog); tracks `matchMedia('(max-width: 860px)')` → `store.setMobile`
 ├── lib/
 │   ├── types.ts          shared TS types mirroring the API (Task, Message, Approval, Question, ChangesData, SettingsData, Workflow…)
 │   ├── api.ts            typed fetch client (`api.*`), token header, ApiError
@@ -32,16 +32,17 @@ frontend/src/
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
-│   ├── Sidebar.tsx       brand, New task, Quick chat + Complex chat buttons (both chat buttons create a local conversation immediately, no dialog), grouped task lists (Quick chats / Complex chats / Tasks) with lifecycle/status icons + tags + PR badge + kind icons, pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
-│   ├── HomeScreen.tsx    phone default view: clean Quick chats / Complex chats / Tasks list, New task / Quick chat / Complex chat (quick and complex create immediately), search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
+│   ├── Sidebar.tsx       brand, single **New** dropdown (`new-menu` → `new-task` / `new-quick-chat`), grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + PR badge (no agent/model/status text), pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
+│   ├── HomeScreen.tsx    phone default view: clean Quick chats / Tasks list, New task / Quick chat buttons, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
+│   ├── DesktopTitleBar.tsx custom frameless window chrome for Electron: drag region, centered title, macOS inset traffic lights (no extra buttons) or Windows/Linux minimize / maximize / close buttons (`window-minimize`, `window-maximize`, `window-close`) via `window.salfaDesktop` preload bridge; renders nothing in a browser
 │   ├── ServerSwitcher.tsx sidebar server chip + popover menu; chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
 │   ├── AttachmentView.tsx inline `AttachmentImage`, `UserAttachments` (image thumbnails + file download chips), `GeneratedImages` (assistant/tool inline screenshots)
 │   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders
 │   ├── BranchSwitcher.tsx workspace-branch popover per task (`branch-switcher`, `branch-menu`, `branch-row`, GitHub links, refresh)
 │   ├── Landing.tsx       empty state when no task is selected
-│   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title (tasks only — complex chats never open a dialog)
+│   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, title (tasks only — quick chats never open a dialog)
 │   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent; **New folder** button creates inline via /api/fs/mkdir (focus/select name, Enter create, Esc cancel, inline duplicate error) and enters the fresh folder; stale-response guard + dirty path input so an in-flight initial browse never clobbers a typed path
-│   ├── TerminalPane.tsx  collapsible right-side task terminal: collapsed rail (`terminal-rail`/`terminal-open`) → shell pane (`terminal-pane`, `terminal-input`/`terminal-output`/`terminal-clear`/`terminal-restart`/`terminal-collapse`) over /api/tasks/{id}/terminal/ws, ANSI stripping, ↑/↓ history, Ctrl+C, session kept alive while collapsed (`localStorage` `salfa.terminal.open`)
+│   ├── TerminalPane.tsx  collapsible right-side task terminal backed by xterm.js (`@xterm/xterm` + `FitAddon`, CSS imported in the lazy TaskView chunk): collapsed rail (`terminal-rail`/`terminal-open`), hidden-but-alive pane (`terminal-pane`, `terminal-host`, xterm `.xterm-rows`), header (`terminal-clear`/`terminal-restart`/`terminal-collapse`), raw keystrokes → `{type:"input", data}` over /api/tasks/{id}/terminal/ws (Tab completion, Ctrl+C, arrows and colours handled by the shell/readline), resize frames from FitAddon + ResizeObserver, session kept alive while collapsed (`localStorage` `salfa.terminal.open`)
 │   ├── ModelPicker.tsx   provider/model/effort dropdown for the task header
 │   ├── EffortPicker.tsx  reasoning-effort chip (default/Off/Low/High/Max) → PATCH /tasks/{tid} reasoning_effort (no epoch bump)
 │   ├── CodeView.tsx      CodeMirror 6: read-only or editable, VS Code-like highlight, Ctrl+F search panel, goto-line, Mod-s save
@@ -51,15 +52,15 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      header (title edit, meta chips agent + workspace folders for tasks only, model + effort + approval pills, state pill, PR dialog button (tasks only), reload/compact/learn (tasks only), stop/resume), `.tv__workspace` row with `.tv__content` (tab bar — regular tasks: Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats and complex chats: no tab bar, or Chat + Debug while capture is on — plus the tab body) and `TerminalPane` on the right for regular tasks only, shortcuts (task-only), children
-│   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). ActiveTurnThinking subscribes to the live stream only for the active turn and renders its in-progress round inside the same section (single "Thinking" header; round count grows on completion); LiveSlot renders the streaming answer text (LiveText, `live-message`/`live-text`) plus `LiveRevealStart` for the smooth reveal handoff, and in Answers-only mode a `thinking-line`. User bubbles strip `<attachments>`/refs/workflow blocks and render `UserAttachments`; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`); internal nudges hidden, error banner, empty state (quick / complex / task)
+│   ├── TaskView.tsx      header (title edit, meta chips agent + workspace folders for tasks only, model + effort + approval pills, state pill, PR dialog button (tasks only), reload/compact/learn (tasks only), stop/resume), `.tv__workspace` row with `.tv__content` (tab bar — regular tasks: Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the tab body) and `TerminalPane` on the right for regular tasks only, shortcuts (task-only), children
+│   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). ActiveTurnThinking subscribes to the live stream only for the active turn and renders its in-progress round inside the same section (single "Thinking" header; round count grows on completion); LiveSlot renders the streaming answer text (LiveText, `live-message`/`live-text`) plus `LiveRevealStart` for the smooth reveal handoff, and in Answers-only mode a `thinking-line`. User bubbles strip `<attachments>`/refs/workflow blocks, render `UserAttachments` and carry a copy button (`copy-user-message`, clipboard helper with fallback) that copies the cleaned prompt; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`); internal nudges hidden, error banner, empty state (quick / task)
 │   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining; tasks only) + paperclip menu (`composer-attach` → `composer-attach-menu` with **Insert image** / **Insert file**; hidden `composer-file-input` whose accept is set per choice) with paste/drop, upload progress/errors, draft chips (`composer-attachment*`), attachment-only sends
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
 │   ├── chat/QuestionCard.tsx  question + option buttons / free text / dismiss
 │   ├── chat/ToolCard.tsx      collapsible tool call card (name, args, status, output); renders `meta.images` (`tool-generated-image`) inline for screenshot results
 │   ├── chat/Markdown.tsx      rich markdown; streaming mode = block-split + memoised StreamBlocks
 │   ├── chat/useSmoothText.ts  adaptive smooth reveal hook (16 ms timer)
-│   ├── FilesTab.tsx      root switcher + tree that follows/highlights the active file, multi-tab strip (`file-tabs` / `file-tab` / `file-tab-close`, per-tab mode & draft), viewer (CodeView editable / diff / markdown preview), inline binary-image preview (`files__image` / `file-image-preview` / `file-image` via authenticated blob fetch `api.fileBlob` → object URL, click opens a new tab; PNG/JPEG/GIF/WebP/BMP/AVIF/SVG/ICO), unsaved badge, search panel
+│   ├── FilesTab.tsx      root switcher + tree that follows/highlights the active file, file context menu (`file-context-menu`: Rename / Duplicate / Copy path / Copy contents / Delete, portals + modals, updates tabs/drafts/active file on rename/delete), multi-tab strip (`file-tabs` / `file-tab` / `file-tab-close`, per-tab mode & draft), viewer (CodeView editable / diff / markdown preview), inline binary-image preview (`files__image` / `file-image-preview` / `file-image` via authenticated blob fetch `api.fileBlob` → object URL, click opens a new tab; PNG/JPEG/GIF/WebP/BMP/AVIF/SVG/ICO), unsaved badge, search panel
 │   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
 │   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
 │   ├── WorkflowTab.tsx   read-only live task plan with three sub-tabs (`wf-tabs` / `wf-tab-plan` **Execution plan** — goal, progress bar, step cards; `wf-tab-compare` **Planned vs executed** — planned/added breakdown; `wf-tab-timeline` **Timeline** — event history with count badge; only the selected tab's content is mounted); empty state has help copy + **Ask agent to create plan** (`wf-ask-plan`, sends a message asking for `workflow_plan` when the agent skipped it) (`wf-*` test ids)
@@ -71,10 +72,10 @@ frontend/src/
 │   ├── AgentsPage.tsx    agent cards + edit modal (profile, soul, model/effort/approval, tool/MCP/custom/skill ChipSelects, memory)
 │   ├── SkillsPage.tsx    skill cards (origin badges, toggle, view/edit/delete, install) + edit modal + "Create with assistant" modal
 │   ├── MemoryPage.tsx    MEMORY.md/USER.md segmented editor + budget meter + history + Learnings inbox (filters, apply/dismiss/undo)
-│   ├── SettingsPage.tsx  sections: general, chats (ChatsSection), stats (StatsSection), providers (ProvidersSettings), models/auxiliary, agent&compaction, approvals,
+│   ├── SettingsPage.tsx  sections: general, stats (StatsSection), providers (ProvidersSettings), models/auxiliary, agent&compaction, approvals,
 │   │                     context&learning, appearance, backend, update, about
 │   └── settings/ProvidersSettings.tsx  provider cards, add/edit modal, presets grid, test, discover-models picker, Copilot auth panel
-│       settings/ChatsSection.tsx       complex-chat tool checklist (`chat-tool-*`), select all/none, save (`save-chat-tools`), modes summary (also StatsSection, UpdateSection)
+│       settings/StatsSection.tsx · settings/UpdateSection.tsx  statistics and self-update sections
 └── styles/
     ├── tokens.css        CSS variables: colours (dark/light), accents, radii, shadows, fonts, code highlight colours
     ├── base.css          reset, typography, utility classes, buttons/inputs primitives
@@ -83,7 +84,7 @@ frontend/src/
     ├── tabs.css          task view header/tabs, files, changes, review, workflow
     ├── pages.css         page layouts, cards, tables, modals-in-pages
     ├── dialogs.css       modals, popovers, toasts, quick open, dir browser
-    └── features.css      quick/complex chats, attachments (composer drafts, inline images/files), Settings → Chats, mentions, context settings, copilot, skill assistant, workflows (sub-tabs), node editor, debug tab, effort chip, task terminal rail/pane, phone/tablet media queries (≤ 860 px; terminal hidden on phones)
+    └── features.css      quick chats + New dropdown, attachments (composer drafts, inline images/files), prompt copy + file context menu, mentions, context settings, copilot, skill assistant, workflows (sub-tabs), node editor, debug tab, effort chip, task terminal rail/pane (xterm), phone/tablet media queries (≤ 860 px; terminal hidden on phones)
 ```
 
 ## 1. Boot and connection
@@ -343,31 +344,34 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
   side-effect tools), model picker (`ModelPicker` → `POST /tasks/{tid}/model`), **effort
   picker** (`EffortPicker`, `effort-picker` → `PATCH /tasks/{tid}` `reasoning_effort`; shows
   `effort: default|Off|Low|High|Max`), task state pill (`task-state-pill` → Active/Done/
-  Abandoned), Stop / Resume when relevant. Quick and complex chats show **no meta chips**;
-  complex chats keep the approval pill (their tools can write/run commands) and state pill.
+  Abandoned), Stop / Resume when relevant. Quick chats show **no meta chips**; they keep the
+  state pill (and model/effort pickers) but have no approval pill because they only offer
+  read-only web tools.
   The PR dialog (`pr-dialog`) lists saved links (`pr-item`), adds one with
   `pr-root` / `pr-url` / `pr-title` / `pr-submit` and removes with `pr-remove`.
 - Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
   `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Files/Changes/
-  Review/Workflow (+ Debug while capture is on); **quick chats and complex chats have no
-  tab bar** normally and show **Chat + Debug** while capture is enabled. Tab buttons call
-  `preloadTab` on pointer-enter/focus. `effTab` (derived): quick/complex chats force `chat`
+  Review/Workflow (+ Debug while capture is on); **quick chats have no tab bar** normally
+  and show **Chat + Debug** while capture is enabled. Tab buttons call
+  `preloadTab` on pointer-enter/focus. `effTab` (derived): quick chats force `chat`
   unless the debug tab is selected and capture is on; regular tasks fall back to `chat` when
   the debug tab is open while capture is off. Runtime status badges: number of changed files
   on Changes, `done/total` steps on Workflow (`workflow-badge`), pending approvals indicator.
-- Complex chats therefore use exactly the quick-chat layout: title, approval/model/effort/
-  state pills, chat transcript and composer, with the complex empty-state copy and no
-  Files/Changes/Review/Workflow tabs, no `@` mentions, no PR/reload/compact/learn buttons,
-  and no terminal sidebar.
+- Quick chats therefore use the simple chat layout: title, model/effort/state pills, chat
+  transcript and composer, with the quick-chat empty-state copy and no Files/Changes/Review/
+  Workflow tabs, no `@` mentions, no PR/reload/compact/learn buttons, and no terminal sidebar.
 - Layout: `.tv__workspace` is a flex row below the header holding `.tv__content` (tab bar +
   `.tv__body`) and, for regular tasks only, `<TerminalPane task={task} />` on the right.
   Collapsed, the terminal is a thin `.terminal-rail` bar (`terminal-rail` / `terminal-open`);
   expanded, it is a fixed-width pane (`terminal-pane`, max 42vw, 320px ≤1050px) with a
-  header (cwd, shell, Clear / Restart / Collapse), scrollback (`terminal-output`) and a
-  command line (`terminal-input` → JSON `{type:"input", data: cmd + "\r"}`; Ctrl+C sends
-  `\x03`; ↑/↓ history). It connects only after first opened and keeps the WebSocket/session
-  alive while collapsed (unmounting on task switch closes it); `localStorage
-  'salfa.terminal.open'` remembers the expanded preference. Hidden ≤ 860px (phones).
+  header (cwd, shell, Clear / Restart / Collapse) and an xterm.js terminal host
+  (`terminal-host`, `.xterm-rows`) whose textarea takes focus so the cursor lives inside the
+  terminal; keystrokes are sent raw as `{type:"input", data}` (Tab completion, Ctrl+C, arrows
+  and colours are handled by the shell/readline), and FitAddon/ResizeObserver send
+  `{type:"resize", cols, rows}`. It connects only after first opened and keeps the
+  WebSocket/xterm alive while collapsed (the pane is `display:none`, not unmounted; unmounting
+  on task switch closes it); `localStorage 'salfa.terminal.open'` remembers the expanded
+  preference. Hidden ≤ 860px (phones).
 - Global keydown handler (regular tasks only): Ctrl/Cmd+Shift+F → `setFilesIntent({kind:'search'})` + switch to
   Files; Ctrl/Cmd+Shift+P → QuickOpen; Ctrl/Cmd+F (when not inside `.cm-editor`) →
   `filesIntent.find` if a file is open. `QuickOpen` rendered at top level of the view;
@@ -393,6 +397,16 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
   the tab's `mode`. A reconcile effect adds any externally-set active file (quick open,
   Changes tab, `pickQuickOpenFile`) to `openFiles`. Search results (`openFileAt`) keep the
   search panel open; tree clicks switch the panel back to the tree.
+- **File context menu.** Right-clicking a `tree-file` row opens `file-context-menu` (portal
+  positioned at the cursor, clamped to the viewport, dismissed on outside mousedown, Escape,
+  scroll or resize): **Rename…** (`file-menu-rename` → modal with `rename-file-input` /
+  `rename-file-confirm`, updates open tab paths, draft/diskChanged keys and the active
+  `filePath`, reloads the parent folder), **Duplicate** (`file-menu-duplicate` → unique
+  sibling copy, reloads parent), **Copy path** (`file-menu-copy-path` absolute path via
+  `lib/clipboard.ts` with fallback), **Copy contents** (`file-menu-copy-contents` text from
+  `GET /file`; binary files show an info toast), **Delete** (`file-menu-delete` → confirmation
+  modal with `confirm-delete-file` → `DELETE /file`, closes its tab, reloads the parent).
+  Every action refreshes changes via `fetchChanges(id, true)` and toasts the outcome.
 - **Image preview.** Binary files whose `file.mime` starts with `image/` (or whose extension
   is PNG/JPEG/GIF/WebP/BMP/AVIF/SVG/ICO) render in `files__image` (`file-image-preview`)
   instead of the *Binary file* placeholder: an effect fetches `GET /tasks/{tid}/file-raw`
@@ -473,9 +487,10 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   `refreshBranches(taskId, force)` fetches `GET /api/tasks/{id}/branches` on open and after
   `task.updated`/file events.
 - **Task state pill** (`TaskView.tsx` `task-state-pill`, options `task-state-option-*`) calls
-  `patchTask(id, {lifecycle})`; **Sidebar.tsx** renders `TaskGlyph` + `taskStateTag` and
-  `data-lifecycle` / `task-life-*` classes (done = green check, abandoned = red X/strike,
-  running/waiting/error status dots), plus a PR count badge (`task-pr-count`).
+  `patchTask(id, {lifecycle})`; **Sidebar.tsx** renders `TaskGlyph` (icon only — no text tag)
+  and `data-lifecycle` / `task-life-*` classes (done = green check, abandoned = red X/strike,
+  running/waiting/error status dots), the relative time and a PR count badge
+  (`task-pr-count`); the meta line no longer shows the agent, model or status text.
 - **PR dialog** (`TaskView.tsx` `pr-dialog`): lists `task.prs` (`pr-item`, `pr-link`,
   `pr-remove`), form `pr-root` / `pr-url` / `pr-title` / `pr-submit` / `pr-error` calling
   `addPr` / `removePr`; header button `pr-button` with `pr-count`.
@@ -496,9 +511,8 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   and **Debug** (`DebugSection`: `debug-enabled`, `debug-max-entries`, `debug-max-chars`,
   `save-debug-settings`) cards — `Approvals`, `Context & learning`,
   `Appearance` (now opening with the **Chat transcript** card: `chat-detail-*` segmented +
-  `chat-detail-current`), `Backend`, `Update`, `About`); `settings/ChatsSection.tsx` renders the
-  **Chats** section (complex-chat tool checklist, select all/none, save, modes summary);
-  `settings/StatsSection.tsx` the Statistics section; providers live in
+  `chat-detail-current`), `Backend`, `Update`, `About`); there is no Chats section;
+  `settings/StatsSection.tsx` renders the Statistics section; providers live in
   `settings/ProvidersSettings.tsx` (cards, modal editor, preset grid → prefill including
   preset `extra_headers` / `extra_body`, **Test**, **Discover models** with a filterable
   picker and merge into the draft's `models` including each model's `api` route (shown as a
@@ -527,11 +541,15 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   as a top bar with a ← back button (`mobile-home` → `openHome()`) and the view title (hidden on
   home, which has its own header), tab bar horizontal scroll, grids collapse to rows, 16 px
   inputs, modals `width: calc(100vw - 20px)`. `.home*` styles build the phone home screen
-  (`home-list`, `home-new-task`, `home-quick-chat`, `home-complex-chat`, `home-search`, `home-row[data-kind]`,
-  `home-quick-section`, `home-chat-section`, `home-task-section`, `home-pages`, `pages-sheet`, `home-page-<page>`); at ≥ 861 px `.home` is `display: none`.
-- Attachment / complex chat test ids: `complex-chat`, `complex-chats-section`,
-  `delete-chat`, `settings-nav-chats`, `chat-tool-row-<name>`, `chat-tool-<name>`, `chat-tools-all`,
-  `chat-tools-none`, `chat-tools-count`, `save-chat-tools`, `composer-attach`,
+  (`home-list`, `home-new-task`, `home-quick-chat`, `home-search`, `home-row[data-kind]`,
+  `home-quick-section`, `home-task-section`, `home-pages`, `pages-sheet`, `home-page-<page>`); at ≥ 861 px `.home` is `display: none`.
+- Sidebar / prompt / file / terminal test ids: `new-menu`, `new-menu-popover`, `new-task`,
+  `new-quick-chat`, `copy-user-message`, `file-context-menu`, `file-menu-rename`,
+  `file-menu-duplicate`, `file-menu-copy-path`, `file-menu-copy-contents`, `file-menu-delete`,
+  `rename-file-input`, `rename-file-confirm`, `confirm-delete-file`, `terminal-rail`,
+  `terminal-open`, `terminal-pane`, `terminal-host`, `terminal-clear`, `terminal-restart`,
+  `terminal-collapse`, `desktop-titlebar`, `window-minimize`, `window-maximize`, `window-close`.
+- Attachment test ids: `composer-attach`,
   `composer-attach-menu`, `composer-insert-image`, `composer-insert-file`,
   `composer-file-input`, `composer-attachments`, `composer-attachment`, `composer-attachment-image`,
   `composer-attachment-remove`, `composer-uploading`, `msg-attachment-image`, `msg-attachment-file`,
@@ -554,7 +572,7 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
 - Component file names PascalCase, hooks `useX.ts`, helpers in `lib/`.
 
 - **Documentation pages** — simple `PageHeader` + cards, no routing library (App state selects pages). Settings is split into sectioned sub-navigation; the Update section lives in `pages/settings/UpdateSection.tsx` and switches between git checkout and GitHub Releases views based on `status.mode`.
-- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears. Navigation and `window.open` are guarded by exact URL-origin comparison (`will-navigate`, `will-redirect`, `setWindowOpenHandler`); only `http:`/`https:`/`mailto:` targets reach `shell.openExternal`, `webviewTag`/insecure content are off, and non-clipboard permissions are denied. Logs (`<userData>/logs/server.log`) are `0600` in a `0700` folder and the backend hides the token banner when `SALFA_DESKTOP=1`. Quitting kills the backend process tree. No frontend code changes are needed for the desktop app.
+- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. **Frameless native chrome:** macOS uses `titleBarStyle: 'hiddenInset'` with inset traffic lights; Windows/Linux use `frame: false` and the web UI's `DesktopTitleBar` draws the minimize / maximize / close buttons. `desktop/preload.js` (sandboxed, contextIsolation) exposes `window.salfaDesktop` (`isDesktop`, `platform`, `isMac`, `minimize`, `toggleMaximize`, `close`, `isMaximized`, `onMaximizedChange`) over IPC channels `window:minimize`, `window:toggle-maximize`, `window:close`, `window:is-maximized` and `window:maximized-changed`; `desktop/package.json` `build.files` ships `main.js`, `preload.js` and `package.json`. `App` wraps the shell in `.shellwrap` with `<DesktopTitleBar />` (renders nothing in a browser — zero impact on the web UI). The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears. Navigation and `window.open` are guarded by exact URL-origin comparison (`will-navigate`, `will-redirect`, `setWindowOpenHandler`); only `http:`/`https:`/`mailto:` targets reach `shell.openExternal`, `webviewTag`/insecure content are off, and non-clipboard permissions are denied. Logs (`<userData>/logs/server.log`) are `0600` in a `0700` folder and the backend hides the token banner when `SALFA_DESKTOP=1`. Quitting kills the backend process tree.
 
 ### Changes tab (`tabs/ChangesTab.tsx`)
 

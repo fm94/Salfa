@@ -1,5 +1,36 @@
 /* Shell: app frame, sidebar, status bar, primitives, modals, popovers, pages frame. */
 
+.shellwrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.shellwrap > .app { flex: 1; min-height: 0; height: auto; }
+
+/* Custom frameless desktop chrome (rendered only inside the Electron app). */
+.titlebar {
+  flex: none; height: 34px; display: flex; align-items: center; justify-content: center;
+  position: relative; background: var(--chrome); border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag; user-select: none; z-index: 1500;
+}
+.titlebar[data-platform='darwin'] { padding-left: 78px; }
+.titlebar__title {
+  font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: 0.01em;
+  pointer-events: none;
+}
+.titlebar__controls {
+  position: absolute; right: 0; top: 0; height: 100%; display: flex;
+  -webkit-app-region: no-drag;
+}
+.titlebar__btn {
+  width: 44px; height: 100%; display: grid; place-items: center;
+  color: var(--text-2); background: transparent; border: 0;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.titlebar__btn:hover { background: var(--panel-2); color: var(--text); }
+.titlebar__btn--close:hover { background: #e5484d; color: #fff; }
+
 .app {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);

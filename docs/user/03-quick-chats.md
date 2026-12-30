@@ -5,9 +5,9 @@ system prompt plus the conversation itself (and, while Web access is enabled, th
 tools `web_search` / `web_extract`). Nothing else is injected — no
 identity/environment/location sections, no `AGENTS.md` standards, no memory snapshot, no skill
 index, no workspace folders, no workflow plan and no file/shell tools. You can still **attach
-images and files** to any message (see [Complex chats, attachments & inline
-screenshots](14-complex-chats.md#attachments-quick-chats-complex-chats-and-tasks)); the
-attachments are part of the message, not project context.
+images and files** to any message (see [Attachments & inline
+screenshots](14-attachments.md#attachments-quick-chats-and-tasks)); the attachments are part
+of the message, not project context.
 
 Quick chats always run on the **local server** (the backend serving this GUI). There is no
 server picker for them: if the default server is a remote one, starting a quick chat creates
@@ -22,15 +22,14 @@ it on the local server and switches the default back to local.
 - Trying things out without picking an agent, directory or model override.
 - On a phone: a quick chat is one tap away and doesn't touch a project.
 
-If a request turns out to need files, commands, memory or skills, start a **complex chat**
-(a quick chat with more tools — the ones you choose in Settings → Chats, no workspace or
-task plan) or a normal task instead — the quick-chat prompt tells the model to say so plainly
-when something needs a real project task.
+If a request turns out to need files, commands, memory or skills, start a normal **task**
+(New → New task) instead — the quick-chat prompt tells the model to say so plainly when
+something needs a real project task.
 
 ## Starting and using a quick chat
 
-Click **⚡ Quick chat** under *New task* in the sidebar (or the same button inside the
-collapsed *Quick chats* section). A new conversation opens immediately:
+Click **New → New quick chat** in the sidebar (on a phone: the **Quick chat** button on the
+home screen). A new conversation opens immediately:
 
 - The header is clean: just the title, with the model picker and the reasoning-effort picker
   on the right (switch provider/model/effort per chat if you like). There are no “Quick chat ·
@@ -58,8 +57,7 @@ collapsed *Quick chats* section). A new conversation opens immediately:
 - The composer has a **paperclip** button whose menu offers **Insert image** (image picker)
   and **Insert file** (any file); pasting or dropping files onto it also works, for up to 8
   images/files per message. Images render inline under your bubble and text-file contents are
-  inlined for the model. See [Complex chats, attachments & inline
-  screenshots](14-complex-chats.md#attachments-quick-chats-complex-chats-and-tasks).
+  inlined for the model. See [Attachments & inline screenshots](14-attachments.md#attachments-quick-chats-and-tasks).
 - While a quick chat is working, the composer shows **Queue | Steer** exactly like a task; on a
   phone the same chat layout applies inside the task view (Home → Quick chat → chat, ← back
   returns to the list).
@@ -104,6 +102,5 @@ verbatim are upgraded automatically on load.
 - The model is still auto-titled from your first message (unless you renamed it), and usage
   (tokens, cache, cost) is recorded for it like for any task.
 
-For a quick-chat-like conversation with files/shell/MCP tools but no workspace or task
-workflow plan, use a [complex chat](14-complex-chats.md); for a full tracked task use
-**New task**.
+For a full tracked task with files, shell, MCP tools, a workspace and a workflow plan, use
+**New → New task**.

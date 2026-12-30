@@ -57,12 +57,11 @@ class TerminalSession:
         self._loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue()
         env = os.environ.copy()
-        env.setdefault("TERM", "dumb")
-        env["TERM"] = "dumb"
-        env.setdefault("NO_COLOR", "1")
-        env.setdefault("CLICOLOR", "0")
-        env.setdefault("PAGER", "cat")
-        env.setdefault("GIT_PAGER", "cat")
+        env["TERM"] = "xterm-256color"
+        env["COLORTERM"] = "truecolor"
+        env.pop("NO_COLOR", None)
+        # Keep the interactive shell's full readline/PTY behaviour (tab completion, colours,
+        # Ctrl+C, history) instead of a pageable-less "dumb" terminal.
 
         if self._posix:
             shell = str(env.get("SHELL") or "")

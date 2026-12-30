@@ -1,8 +1,9 @@
 /* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, Copy, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
 import { statusLetter } from '../components/DiffView';
 import { useLiveStore, useStore, type DetailState, type LiveState } from '../lib/store';
@@ -162,9 +163,20 @@ function stripEmbeddedImages(content: string, images: Attachment[]): string {
 
 function UserMessage({ msg }: { msg: Message }) {
   const steer = !!(msg.meta && msg.meta.steer);
+  const toast = useStore((s) => s.toast);
   const refs: { path: string; symbol?: string | null; missing?: boolean }[] = Array.isArray(msg.meta?.refs) ? msg.meta!.refs : [];
   const attachments: Attachment[] = Array.isArray(msg.meta?.attachments) ? msg.meta!.attachments : [];
   const text = cleanUserContent(msg.content);
+  const [copied, setCopied] = useState(false);
+  const copyPrompt = async () => {
+    const ok = await copyText(text);
+    if (!ok) {
+      toast('error', 'Copy failed', 'Your browser blocked clipboard access.');
+      return;
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  };
   return (
     <div className="msg msg--user" data-testid="msg-user">
       <div className="msg__bubble">
@@ -183,6 +195,13 @@ function UserMessage({ msg }: { msg: Message }) {
         </div>
         <div className="msg__meta">
           {steer && <span className="badge badge--violet">steered</span>}
+          <button
+            type="button" className={cls('msg__copy', copied && 'is-copied')}
+            title={copied ? 'Copied' : 'Copy prompt'} aria-label={copied ? 'Copied' : 'Copy prompt'}
+            data-testid="copy-user-message" onClick={copyPrompt}
+          >
+            {copied ? <Check size={11} /> : <Copy size={11} />}
+          </button>
           <span>{clockTime(msg.created_at)}</span>
         </div>
       </div>
@@ -472,7 +491,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
     flushTurn();
     if (task.status === 'error' && task.error && dismissedError !== task.error) out.push({ kind: 'error', message: task.error });
     const hasChanges = !!detail.changes && detail.changes.files.length > 0;
-    if (hasChanges && lastAssistantFinal && !liveActive && !running && task.kind !== 'chat') out.push({ kind: 'changes' });
+    if (hasChanges && lastAssistantFinal && !liveActive && !running) out.push({ kind: 'changes' });
 
     return {
       items: out,
@@ -525,7 +544,6 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   };
 
   const empty = items.length === 0 && !running;
-  const complexChat = task.kind === 'chat';
 
   return (
     <div className="chat">
@@ -540,12 +558,10 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
           {empty && (
             <div className="chat-empty">
               <AssistantOrb />
-              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : complexChat ? 'Complex chat — a quick chat with more tools' : 'Ready when you are'}</div>
+              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : 'Ready when you are'}</div>
               <div className="chat-empty__sub">
                 {task.kind === 'quick' ? (
                   <>No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.</>
-                ) : complexChat ? (
-                  <>Like a quick chat, with no project workspace or task plan: it can use the tools selected in Settings → Chats — read and write files, run commands, search the web and call MCP/custom tools through the shell. File tools accept absolute paths or paths under your home folder; tool changes apply to new complex chats.</>
                 ) : (
                   <>You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.</>
                 )}
@@ -556,13 +572,6 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                     <span><Check size={12} /> Fast answers without loading a repository</span>
                     <span><Check size={12} /> Web search &amp; page reading when you need current info</span>
                     <span><Check size={12} /> Attach images or files with the clip (or paste/drop them)</span>
-                  </>
-                ) : complexChat ? (
-                  <>
-                    <span><Check size={12} /> Pick the tools in Settings → Chats (default: all built-in tools)</span>
-                    <span><Check size={12} /> Read/write files by absolute path or from your home folder — no workspace folder needed</span>
-                    <span><Check size={12} /> MCP servers &amp; custom tools via the shell bridge (<span className="mono">salfa tool list</span>)</span>
-                    <span><Check size={12} /> Attach images/files with the clip; screenshots from tools appear inline</span>
                   </>
                 ) : (
                   <>

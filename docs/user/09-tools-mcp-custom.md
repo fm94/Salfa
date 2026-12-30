@@ -4,9 +4,8 @@ Salfa is deliberately frugal with tool schemas, because every tool definition si
 front of every request and costs tokens/cache:
 
 - **Built-in tools** are a tiny fixed set, always offered in the same order (except when the
-  agent disables some, the conversation is a quick chat (web tools only) or a complex chat
-  (the subset chosen in Settings → Chats), or Web access is turned off (which removes
-  `web_search` and `web_extract`)).
+  agent disables some, the conversation is a quick chat (web tools only), or Web access is
+  turned off (which removes `web_search` and `web_extract`)).
 - **Extra tools** — custom YAML tools and MCP server tools — are *not* in the model's schema
   list. The agent discovers and calls them through the **`salfa` CLI** inside the `shell`
   tool (`salfa tool list`, `salfa tool schema <name>`, `salfa tool call <name> '<json>'`),
@@ -62,18 +61,11 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
 
 > **Per-mode tool sets.** Quick chats get **only the web tools** (`web_search` /
 > `web_extract`, while **Web access** is enabled): no shell, file tools, memory, skills or
-> workflow tools. **Complex chats** get the tools ticked in **Settings → Chats** — by default
-> every built-in except the two workflow tools (`shell`, `read_file`, `write_file`,
-> `edit_file`, `grep`, `glob`, `ask_user`, `memory`, `skill_view`, `web_search`,
-> `web_extract`); still filtered by the agent allowlist and Web access, never workflow tools.
-> Complex chats have **no workspace**: file tools resolve relative paths against your home
-> folder and accept absolute paths (or `~/…`) anywhere; shell starts in your home folder;
-> MCP/custom tools are called through the `shell` bridge (`salfa tool list` / `schema` /
-> `call`). **Tasks** get their agent-filtered built-ins plus `workflow_plan` and
-> `workflow_update`.
-> A call to a tool outside the conversation's tool set is rejected with an explanatory
-> result even if it appears in an old epoch. See [Complex
-> chats](14-complex-chats.md#choosing-the-tools-for-complex-chats).
+> workflow tools. **Tasks** get their agent-filtered built-ins plus `workflow_plan` and
+> `workflow_update`. A call to a tool outside the conversation's tool set is rejected with
+> an explanatory result even if it appears in an old epoch. MCP servers and custom tools are
+> called through the `shell` bridge (`salfa tool list` / `schema` / `call`) — see
+> [Tools, custom tools & MCP servers](09-tools-mcp-custom.md).
 
 ## Web search & extraction (free, no API keys)
 

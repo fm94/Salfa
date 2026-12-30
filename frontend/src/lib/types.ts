@@ -66,7 +66,6 @@ export interface SettingsData {
   model: { provider: string | null; model: string | null };
   auxiliary: { title: AuxTask; compaction: AuxTask; reflection: AuxTask };
   providers: Record<string, ProviderSettings>;
-  chat: { tools: string[] };
   agent: {
     max_steps: number;
     reasoning_effort: string | null;
@@ -446,7 +445,7 @@ export interface Task {
   id: string;
   title: string;
   title_source: string;
-  kind?: 'task' | 'quick' | 'chat';
+  kind?: 'task' | 'quick';
   agent_id: string;
   workdir: string;
   extra_dirs?: WorkspaceRoot[] | null;

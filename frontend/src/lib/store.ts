@@ -99,7 +99,6 @@ interface Store {
   refreshServerStatuses: () => Promise<void>;
   createTaskOnServer: (serverId: string, body: Record<string, unknown>) => Promise<Task | null>;
   createQuickChat: () => Promise<Task | null>;
-  createComplexChat: () => Promise<Task | null>;
   loadEverything: () => Promise<void>;
   refreshTasks: () => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -658,35 +657,6 @@ export const useStore = create<Store>((set, get) => ({
     return task;
   },
 
-  createComplexChat: async () => {
-    const s = get();
-    const local = s.servers.find((p) => p.isLocal);
-    if (!local) return null;
-    if (s.activeServerId === local.id && s.conn === 'connected') {
-      return get().createTask({ kind: 'chat' });
-    }
-    if (!local.token) {
-      s.toast('error', 'Complex chats use the local server', 'No local access token is available. Open the GUI from the local backend or add the local token via Connect.');
-      return null;
-    }
-    let task: Task;
-    try {
-      const res = await apiFor(local).createTask({ kind: 'chat' });
-      task = res.task;
-    } catch (err) {
-      s.toast('error', 'Could not start a complex chat on the local server', (err as Error).message);
-      return null;
-    }
-    const ok = await get().switchServer(local.id);
-    if (!ok) return null;
-    set((st) => {
-      const tasks = { ...st.tasks, [task.id]: task };
-      return { tasks, taskOrder: sortTaskOrder(tasks) };
-    });
-    get().openTask(task.id);
-    return task;
-  },
-
   loadEverything: async () => {
     try {
       const [meta, settings, agentsRes, tasksRes, updateStatus] = await Promise.all([
@@ -894,6 +864,9 @@ export const useStore = create<Store>((set, get) => ({
   deleteTask: async (id) => {
     try {
       await api.deleteTask(id);
+      // Apply the same removal the task.deleted WS event does: the UI must never wait on
+      // (or break because of) a missed/reordered event. A later WS event is idempotent.
+      applyTaskDeleted(id, set, get);
     } catch (err) {
       get().toast('error', 'Could not delete the task', (err as Error).message);
     }
@@ -943,6 +916,27 @@ function updateDetail(set: SetFn, get: GetFn, taskId: string, fn: (d: DetailStat
   set({ details: { ...s.details, [taskId]: fn(cur) } });
 }
 
+function applyTaskDeleted(tid: string, set: SetFn, get: GetFn) {
+  const s = get();
+  if (!tid || !s.tasks[tid]) return;
+  const tasks = { ...s.tasks };
+  delete tasks[tid];
+  const details = { ...s.details };
+  delete details[tid];
+  clearPendingLive(tid);
+  clearLiveStream(tid);
+  const active = s.active;
+  let nextActive = active;
+  if (active && active.kind === 'task' && active.id === tid) {
+    const first = sortTaskOrder(tasks)[0];
+    nextActive = first ? { kind: 'task', id: first } : { kind: 'home' };
+  }
+  set({ tasks, taskOrder: sortTaskOrder(tasks), details, active: nextActive });
+  if (nextActive && nextActive.kind === 'task' && (!active || active.kind !== 'task' || active.id !== nextActive.id)) {
+    void get().refreshDetail(nextActive.id);
+  }
+}
+
 function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
   const s = get();
   const tid = ev.task_id;
@@ -971,24 +965,7 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
       break;
     }
     case 'task.deleted': {
-      const tasks = { ...s.tasks };
-      delete tasks[tid || ''];
-      const details = { ...s.details };
-      if (tid) {
-        delete details[tid];
-        clearPendingLive(tid);
-        clearLiveStream(tid);
-      }
-      const active = s.active;
-      let nextActive = active;
-      if (active && active.kind === 'task' && active.id === tid) {
-        const first = sortTaskOrder(tasks)[0];
-        nextActive = first ? { kind: 'task', id: first } : { kind: 'home' };
-      }
-      set({ tasks, taskOrder: sortTaskOrder(tasks), details, active: nextActive });
-      if (nextActive && nextActive.kind === 'task' && (!active || active.kind !== 'task' || active.id !== nextActive.id)) {
-        void get().refreshDetail(nextActive.id);
-      }
+      applyTaskDeleted(tid || '', set, get);
       break;
     }
     case 'message.created':

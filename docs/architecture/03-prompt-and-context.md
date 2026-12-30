@@ -68,11 +68,7 @@ ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash`
 
 `_epoch_drifted(task)` recomputes the memory+skill hashes and compares with `epoch_meta`;
 `send_message` rebuilds the epoch when `memory.refresh == "new_epoch"` and the hashes differ
-and the task is not quick. Complex chats (`kind="chat"`) get the complex-chat prompt variant
-(no workspace/standards/git/workflow; identity + rules mention complex-chat mode, home-folder
-file access and the MCP CLI bridge; memory/skills/custom instructions as configured; Location
-shows the default home folder); their tool list comes from `settings.chat.tools` via
-`tools_spec_for(..., chat_tools=...)`. With the default `next_task`, existing tasks keep their frozen
+and the task is not quick. With the default `next_task`, existing tasks keep their frozen
 snapshot and only *new* tasks pick up changes (this is deliberate: a mid-conversation system
 prompt change throws away the provider's prefix cache).
 
@@ -107,28 +103,6 @@ plus two web tool schemas is ~600 tokens, quick chats are large enough for provi
 caching once the conversation grows — see [Debugging & observability](14-debugging.md) for
 cache diagnostics.
 
-### Complex chats
-
-`kind="chat"` is the quick-chat-like middle mode: it is created without a workspace
-(`workdir=""`, `extra_dirs=[]`, `workspace=[]`), so `build_system_prompt(kind="chat")` emits
-no project standards, no git info, no workspace folders and no workflow section. It keeps
-the identity (rewritten for complex-chat mode), the full operating rules with a
-complex-chat work rule (no workspace/plan; shell starts in the home folder; file tools accept
-absolute/`~` paths anywhere and resolve relative paths against home; pass explicit paths to
-grep/glob; MCP servers and custom tools via the `salfa` CLI bridge when shell is enabled),
-the agent profile, memory snapshot and skill index when enabled, custom instructions,
-environment, and Location with `Default working directory: <home> (no project workspace)`.
-Tools come from `tools_for_task(..., chat_tools=settings.chat.normalized_tools())`: the saved
-subset of the 11 non-workflow built-ins, still filtered by the agent allowlist and
-`web.enabled`; workflow tools are never offered. `_epoch_drifted` works like tasks
-(memory/skills drift can bump the epoch when `memory.refresh == "new_epoch"`). The tool list
-and prompt are frozen in the epoch, so changing `chat.tools` affects only **new** complex
-chats; there is no Reload context button in the chat-like header. Baselines are not created
-(no Changes/Review/Workflow tabs), `@references` are not expanded (task-only), PR links and
-`extra_dirs` updates are refused, and `task_branches` returns no roots because the workspace
-is empty. `Runtime.tool_context` gives complex chats `workdir=Path.home()` with
-`allow_any_path=True` (see [05 §1](05-tools.md#1-the-tool-schema-list)).
-
 ## 3. The system prompt, section by section
 
 `build_system_prompt` joins the non-empty sections with a blank line and a trailing newline.
@@ -136,16 +110,16 @@ Every section is deterministic given its inputs. Order and gates:
 
 | # | Section header (as emitted) | Source | Gated by |
 | --- | --- | --- | --- |
-| 1 | *(free text)* `You are Salfa, an agentic assistant working directly inside a project…` (complex chats: `You are Salfa in complex-chat mode… no project workspace…`) | constant | `context.identity` |
+| 1 | *(free text)* `You are Salfa, an agentic assistant working directly inside a project…` | constant | `context.identity` |
 | 1 | `## Agent profile` — `Name: …`, `Description: …`, then the agent's `soul` markdown | `agents` file | `context.agent_profile` |
 | 2 | `## Operating rules` — bullet list (see below) | `prompt.py` | `context.rules` |
-| 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` **and** not a complex chat |
+| 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` |
 | 4 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
 | 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
 | 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
 | 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
-| 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo (complex chats instead show `Default working directory: <home> (no project workspace)`), and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `Path.home()` for chats, `socket.gethostname()` | `context.location` |
-| 10 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` (mandatory first action for regular tasks) | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats or complex chats); the live plan is NOT in the epoch |
+| 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
+| 10 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` (mandatory first action for regular tasks) | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats); the live plan is NOT in the epoch |
 
 The order is fixed: identity → profile → rules → standards → memory → skills → custom
 instructions → environment → location → execution plan. It is **cache-friendly**: stable
@@ -262,8 +236,7 @@ ChatRequest(
     messages = to_wire_internal(messages,          # active rows, DB shape → wire-ish dicts
                                 attachment_lookup=..., attachment_home=...),
     tools    = task_tools(task, agent, settings),   # builtin (agent-filtered; web pair only while
-                                                    # web.enabled; complex chats use chat.tools)
-                                                    # + WORKFLOW_TOOLS for regular tasks
+                                                    # web.enabled) + WORKFLOW_TOOLS for tasks
     effort   = task["reasoning_effort"],            # None = provider default
     max_tokens = None, temperature = None,
     purpose  = "main",

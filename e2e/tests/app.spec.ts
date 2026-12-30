@@ -35,8 +35,20 @@ async function boot(page: Page) {
   }
 }
 
-async function createTask(page: Page, title: string) {
+async function openNewTask(page: Page) {
+  const menu = page.getByTestId('new-menu');
+  if (await menu.isVisible()) await menu.click();
   await page.getByTestId('new-task').click();
+}
+
+async function openQuickChat(page: Page) {
+  const menu = page.getByTestId('new-menu');
+  if (await menu.isVisible()) await menu.click();
+  await page.getByTestId('new-quick-chat').click();
+}
+
+async function createTask(page: Page, title: string) {
+  await openNewTask(page);
   await expect(page.getByTestId('new-task-workdir')).toBeVisible();
   await page.getByTestId('new-task-workdir').fill(REPO);
   await page.locator('.modal input[placeholder="Auto"]').fill(title);
@@ -72,38 +84,49 @@ test('connects and shows the landing screen on a fresh install', async ({ page }
 test('task terminal: collapsible right-side shell opens in the task directory', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E terminal');
-  // collapsed by default: a small rail on the right, no pane yet
+  // collapsed by default: a small rail on the right, the terminal pane is hidden
   await expect(page.getByTestId('terminal-rail')).toBeVisible();
-  await expect(page.getByTestId('terminal-pane')).toHaveCount(0);
+  await expect(page.getByTestId('terminal-pane')).toBeHidden();
   await page.getByTestId('terminal-open').click();
   await expect(page.getByTestId('terminal-pane')).toBeVisible();
-  const input = page.getByTestId('terminal-input');
-  await expect(input).toBeEnabled({ timeout: 10_000 });
+  const host = page.getByTestId('terminal-host');
+  const screen = host.locator('.xterm-rows');
+  await expect(screen).toBeVisible({ timeout: 10_000 });
+  // the cursor lives inside the terminal (xterm's hidden textarea takes focus)
+  await expect(host.locator('textarea')).toBeFocused({ timeout: 10_000 });
+
   // the shell starts in the task's main workspace directory
-  await input.fill('echo "PWD:$PWD"');
-  await input.press('Enter');
-  const output = page.getByTestId('terminal-output');
-  await expect(output).toContainText(`PWD:${REPO}`, { timeout: 10_000 });
-  await input.fill('echo TERM_E2E_OK');
-  await input.press('Enter');
-  await expect(output).toContainText('TERM_E2E_OK', { timeout: 10_000 });
+  await page.keyboard.type('echo "PWD:$PWD"');
+  await page.keyboard.press('Enter');
+  await expect(screen).toContainText(`PWD:${REPO}`, { timeout: 10_000 });
+
+  // Tab completion is handled by the shell itself (PTY + readline), not a text field
+  await page.keyboard.type('cat not');
+  await page.keyboard.press('Tab');
+  await expect(host.locator('textarea')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(screen).toContainText('line 01', { timeout: 10_000 });
+  await page.keyboard.type('echo TERM_E2E_OK');
+  await page.keyboard.press('Enter');
+  await expect(screen).toContainText('TERM_E2E_OK', { timeout: 10_000 });
 
   // collapsing hides the pane but keeps the session alive; reopening restores the output
   await page.getByTestId('terminal-collapse').click();
-  await expect(page.getByTestId('terminal-pane')).toHaveCount(0);
+  await expect(page.getByTestId('terminal-pane')).toBeHidden();
   await expect(page.getByTestId('terminal-rail')).toBeVisible();
   await page.getByTestId('terminal-open').click();
   await expect(page.getByTestId('terminal-pane')).toBeVisible();
-  await expect(page.getByTestId('terminal-output')).toContainText('TERM_E2E_OK');
+  await expect(host.locator('.xterm-rows')).toContainText('TERM_E2E_OK');
 
   // clear and restart start a fresh shell in the same directory
   await page.getByTestId('terminal-clear').click();
-  await expect(page.getByTestId('terminal-output')).not.toContainText('TERM_E2E_OK');
+  await expect(host.locator('.xterm-rows')).not.toContainText('TERM_E2E_OK');
   await page.getByTestId('terminal-restart').click();
-  await expect(input).toBeEnabled({ timeout: 10_000 });
-  await input.fill('echo RESTARTED_OK');
-  await input.press('Enter');
-  await expect(page.getByTestId('terminal-output')).toContainText('RESTARTED_OK', { timeout: 10_000 });
+  await expect(host.locator('.xterm-rows')).toBeVisible({ timeout: 10_000 });
+  await expect(host.locator('textarea')).toBeFocused({ timeout: 10_000 });
+  await page.keyboard.type('echo RESTARTED_OK');
+  await page.keyboard.press('Enter');
+  await expect(host.locator('.xterm-rows')).toContainText('RESTARTED_OK', { timeout: 10_000 });
 });
 
 test('approval → file edit → hunk reject and accept', async ({ page }) => {
@@ -491,7 +514,7 @@ test('settings update section reports the checkout status', async ({ page }) => 
 
 test('quick chat: no workspace, no tabs, just the system prompt', async ({ page }) => {
   await boot(page);
-  await page.getByTestId('quick-chat').click();
+  await openQuickChat(page);
   await expect(page.getByTestId('task-view')).toBeVisible();
   // the quick-chat header is clean: no meta chips (model + effort live in the right-hand controls)
   await expect(page.locator('.tv__meta')).toHaveCount(0);
@@ -531,7 +554,7 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
 
 test('quick chat header gives the title the remaining horizontal space (long titles fit)', async ({ page }) => {
   await boot(page);
-  await page.getByTestId('quick-chat').click();
+  await openQuickChat(page);
   await expect(page.getByTestId('task-view')).toBeVisible();
   await send(page, 'plan a weekend trip to the mountains with three friends and a dog and list what to pack');
   await expect(page.locator('.chat__inner')).toContainText('Mock reply:');
@@ -626,7 +649,7 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
 
     // Quick chat has no server picker: it always creates on the local server (and switches back)
-    await page.getByTestId('quick-chat').click();
+    await openQuickChat(page);
     await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
     await expect(page.getByTestId('task-view')).toBeVisible();
     await expect(page.locator('.tv__meta')).toHaveCount(0);
@@ -634,7 +657,7 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     expect(remoteBefore.tasks.length).toBe(0);
 
     // New task dialog: pick the remote server → folders/agents/providers come from that server
-    await page.getByTestId('new-task').click();
+    await openNewTask(page);
     await expect(page.getByTestId('new-task-server')).toBeVisible();
     await page.getByTestId('new-task-workdir').fill('/tmp/local-only-folder');
     await page.getByTestId('add-workspace-folder').click();
@@ -752,7 +775,7 @@ test('multi-root workspace: extra folder, root switcher and cross-root search', 
   fs.writeFileSync(path.join(OTHER, 'lib.js'), 'export function helper(x) {\n  return x * 2;\n}\n');
 
   await boot(page);
-  await page.getByTestId('new-task').click();
+  await openNewTask(page);
   // workspace folders: add each repo directly — no parent folder
   await page.getByTestId('new-task-workdir').fill(REPO);
   await page.getByTestId('add-workspace-folder').click();
@@ -791,7 +814,7 @@ test('new task: create a folder from the Browse… picker and select it', async 
   fs.mkdirSync(parent, { recursive: true });
   try {
     await boot(page);
-    await page.getByTestId('new-task').click();
+    await openNewTask(page);
     await page.getByTestId('browse-workspace-folder').click();
     const pathInput = page.getByTestId('dir-path-input');
     await expect(pathInput).toBeVisible();
@@ -1411,7 +1434,7 @@ test('task states and PR links: lifecycle pills, sidebar icons and PR list persi
   await page.getByTestId('task-state-option-done').click();
   await expect(item).toHaveAttribute('data-lifecycle', 'done');
   await expect(item).toHaveClass(/task-life-done/);
-  await expect(item.getByTestId('task-state-tag')).toHaveText('Done');
+  await expect(item.getByTestId('task-state-tag')).toHaveCount(0);
   await expect(item.locator('.task-life-icon.is-done')).toBeVisible();
   await expect(page.getByTestId('task-state-pill')).toContainText('Done');
 
@@ -1420,7 +1443,7 @@ test('task states and PR links: lifecycle pills, sidebar icons and PR list persi
   await page.getByTestId('task-state-option-abandoned').click();
   await expect(item).toHaveAttribute('data-lifecycle', 'abandoned');
   await expect(item).toHaveClass(/task-life-abandoned/);
-  await expect(item.getByTestId('task-state-tag')).toHaveText('Abandoned');
+  await expect(item.getByTestId('task-state-tag')).toHaveCount(0);
   await expect(item.locator('.task-life-icon.is-abandoned')).toBeVisible();
 
   // back to active
@@ -1450,7 +1473,7 @@ test('status bar branch dropdown shows each workspace folder, branch and GitHub 
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('branch-menu')).toHaveCount(0);
   // quick chats have no workspace branch segment
-  await page.getByTestId('quick-chat').click();
+  await openQuickChat(page);
   await expect(page.getByTestId('task-view')).toBeVisible();
   await expect(page.getByTestId('branch-switcher')).toHaveCount(0);
 });
@@ -1629,7 +1652,7 @@ test('quick chats: Debug tab while capture is on, and the delete dialog says qui
   await page.getByTestId('save-debug-settings').click();
   await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/debug:\s*\n\s+enabled: true/);
 
-  await page.getByTestId('quick-chat').click();
+  await openQuickChat(page);
   await expect(page.getByTestId('task-view')).toBeVisible();
   // quick chats get Chat + Debug tabs (no Files/Changes/Review/Workflow)
   await expect(page.getByTestId('tab-chat')).toBeVisible();
@@ -1732,81 +1755,6 @@ test('agent loop: verified edit flow completes with a passing check and no verif
   await expect(page.locator('.chat__inner')).not.toContainText('fresh passing test');
 });
 
-test('complex chat: quick-chat-like middle mode with tools chosen in Settings → Chats', async ({ page }) => {
-  await boot(page);
-
-  // Settings → Chats lists the 11 non-workflow tools, all selected by default
-  await page.locator('.navitem', { hasText: 'Settings' }).click();
-  await page.getByTestId('settings-nav-chats').click();
-  await expect(page.getByTestId('settings-section-chats')).toBeVisible();
-  await expect(page.getByTestId('settings-section-chats')).toContainText('MCP servers and custom tools');
-  await expect(page.getByTestId('chat-tools-count')).toContainText('11 of 11 tools selected');
-  await expect(page.getByTestId('chat-tool-shell')).toBeChecked();
-  await expect(page.getByTestId('chat-tool-workflow_plan')).toHaveCount(0);
-  await expect(page.getByTestId('chat-tool-workflow_update')).toHaveCount(0);
-
-  // Keep only read_file for complex chats
-  await page.getByTestId('chat-tools-none').click();
-  await expect(page.getByTestId('chat-tools-count')).toContainText('0 of 11 tools selected');
-  await expect(page.getByTestId('chat-tools-empty-note')).toBeVisible();
-  await page.getByTestId('chat-tool-row-read_file').click();
-  await expect(page.getByTestId('chat-tools-count')).toContainText('1 of 11 tools selected');
-  await page.getByTestId('save-chat-tools').click();
-  await expect(page.getByTestId('save-chat-tools')).toBeDisabled();
-
-  // A complex chat is created immediately, like a quick chat: no workspace dialog, no tabs, no task chrome
-  await page.getByTestId('complex-chat').click();
-  await expect(page.locator('.modal')).toHaveCount(0);
-  await expect(page.getByTestId('task-view')).toBeVisible();
-  await expect(page.getByTestId('task-title')).toHaveText('New chat');
-  await expect(page.locator('.tv__meta')).toHaveCount(0);
-  await expect(page.locator('.tv__tabs')).toHaveCount(0);
-  await expect(page.getByTestId('tab-files')).toHaveCount(0);
-  await expect(page.getByTestId('chat-kind-chip')).toHaveCount(0);
-  await expect(page.getByTestId('approval-pill')).toBeVisible();
-  await expect(page.getByTestId('reload-context')).toHaveCount(0);
-  await expect(page.getByTestId('pr-button')).toHaveCount(0);
-  await expect(page.locator('.chat-empty__title')).toContainText('Complex chat');
-  await expect(page.locator('.chat-empty')).toContainText('no project workspace');
-  await expect(page.locator('.chat-empty')).toContainText('MCP servers');
-  await expect(page.locator('[data-testid=task-item][data-kind=chat]')).toContainText('New chat');
-  await expect(page.getByTestId('complex-chats-section')).toBeVisible();
-
-  // shell is not in the configured list → the tool call is refused, even though mock asks for it
-  await send(page, 'mock:shell echo hi');
-  await expect(page.locator('.chat__inner')).toContainText('not enabled for complex chats');
-  await expect(page.getByTestId('approval-card')).toHaveCount(0);
-  await page.getByTestId('turn-thinking').getByTestId('turn-thinking-toggle').click();
-  const shellCard = page.locator('[data-testid="tool-card"][data-tool="shell"]');
-  await expect(shellCard).toBeVisible();
-  await shellCard.locator('.toolcard__head').click();
-  await expect(shellCard).toContainText('not enabled for complex chats');
-  // placeholder title is auto-titled from the first message, like a quick chat
-  await expect(page.getByTestId('task-title')).toHaveText('Mock: mock:shell echo hi');
-
-  // read_file IS configured and works on an absolute path with no workspace folder
-  const readPath = path.join(HOME, 'e2e-complex-read.txt');
-  fs.writeFileSync(readPath, 'complex-chat-read-token-42\n');
-  await send(page, `mock:reads ${readPath}`);
-  await expect(page.locator('.chat__inner')).toContainText('Done — read_file');
-
-  // delete dialog wording for complex chats (nothing on disk is touched)
-  const item = page.locator('[data-testid=task-item][data-kind=chat]').first();
-  await item.hover();
-  await item.getByTestId('delete-chat').click();
-  await expect(page.locator('.modal')).toContainText('Delete this complex chat?');
-  await expect(page.locator('.modal')).toContainText('Nothing on disk is touched');
-  await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
-
-  // restore all tools so later specs see the defaults
-  await page.locator('.navitem', { hasText: 'Settings' }).click();
-  await page.getByTestId('settings-nav-chats').click();
-  await page.getByTestId('chat-tools-all').click();
-  await page.getByTestId('save-chat-tools').click();
-  await expect(page.getByTestId('save-chat-tools')).toBeDisabled();
-  await expect(page.getByTestId('chat-tools-count')).toContainText('11 of 11 tools selected');
-});
-
 test('attachments: attach an image and a text file to a quick chat message', async ({ page }) => {
   await boot(page);
   const imgPath = path.join(HOME, 'e2e-pixel.png');
@@ -1814,7 +1762,7 @@ test('attachments: attach an image and a text file to a quick chat message', asy
   fs.writeFileSync(imgPath, PNG_1X1);
   fs.writeFileSync(txtPath, '# Attached notes\n\nhello from e2e\n');
 
-  await page.getByTestId('quick-chat').click();
+  await openQuickChat(page);
   await expect(page.getByTestId('task-view')).toBeVisible();
   await expect(page.getByTestId('composer-attach')).toBeVisible();
   // The paperclip opens a small menu with Insert image / Insert file (not the file explorer directly)
@@ -1874,4 +1822,126 @@ test('inline screenshots: assistant MEDIA: image renders inline in chat', async 
   await expect(img).toHaveAttribute('src', /^blob:/);
   await expect.poll(async () => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
   await expect(answer).not.toContainText('MEDIA:');
+});
+
+test('new menu groups task and quick chat; sidebar rows show only the clean timestamp', async ({ page }) => {
+  await boot(page);
+  // the old separate buttons are gone; one New button opens a small menu
+  await expect(page.getByTestId('quick-chat')).toHaveCount(0);
+  await expect(page.getByTestId('complex-chat')).toHaveCount(0);
+  const trigger = page.getByTestId('new-menu');
+  await expect(trigger).toContainText('New');
+  await trigger.click();
+  await expect(page.getByTestId('new-menu-popover')).toBeVisible();
+  await expect(page.getByTestId('new-task')).toContainText('New task');
+  await expect(page.getByTestId('new-quick-chat')).toContainText('New quick chat');
+  await page.getByTestId('new-task').click();
+  await expect(page.getByTestId('new-task-workdir')).toBeVisible();
+  await page.getByTestId('new-task-workdir').fill(REPO);
+  await page.locator('.modal input[placeholder="Auto"]').fill('E2E compact row');
+  await page.getByTestId('create-task').click();
+  await expect(page.getByTestId('task-title')).toHaveText('E2E compact row');
+
+  const item = page.locator('[data-testid="task-item"]', { hasText: 'E2E compact row' });
+  const meta = item.locator('.task-item__meta');
+  await expect(meta).toContainText(/just now|\d+[mhd] ago/);
+  await expect(meta).not.toContainText('mock');
+  await expect(meta).not.toContainText('Default');
+  await expect(meta).not.toContainText('Running');
+  await expect(item.getByTestId('task-state-tag')).toHaveCount(0);
+  await expect(page.locator('[data-testid="task-item"][data-kind="chat"]')).toHaveCount(0);
+  await expect(page.getByTestId('complex-chats-section')).toHaveCount(0);
+});
+
+test('user prompt bubble has a copy icon that copies the prompt', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await boot(page);
+  await openQuickChat(page);
+  await expect(page.getByTestId('task-view')).toBeVisible();
+  await send(page, 'copy this prompt 42');
+  const user = page.locator('.msg--user').last();
+  await expect(user.locator('.msg__text')).toContainText('copy this prompt 42');
+  const copy = user.getByTestId('copy-user-message');
+  await expect(copy).toBeVisible();
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('copy this prompt 42');
+  await expect(copy).toHaveAttribute('title', 'Copied');
+});
+
+test('delete task closes the dialog and removes the row immediately (no dark screen, no refresh)', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E delete without refresh');
+  const item = page.locator('[data-testid="task-item"]', { hasText: 'E2E delete without refresh' });
+  await expect(item).toBeVisible();
+  await item.hover();
+  await item.getByTestId('delete-task').click();
+  await expect(page.locator('.modal')).toContainText('Delete this task?');
+  await page.getByTestId('confirm-delete').click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+  await expect(page.locator('.modal-backdrop')).toHaveCount(0);
+  await expect(page.locator('[data-testid="task-item"]', { hasText: 'E2E delete without refresh' })).toHaveCount(0);
+  await expect(page.locator('.app')).toBeVisible();
+});
+
+test('files tab: right-click menu renames, duplicates, copies path/contents and deletes files', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const fileName = 'e2e-ctx.txt';
+  const filePath = path.join(REPO, fileName);
+  const copyName = 'e2e-ctx copy.txt';
+  const renamedName = 'e2e-ctx-renamed.txt';
+  fs.writeFileSync(filePath, 'context menu body 7\n');
+  try {
+    await boot(page);
+    await createTask(page, 'E2E file context menu');
+    await page.getByTestId('tab-files').click();
+    const rowFor = (name: string) => page.locator(`[data-testid="tree-file"][data-path="${name}"]`);
+    await expect(rowFor(fileName)).toBeVisible();
+
+    // right-click opens the file menu
+    await rowFor(fileName).click({ button: 'right' });
+    await expect(page.getByTestId('file-context-menu')).toBeVisible();
+    await expect(page.getByTestId('file-menu-rename')).toBeVisible();
+    await expect(page.getByTestId('file-menu-duplicate')).toBeVisible();
+    await expect(page.getByTestId('file-menu-copy-path')).toBeVisible();
+    await expect(page.getByTestId('file-menu-copy-contents')).toBeVisible();
+    await expect(page.getByTestId('file-menu-delete')).toBeVisible();
+
+    // copy path → absolute path on the clipboard
+    await page.getByTestId('file-menu-copy-path').click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(filePath);
+
+    // copy contents → file text on the clipboard
+    await rowFor(fileName).click({ button: 'right' });
+    await page.getByTestId('file-menu-copy-contents').click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('context menu body 7\n');
+
+    // duplicate creates a sibling copy and refreshes the tree
+    await rowFor(fileName).click({ button: 'right' });
+    await page.getByTestId('file-menu-duplicate').click();
+    await expect(rowFor(copyName)).toBeVisible();
+    expect(fs.readFileSync(path.join(REPO, copyName), 'utf8')).toBe('context menu body 7\n');
+
+    // rename through the dialog
+    await rowFor(copyName).click({ button: 'right' });
+    await page.getByTestId('file-menu-rename').click();
+    await expect(page.getByTestId('rename-file-input')).toBeVisible();
+    await expect(page.getByTestId('rename-file-input')).toHaveValue(copyName);
+    await page.getByTestId('rename-file-input').fill(renamedName);
+    await page.getByTestId('rename-file-confirm').click();
+    await expect(rowFor(renamedName)).toBeVisible();
+    await expect(rowFor(copyName)).toHaveCount(0);
+    expect(fs.existsSync(path.join(REPO, copyName))).toBe(false);
+    expect(fs.readFileSync(path.join(REPO, renamedName), 'utf8')).toBe('context menu body 7\n');
+
+    // delete asks for confirmation, then removes the file from disk and the tree
+    await rowFor(renamedName).click({ button: 'right' });
+    await page.getByTestId('file-menu-delete').click();
+    await expect(page.locator('.modal')).toContainText('Delete file?');
+    await expect(page.getByTestId('confirm-delete-file')).toBeVisible();
+    await page.getByTestId('confirm-delete-file').click();
+    await expect(rowFor(renamedName)).toHaveCount(0);
+    expect(fs.existsSync(path.join(REPO, renamedName))).toBe(false);
+  } finally {
+    for (const name of [fileName, copyName, renamedName]) fs.rmSync(path.join(REPO, name), { force: true });
+  }
 });

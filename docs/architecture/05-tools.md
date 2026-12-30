@@ -49,13 +49,9 @@ act instead of narrating) — fewer steps is both faster and cache-friendlier, b
 re-sends a prefix that is mostly cached.
 
 ```python
-def tools_for_task(agent, *, kind="task", web_enabled=True, chat_tools=None):
+def tools_for_task(agent, *, kind="task", web_enabled=True):
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
-    if kind == "chat":
-        selected = chat_tools if chat_tools is not None else DEFAULT_CHAT_TOOLS
-        return tools_for_agent(agent, web_enabled=web_enabled,
-                               only={n for n in selected if n in CHAT_TOOL_NAMES})
     return tools_for_agent(agent, web_enabled=web_enabled) + WORKFLOW_TOOLS
 
 def tools_for_agent(agent, *, web_enabled=True, only=None):
@@ -70,41 +66,21 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
 
 - **Quick chats** pass `only=WEB_TOOL_NAMES`, so they get `web_search` + `web_extract` (while
   `web.enabled` and the agent allows them) and nothing else — no shell, files, memory, skills
-  or workflow tools.
-- **Complex chats** (`kind="chat"`) pass `chat_tools=settings.chat.normalized_tools()` — the
-  Settings → Chats selection (default `DEFAULT_CHAT_TOOLS` in `tool_sets.py`, the 11
-  non-workflow built-ins). Workflow tools are never offered; the agent allowlist and
-  `web.enabled` still apply. The runtime rejects a model call to a tool outside
-  `settings.chat.tools` (`_handle_tool_call` / `_handle_parallel_reads`), so a stale epoch
-  cannot use a tool that was deselected. Complex chats have **no workspace**:
-  `Runtime.tool_context` sets `workdir = Path.home()` and `ToolContext.allow_any_path = True`
-  (relative paths resolve under the home folder, absolute and `~/…` paths are accepted
-  anywhere; `_allowed_roots` reports "and absolute paths anywhere"). `shell` starts in the
-  home folder; `grep`/`glob` without a path search the home folder; writes, edits and shell
-  commands still go through the approval policy. `Runtime._task_fs_root` supplies the same
-  base for custom tools and approval previews (`build_preview` skips workspace containment
-  for absolute chat paths). `workspace(task)` returns `[]` for quick and complex chats, which
-  makes task branches, PR links, `extra_dirs` updates and `@references` inapplicable.
-- **MCP/custom tools in complex chats** stay out of the schema list (same design as tasks):
-  they are invoked through the `salfa` CLI from the `shell` tool. The complex-chat prompt
-  calls this out, and the default tool selection includes `shell`; if the user clears `shell`
-  in Settings → Chats, MCP/custom tools are unreachable until it is re-enabled.
-- **Regular tasks** get the agent-filtered builtins + `WORKFLOW_TOOLS`; the complex-chat
-  setting never narrows them.
+  or workflow tools. The runtime rejects a model call to any other tool
+  (`_handle_tool_call` / `_handle_parallel_reads`), so a stale epoch cannot use one.
+- **Tasks** get the agent-filtered builtins + `WORKFLOW_TOOLS`. `workspace(task)` returns `[]`
+  for quick chats, which makes task branches, PR links, `extra_dirs` updates and
+  `@references` inapplicable.
 - **Agent filter**: `agent.tools` is `"all"` (default) or a list of names
   (`agent.allows_tool`); the same `_allows` logic governs `mcp_servers`, `custom_tools` and
   `skills` (`"all"`, or a list; an empty list means none).
 - **Setting gate**: `web.enabled` (default true) decides whether the two web schemas are
-  offered, and `chat.tools` decides the complex-chat subset. Both are read at epoch build
-  (`build_epoch_payload` → `tools_spec_for(..., web_enabled=..., chat_tools=...)`) and on
-  every request (`task_tools(task, agent, settings)` in `_step_once` /
-  `estimate_prompt_tokens`), so the epoch's `tools_hash` matches the request. Toggling either
-  starts a different tool list — for a regular task press *Reload context* to rebuild the
-  epoch; for a complex chat start a new chat (its chat-like header has no Reload button;
-  existing chats keep the list frozen in their epoch); until then a call is rejected by the
-  runtime gate (`WEB_TOOL_NAMES` check, complex-chat subset check, workflow tool kind
-  checks). Without a `settings` argument, `task_tools` includes the web tools and the
-  default complex-chat selection.
+  offered. It is read at epoch build (`build_epoch_payload` → `tools_spec_for(...,
+  web_enabled=...)`) and on every request (`task_tools(task, agent, settings)` in `_step_once`
+  / `estimate_prompt_tokens`), so the epoch's `tools_hash` matches the request. Toggling it
+  starts a different tool list — press *Reload context* to rebuild the epoch; until then a
+  web call is rejected by the runtime gate (`WEB_TOOL_NAMES` check). Without a `settings`
+  argument, `task_tools` includes the web tools.
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
@@ -115,9 +91,10 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
 Each schema is a standard OpenAI function definition:
 `{"type": "function", "function": {name, description, parameters}}`; the Anthropic client
 converts them to `input_schema` tool blocks. The shared name sets (`WEB_TOOL_NAMES`,
-`WORKFLOW_TOOL_NAMES`, `CHAT_TOOL_NAMES`, `DEFAULT_CHAT_TOOLS`) live in `tool_sets.py` and
-are imported by `config.py`, `tools/schemas.py` and the runtime. Attachments are **not** tool
-schemas: images/text files ride on the user message itself (see [03 §4](03-prompt-and-context.md#4-building-the-model-request) and [02 §1](02-agent-core.md#1-starting-a-turn-runtimesend_message)).
+`WORKFLOW_TOOL_NAMES`) live in `tool_sets.py` and are imported by `tools/schemas.py` and the
+runtime. Attachments are **not** tool schemas: images/text files ride on the user message
+itself (see [03 §4](03-prompt-and-context.md#4-building-the-model-request) and
+[02 §1](02-agent-core.md#1-starting-a-turn-runtimesend_message)).
 
 **Workspace paths (`_resolve` / `_display_path`).** `ToolContext.extra_roots` holds the
 additional workspace folders (name → Path) of a multi-root task, filled by

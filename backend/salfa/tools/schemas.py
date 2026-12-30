@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..tool_sets import CHAT_TOOL_NAMES, DEFAULT_CHAT_TOOLS, WEB_TOOL_NAMES, WORKFLOW_TOOL_NAMES
+from ..tool_sets import WEB_TOOL_NAMES, WORKFLOW_TOOL_NAMES
 
 # Tools that never need approval and are auto-allowed in every mode.
 SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_plan", "workflow_update", "web_search", "web_extract"}
@@ -254,22 +254,16 @@ WORKFLOW_TOOLS: list[dict[str, Any]] = [
 
 
 def tools_for_task(
-    agent: Any, *, kind: str = "task", web_enabled: bool = True, chat_tools: list[str] | None = None
+    agent: Any, *, kind: str = "task", web_enabled: bool = True
 ) -> list[dict[str, Any]]:
-    """Tool schemas exposed for one task.
+    """Tool schemas exposed for one conversation.
 
     Quick chats always get the fixed web tools (``web_search`` / ``web_extract`` while
-    ``web.enabled``). Complex chats (``kind="chat"``) get the tools configured in
-    Settings → Chats (default: all non-workflow builtins), still filtered by the agent and
-    ``web.enabled``; workflow planning tools are never offered there. Regular tasks get the
-    agent-filtered builtins plus ``workflow_plan`` / ``workflow_update``.
+    ``web.enabled``). Regular tasks get the agent-filtered builtins plus ``workflow_plan`` /
+    ``workflow_update``.
     """
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
-    if kind == "chat":
-        selected = list(chat_tools) if chat_tools is not None else list(DEFAULT_CHAT_TOOLS)
-        allowed = {name for name in selected if name in CHAT_TOOL_NAMES}
-        return tools_for_agent(agent, web_enabled=web_enabled, only=allowed)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
     return tools + WORKFLOW_TOOLS
 

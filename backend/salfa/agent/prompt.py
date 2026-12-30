@@ -144,20 +144,12 @@ def build_system_prompt(
         shell_hint = "Use POSIX shell syntax in shell commands."
 
     sections: list[str] = []
-    chat = kind == "chat"
     identity = ""
     if ctx.identity:
-        if chat:
-            identity = (
-                "You are Salfa in complex-chat mode: a capable assistant with tools on the user's machine. "
-                "You have no project workspace or task plan in this conversation — read and write files, run commands, "
-                "search the web and call MCP or custom tools through the shell when useful, then report back concisely and accurately."
-            )
-        else:
-            identity = (
-                "You are Salfa, an agentic assistant working directly inside a project on the user's machine. "
-                "You inspect the codebase, make changes with your tools, run commands to verify them, and report back concisely and accurately."
-            )
+        identity = (
+            "You are Salfa, an agentic assistant working directly inside a project on the user's machine. "
+            "You inspect the codebase, make changes with your tools, run commands to verify them, and report back concisely and accurately."
+        )
     profile = ""
     if ctx.agent_profile:
         bits = [f"Name: {agent.name}"]
@@ -179,19 +171,15 @@ def build_system_prompt(
         if settings.skills.enabled and ctx.skills:
             skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
         work_rule = (
-            "You are in a complex chat with no project workspace and no task plan. Shell commands start in your home folder; "
-            "file tools accept absolute paths (and `~/…`) anywhere and resolve relative paths against your home folder. "
-            "For grep/glob pass an explicit path when you can (the default root is your home folder). Only the tools enabled in "
-            "Settings → Chats are available; MCP servers and custom tools are callable through the `salfa` CLI from the shell below."
-            if chat
-            else "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, are listed under Location — reach them with `<folder-name>/…` paths (e.g. `salfa/src/app.ts`), absolute paths, or by passing them as shell `workdir`."
+            "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, "
+            "are listed under Location — reach them with `<folder-name>/…` paths (e.g. `salfa/src/app.ts`), absolute paths, or by passing them as shell `workdir`."
         )
         rules = [
             work_rule,
             (
                 "Answer from what you already have: questions about this "
-                + ("conversation or session itself (the model, the date, what a file you already read contains) " if chat else "workspace or session itself (how many folders are open, the working directories, the model, the date, what a file you already read contains) ")
-                + "are answered from this prompt and the conversation — do not scan the filesystem, "
+                "workspace or session itself (how many folders are open, the working directories, the model, the date, what a file you already read contains) "
+                "are answered from this prompt and the conversation — do not scan the filesystem, "
                 "query databases or read application source to answer them. If a request is ambiguous, answer the most likely reading and say which one "
                 "you assumed (or ask one clarifying question with `ask_user`) instead of investigating every possible interpretation."
             ),
@@ -266,7 +254,7 @@ def build_system_prompt(
                 "read the most relevant result pages with `web_extract` before relying on them, and mention the URLs you used. "
                 "Do not dump raw search results to the user; synthesise the answer."
             )
-        rules.append(f"Approval policy for this {'conversation' if chat else 'task'}: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
+        rules.append(f"Approval policy for this task: {APPROVAL_COPY.get(approval_mode, APPROVAL_COPY['auto'])}")
         rules.append(
             "Be efficient: reach a useful answer in as few steps as possible. Don't narrate what you are about to do — act, then report. Answer directly when no tool is needed. "
             "Lead with the change or the answer, not a preamble, and reference code as path:line instead of pasting whole files."
@@ -287,7 +275,7 @@ def build_system_prompt(
     # context (standards, memory, skills, custom), the volatile tail (host, working directory,
     # date, git branch), and finally the task-only execution-plan rule so the model reads the
     # mandatory workflow_plan instruction last. Within one prompt epoch bytes are frozen.
-    if ctx.standards and settings.standards.enabled and not chat:
+    if ctx.standards and settings.standards.enabled:
         sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
 
     if ctx.memory and settings.memory.enabled:
@@ -314,8 +302,6 @@ def build_system_prompt(
         loc_lines = [f"Host: {_hostname()}"]
         if workdir is not None:
             loc_lines.append(f"Working directory: {workdir}" + (f" (git root: {git_root})" if git_root else ""))
-        elif chat:
-            loc_lines.append(f"Default working directory: {Path.home()} (no project workspace)")
         extras = [w for w in (workspace or []) if not w.get("primary")]
         if extras:
             loc_lines.append("Additional workspace folders (multi-root workspace):")
@@ -338,9 +324,9 @@ def _hostname() -> str:
 
 
 def tools_spec_for(
-    agent: Agent, *, kind: str = "task", web_enabled: bool = True, chat_tools: list[str] | None = None
+    agent: Agent, *, kind: str = "task", web_enabled: bool = True
 ) -> tuple[list[dict[str, Any]], str]:
-    tools = tools_for_task(agent, kind=kind, web_enabled=web_enabled, chat_tools=chat_tools)
+    tools = tools_for_task(agent, kind=kind, web_enabled=web_enabled)
     return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
 
 
@@ -382,6 +368,6 @@ def build_epoch_payload(
         kind=kind,
     )
     tools, tools_hash = tools_spec_for(
-        agent, kind=kind, web_enabled=settings.web.enabled, chat_tools=settings.chat.normalized_tools()
+        agent, kind=kind, web_enabled=settings.web.enabled
     )
     return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}

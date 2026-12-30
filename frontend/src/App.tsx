@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { StatusBar } from './components/StatusBar';
+import { DesktopTitleBar } from './components/DesktopTitleBar';
 import { SalfaMark } from './components/SalfaMark';
 import { ConnectScreen } from './components/ConnectScreen';
 import { HomeScreen } from './components/HomeScreen';
@@ -61,34 +62,37 @@ export default function App() {
   const title = active?.kind === 'task' ? (activeTask?.title || 'Task') : active?.kind === 'page' ? active.page : 'Salfa';
 
   return (
-    <div className={sidebarOpen ? 'app is-sidebar-open' : 'app'}>
-      <Sidebar onNewTask={() => setNewTaskOpen(true)} />
-      {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
-      <main className="app__main">
-        {active?.kind !== 'home' && (
-          <div className="mobilebar" data-testid="mobilebar">
-            <button
-              className="iconbtn mobilebar__menu" onClick={() => useStore.getState().openHome()}
-              aria-label="Back to tasks" title="Back to tasks" data-testid="mobile-home"
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <span className="mobilebar__title truncate">{title}</span>
-          </div>
-        )}
-        {active?.kind === 'task' ? (
-          <Suspense fallback={null}><TaskView key={active.id} taskId={active.id} /></Suspense>
-        ) : active?.kind === 'page' ? (
-          <Suspense fallback={null}><Pages page={active.page} param={active.param} /></Suspense>
-        ) : mobile ? (
-          <HomeScreen onNewTask={() => setNewTaskOpen(true)} />
-        ) : (
-          <Landing onNewTask={() => setNewTaskOpen(true)} />
-        )}
-      </main>
-      <StatusBar />
-      <Toasts />
-      <NewTaskDialog open={newTaskOpen} onClose={() => setNewTaskOpen(false)} />
+    <div className="shellwrap">
+      <DesktopTitleBar />
+      <div className={sidebarOpen ? 'app is-sidebar-open' : 'app'}>
+        <Sidebar onNewTask={() => setNewTaskOpen(true)} />
+        {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
+        <main className="app__main">
+          {active?.kind !== 'home' && (
+            <div className="mobilebar" data-testid="mobilebar">
+              <button
+                className="iconbtn mobilebar__menu" onClick={() => useStore.getState().openHome()}
+                aria-label="Back to tasks" title="Back to tasks" data-testid="mobile-home"
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <span className="mobilebar__title truncate">{title}</span>
+            </div>
+          )}
+          {active?.kind === 'task' ? (
+            <Suspense fallback={null}><TaskView key={active.id} taskId={active.id} /></Suspense>
+          ) : active?.kind === 'page' ? (
+            <Suspense fallback={null}><Pages page={active.page} param={active.param} /></Suspense>
+          ) : mobile ? (
+            <HomeScreen onNewTask={() => setNewTaskOpen(true)} />
+          ) : (
+            <Landing onNewTask={() => setNewTaskOpen(true)} />
+          )}
+        </main>
+        <StatusBar />
+        <Toasts />
+        <NewTaskDialog open={newTaskOpen} onClose={() => setNewTaskOpen(false)} />
+      </div>
     </div>
   );
 }
