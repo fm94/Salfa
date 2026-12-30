@@ -11,7 +11,7 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
-export function attachmentUrl(id: string): Promise<string> {
+function attachmentUrl(id: string): Promise<string> {
   const existing = cache.get(id);
   if (existing) return existing.promise;
   const entry: CacheEntry = {

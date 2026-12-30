@@ -67,17 +67,3 @@ renders the image inline under the answer or tool card (click to open full size)
 Markdown images (`https://…`) still render as images. Failed tool results are never
 harvested, and quick chats only serve generated images that already live in their own task
 attachment storage.
-
-## Sidebar connection chip
-
-The bottom-left server chip shows:
-
-- **Live · &lt;server&gt;** — REST API reachable and the live WebSocket is connected;
-- **Connected · &lt;server&gt;** — REST API reachable while the WebSocket is still
-  connecting/reconnecting (the chip tooltip says so);
-- **Reconnecting… · &lt;server&gt;** — the backend cannot be reached over REST.
-
-Switching servers used to let the old WebSocket's close event mark the new connection as
-dropped, leaving the chip stuck on *Reconnecting…* even though the server was healthy; the
-client now detaches the old socket's handlers and ignores its late events. The connection
-dot is green whenever REST is connected.

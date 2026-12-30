@@ -1,6 +1,6 @@
 /* Desktop shell bridge (exposed by desktop/preload.js) + helper accessor. */
 
-export interface SalfaDesktopApi {
+interface SalfaDesktopApi {
   isDesktop: true;
   platform: 'darwin' | 'win32' | 'linux' | string;
   isMac: boolean;

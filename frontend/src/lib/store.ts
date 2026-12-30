@@ -12,7 +12,7 @@ import type {
   Agent, Approval, BranchRoot, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, UpdateStatus, WsEvent,
 } from './types';
 
-export type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
+type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
 
 export interface OpenFileTab {
   root: string;

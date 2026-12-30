@@ -5,7 +5,7 @@ import type { Attachment } from '../lib/types';
 import { downloadAttachment, formatBytes, openAttachment, useAttachmentUrl } from '../lib/attachments';
 import { cls } from '../lib/format';
 
-export function AttachmentImage({
+function AttachmentImage({
   attachment, className, testId = 'attachment-image', alt,
 }: {
   attachment: Attachment;

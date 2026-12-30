@@ -288,6 +288,17 @@ creation; changing the model, reasoning effort, approval mode or workflow is pos
   effort does not; workspace folders are chosen at creation, and the additional folders can
   be changed via the API, `PATCH /api/tasks/{id}` with `extra_dirs`).
 
+## Sidebar connection chip
+
+The bottom-left server chip shows:
+
+- **Live · &lt;server&gt;** — REST API reachable and the live WebSocket is connected;
+- **Connected · &lt;server&gt;** — REST API reachable while the WebSocket is still
+  connecting/reconnecting (the chip tooltip says so);
+- **Reconnecting… · &lt;server&gt;** — the backend cannot be reached over REST.
+
+The connection dot is green whenever REST is connected.
+
 ## Statuses
 
 | Status | Meaning |

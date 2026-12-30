@@ -3,7 +3,6 @@
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .span-2 { grid-column: span 2; }
-.linklike { color: var(--accent-strong); text-decoration: underline; font-size: inherit; }
 
 /* agents */
 .agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }

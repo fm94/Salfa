@@ -30,10 +30,6 @@ export function configureApi(token: string, baseUrl: string): void {
   activeTarget = { token: token || '', baseUrl: cleanBase(baseUrl) };
 }
 
-export function getApiTarget(): ApiTarget {
-  return activeTarget;
-}
-
 export function getApiBase(): string {
   return activeTarget.baseUrl || window.location.origin;
 }

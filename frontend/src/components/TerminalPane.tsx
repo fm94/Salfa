@@ -5,9 +5,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, Loader2, RotateCcw, Terminal as TerminalIcon, Trash2 } from 'lucide-react';
-import { Terminal as XTerm } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
-import '@xterm/xterm/css/xterm.css';
+import type { Terminal as XTerm } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
 import { getApiBase, getToken } from '../lib/api';
 import { cls } from '../lib/format';
 import type { Task } from '../lib/types';
@@ -86,75 +85,96 @@ export function TerminalPane({ task }: { task: Task }) {
     setStarted(openRef.current);
   }, [task.id, task.workdir]);
 
-  // Create the xterm instance only after the panel has been opened once. Collapsing only hides
-  // the pane (display: none), so the terminal buffer and scrollback survive.
+  // Create the xterm instance only after the panel has been opened once. xterm.js + its CSS are
+  // loaded on demand so opening a task never downloads the terminal bundle up front. Collapsing
+  // only hides the pane (display: none), so the terminal buffer and scrollback survive.
   useEffect(() => {
     if (!started) return;
     const host = hostRef.current;
     if (!host) return;
-    const styles = getComputedStyle(document.documentElement);
-    const term = new XTerm({
-      cursorBlink: true,
-      cursorStyle: 'block',
-      fontSize: 12,
-      lineHeight: 1.25,
-      fontFamily: cssVar(styles, '--font-mono', 'ui-monospace, Menlo, Consolas, monospace'),
-      allowTransparency: false,
-      convertEol: false,
-      scrollback: 5000,
-      macOptionIsMeta: true,
-      theme: {
-        background: cssVar(styles, '--panel', '#0f1117'),
-        foreground: cssVar(styles, '--text', '#e9ecf4'),
-        cursor: cssVar(styles, '--accent-strong', '#9aa4ff'),
-        cursorAccent: cssVar(styles, '--panel', '#0f1117'),
-        selectionBackground: 'rgba(125, 139, 255, 0.30)',
-      },
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    termRef.current = term;
-    fitRef.current = fit;
-    if (pendingRef.current) {
-      term.write(pendingRef.current);
-      pendingRef.current = '';
-    }
-
-    const fitNow = () => {
-      if (!openRef.current || !host.isConnected) return;
-      try { fit.fit(); } catch { /* hidden / zero-size */ }
-      const s = sockRef.current;
-      if (s && s.readyState === WebSocket.OPEN) {
-        s.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+    let cancelled = false;
+    let term: XTerm | null = null;
+    let disposeSubs: (() => void) | null = null;
+    void Promise.all([
+      import('@xterm/xterm'),
+      import('@xterm/addon-fit'),
+      import('@xterm/xterm/css/xterm.css'),
+    ]).then(([{ Terminal: XTermCtor }, { FitAddon: FitAddonCtor }]) => {
+      if (cancelled || !host.isConnected) return;
+      const styles = getComputedStyle(document.documentElement);
+      const t = new XTermCtor({
+        cursorBlink: true,
+        cursorStyle: 'block',
+        fontSize: 12,
+        lineHeight: 1.25,
+        fontFamily: cssVar(styles, '--font-mono', 'ui-monospace, Menlo, Consolas, monospace'),
+        allowTransparency: false,
+        convertEol: false,
+        scrollback: 5000,
+        macOptionIsMeta: true,
+        theme: {
+          background: cssVar(styles, '--panel', '#0f1117'),
+          foreground: cssVar(styles, '--text', '#e9ecf4'),
+          cursor: cssVar(styles, '--accent-strong', '#9aa4ff'),
+          cursorAccent: cssVar(styles, '--panel', '#0f1117'),
+          selectionBackground: 'rgba(125, 139, 255, 0.30)',
+        },
+      });
+      const fit = new FitAddonCtor();
+      t.loadAddon(fit);
+      t.open(host);
+      term = t;
+      termRef.current = t;
+      fitRef.current = fit;
+      if (pendingRef.current) {
+        t.write(pendingRef.current);
+        pendingRef.current = '';
       }
-    };
 
-    const dataSub = term.onData((data) => {
-      const s = sockRef.current;
-      if (s && s.readyState === WebSocket.OPEN) {
-        s.send(JSON.stringify({ type: 'input', data }));
-      }
-    });
+      const fitNow = () => {
+        if (!openRef.current || !host.isConnected) return;
+        try { fit.fit(); } catch { /* hidden / zero-size */ }
+        const s = sockRef.current;
+        if (s && s.readyState === WebSocket.OPEN) {
+          s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
+        }
+      };
 
-    const ro = new ResizeObserver(() => {
-      if (openRef.current) requestAnimationFrame(fitNow);
-    });
-    ro.observe(host);
+      const dataSub = t.onData((data) => {
+        const s = sockRef.current;
+        if (s && s.readyState === WebSocket.OPEN) {
+          s.send(JSON.stringify({ type: 'input', data }));
+        }
+      });
 
-    const raf = requestAnimationFrame(() => {
-      fitNow();
-      term.focus();
+      const ro = new ResizeObserver(() => {
+        if (openRef.current) requestAnimationFrame(fitNow);
+      });
+      ro.observe(host);
+
+      const raf = requestAnimationFrame(() => {
+        fitNow();
+        t.focus();
+      });
+
+      disposeSubs = () => {
+        cancelAnimationFrame(raf);
+        ro.disconnect();
+        dataSub.dispose();
+      };
+    }).catch(() => {
+      if (!cancelled) setStatus('error');
     });
 
     return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      dataSub.dispose();
-      try { term.dispose(); } catch { /* already gone */ }
-      if (termRef.current === term) {
-        termRef.current = null;
-        fitRef.current = null;
+      cancelled = true;
+      disposeSubs?.();
+      if (term) {
+        try { term.dispose(); } catch { /* already gone */ }
+        if (termRef.current === term) {
+          termRef.current = null;
+          fitRef.current = null;
+        }
       }
     };
   }, [started, task.id, nonce]);

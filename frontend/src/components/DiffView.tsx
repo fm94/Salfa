@@ -139,7 +139,7 @@ export function DiffView({ files, actions, className }: { files: DiffFile[]; act
 
 /* ------------------------------------------------------------------ full file + hunks */
 
-export function contentLines(content: string): string[] {
+function contentLines(content: string): string[] {
   if (content === '') return [];
   const body = content.endsWith('\n') ? content.slice(0, -1) : content;
   return body.split('\n');

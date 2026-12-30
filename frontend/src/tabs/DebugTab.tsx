@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bug, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { cls } from '../lib/format';
 import { useStore } from '../lib/store';
 import type { DebugEntry, DebugEntryMeta, Task } from '../lib/types';
@@ -115,10 +116,9 @@ export function DebugTab({ task }: { task: Task }) {
   }, [entry, view, responseSummary, rawEvents]);
 
   const copyView = async () => {
-    try {
-      await navigator.clipboard.writeText(viewText);
+    if (await copyText(viewText)) {
       toast('success', 'Copied', 'The current view was copied to the clipboard as JSON.');
-    } catch {
+    } else {
       toast('error', 'Copy failed', 'Your browser blocked clipboard access.');
     }
   };

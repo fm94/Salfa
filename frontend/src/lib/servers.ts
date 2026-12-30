@@ -57,7 +57,7 @@ export function serverHost(profile: Pick<ServerProfile, 'baseUrl'>): string {
   }
 }
 
-export function defaultServerName(baseUrl: string): string {
+function defaultServerName(baseUrl: string): string {
   try {
     return new URL(baseUrl).host;
   } catch {
@@ -103,8 +103,4 @@ export function saveServers(activeId: string, profiles: ServerProfile[]): void {
   } catch {
     /* private mode / quota */
   }
-}
-
-export function publicServers(profiles: ServerProfile[]): ServerProfile[] {
-  return profiles.map((p) => ({ ...p }));
 }
