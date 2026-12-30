@@ -7,39 +7,75 @@ for prereleases. The version has a single source of truth — `__version__` in
 `backend/salfa/__init__.py` — bumped with `python3 scripts/bump_version.py` (see
 [RELEASING.md](docs/RELEASING.md)).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-30
 
 ### Added
 
-- **Complex chats** — a quick-chat-like middle mode with more tools: created immediately
-  from the sidebar/home button (local server, no workspace dialog, no tabs) and using the
-  tools selected in **Settings → Chats** (default all 11 non-workflow built-ins; workflow
-  tools are task-only). File tools work without a workspace (shell cwd = home folder,
-  relative paths under home, absolute paths anywhere); MCP servers and custom tools are
-  called through the `salfa` CLI shell bridge. No workflow plan, PR links, tab bar or change
-  gate. Sidebar/Home section **Complex chats**, delete wording, `kind="chat"` in the DB/API.
-- **Attachments in every chat mode** — the composer paperclip opens a small menu with
-  **Insert image** (picker filtered to `image/*`) and **Insert file** (any file); paste and
-  drag-and-drop also work (8 files, 25 MB each, 40 MB per message); images become native
-  multimodal content parts (OpenAI-compatible `image_url` data URLs, Anthropic base64
-  `image`, Responses `input_image`; newest 3 replayed), text/PDF/Office files are extracted
-  into an `<attachments>` message block, other binaries get a path note. New `attachments`
-  table, `POST/DELETE /api/tasks/{id}/attachments`, authenticated inline
-  `GET /api/attachments/{id}`, per-task storage under `<home>/attachments/<task>/` (0600),
-  cleanup on delete.
-- **Inline images from the agent** — the operating rules teach `MEDIA:/absolute/path.png`
-  in answers; runtime also harvests `MEDIA:` lines, local Markdown image links and tool-result
+- **Attachments on every message** — the composer paperclip opens a menu with **Insert image**
+  (picker filtered to `image/*`) and **Insert file** (any file); paste and drag-and-drop also
+  work (8 files, 25 MB each, 40 MB per message). Images become native multimodal content
+  parts (OpenAI-compatible `image_url` data URLs, Anthropic base64 `image`, Responses
+  `input_image`; newest 3 replayed); text/PDF/Office files are extracted into an
+  `<attachments>` block, other binaries get a path note. New `attachments` table,
+  `POST/DELETE /api/tasks/{id}/attachments`, authenticated inline `GET /api/attachments/{id}`,
+  per-task storage under `<home>/attachments/<task>/` (0600), cleanup on conversation delete.
+  Attachments work in quick chats and tasks, including queued/steered messages.
+- **Inline images from the agent** — the operating rules teach `MEDIA:/absolute/path.png`;
+  the runtime also harvests `MEDIA:` lines, local Markdown image links and tool-result
   `image_path`/`screenshot_path` values, copies them into attachment storage and records
-  `meta.images`; the chat renders them under the answer or tool card (click to open), and
-  hides the raw `MEDIA:` lines. Mock directive `mock:show <path>` for tests.
+  `meta.images`; the chat renders them under the answer or tool card and hides the raw
+  `MEDIA:` lines.
+- **Task terminal** — a collapsible right-side **Terminal** bar in every task opens a real
+  **xterm.js** terminal wired to a PTY shell started in the task's main working directory.
+  The cursor lives inside the terminal: type directly, use **Tab** completion, arrows,
+  Ctrl+C, colours, interactive programs and resizing. Collapsing keeps the shell session
+  alive; the header offers Clear, Restart and Collapse.
+- **Files context menu** — right-click a file in the Files tree to **Rename…**, **Duplicate**,
+  **Copy path**, **Copy contents** or **Delete** (with confirmation). Open tabs, unsaved
+  drafts and the active file follow renames; deleting closes the tab. Backed by authenticated
+  workspace-contained `file/rename`, `file/duplicate` and `DELETE /file` endpoints.
+- **Inline image previews in Files** — image files render inline in the viewer (served via
+  the authenticated raw-file route) instead of a binary placeholder.
+- **Workflow sub-tabs** — the Workflow tab is split into **Execution plan**, **Planned vs
+  executed** and **Timeline**, with a progress bar and an *Ask agent to create plan* empty
+  state.
+- **Prompt copy button** — every user prompt bubble has a copy icon that copies the clean
+  prompt text (attachments/reference blocks excluded).
+- **New folder in the folder picker** — the *Browse…* picker can create a directory inline
+  and open it immediately, ready to be selected.
+- **Sidebar / Home refresh** — one **New** dropdown with **New task** and **New quick chat**;
+  task rows show only the status icon, relative time and PR count (no agent, model or status
+  text); the phone home screen mirrors the same clean list.
+- **Frameless desktop window** — macOS keeps the inset traffic lights (`hiddenInset`);
+  Windows/Linux use a frameless window with custom minimize/maximize/close buttons in the
+  app title bar via a sandboxed preload IPC bridge.
+- **One live thinking section** — streaming thinking appears once and folds into the current
+  turn section as rounds complete, instead of rendering separate stacked thinking blocks.
+
+### Changed
+
+- **Quick chats and tasks only** — the intermediate complex-chat mode and **Settings → Chats**
+  are removed; quick chats are workspace-less conversations restricted to the web tools
+  (`web_search` / `web_extract`). Existing rows with the legacy `kind="chat"` migrate to
+  quick chats on startup and the obsolete `config.chat` section is dropped on load.
+- **Workflow planning is mandatory first** — the prompt requires `workflow_plan` before
+  other actions on regular tasks; the verify nudge no longer loops on files that do not need
+  a test run; cache-rate tooltips and copy explain the session ceiling versus last-turn rate.
+- **Faster task view load** — xterm.js and its CSS are loaded only when the terminal is first
+  opened; opening a task no longer downloads the ~330 kB terminal bundle (TaskView chunk
+  shrinks from ~768 kB to ~437 kB raw, ~218 kB to ~134 kB gzipped).
+- **Documentation** — README, user guide and architecture docs updated for the new terminal,
+  file actions, attachments, desktop window, workflow tabs and two-mode model.
 
 ### Fixed
 
+- **Deleting a task could leave the screen dimmed** — deleting now applies the same local
+  state removal as the WebSocket event right after the API succeeds and always closes the
+  confirmation dialog, so a missed event cannot leave a stuck modal/overlay.
 - **Sidebar server chip stuck on “Reconnecting…” after switching servers** — `connectWs`
-  now detaches the old WebSocket handlers and ignores late events from a closed socket, so
-  the new connection's state is not overwritten. The chip shows **Live** when the WebSocket
-  is open, **Connected** when REST is reachable but the socket is still connecting, and only
-  **Reconnecting…** when the backend is unreachable.
+  detaches the old socket handlers and ignores late events; the chip shows **Live** when the
+  WebSocket is open, **Connected** when REST is reachable but the socket is connecting, and
+  **Reconnecting…** only when REST is unreachable.
 - **E2E server ignores inherited `PYTHONPATH`** — `e2e/start-server.sh` unsets it so the
   backend always uses the project venv's dependencies.
 
@@ -353,7 +389,9 @@ First public release.
   and any Python ≥ 3.11 platform); one-line installers
   (`install.sh` / `install.ps1`); GitHub Actions CI and release workflows.
 
-[Unreleased]: https://github.com/fm94/Salfa/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/fm94/Salfa/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/fm94/Salfa/releases/tag/v0.7.0
+[0.6.0]: https://github.com/fm94/Salfa/releases/tag/v0.6.0
 [0.4.0]: https://github.com/fm94/Salfa/releases/tag/v0.4.0
 [0.3.0]: https://github.com/fm94/Salfa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/fm94/Salfa/releases/tag/v0.2.0
