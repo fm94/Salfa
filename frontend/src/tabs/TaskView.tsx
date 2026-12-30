@@ -102,6 +102,10 @@ export function TaskView({ taskId }: { taskId: string }) {
   const taskKind = task?.kind;
   useEffect(() => {
     if (!taskKind || taskKind === 'quick') return;
+    if (taskKind === 'chat') {
+      const t = window.setTimeout(() => preloadTab('files'), 700);
+      return () => window.clearTimeout(t);
+    }
     const t1 = window.setTimeout(() => {
       preloadTab('changes');
       preloadTab('review');
@@ -158,6 +162,8 @@ export function TaskView({ taskId }: { taskId: string }) {
   const setTab = (t: TabId) => patchDetail(taskId, { tab: t });
 
   const quick = task.kind === 'quick';
+  const chat = task.kind === 'chat';
+  const fullTask = !quick && !chat;
   const extraDirs = task.extra_dirs || [];
   const wsRoots = [
     ...(task.workdir ? [{ name: task.workdir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'root', path: task.workdir, primary: true }] : []),
@@ -217,10 +223,13 @@ export function TaskView({ taskId }: { taskId: string }) {
     }
   };
   const debugEnabled = !!settings?.debug.enabled;
-  // Debug tab: present in regular tasks and quick chats alike while capture is enabled.
+  // Debug tab: present in regular tasks, complex chats and quick chats while capture is enabled.
+  const chatAllowedTab: TabId = chat
+    ? (tab === 'files' ? 'files' : (tab === 'debug' && debugEnabled ? 'debug' : 'chat'))
+    : (tab === 'debug' && !debugEnabled ? 'chat' : tab);
   const effTab: TabId = quick
     ? (tab === 'debug' && debugEnabled ? 'debug' : 'chat')
-    : (tab === 'debug' && !debugEnabled ? 'chat' : tab);
+    : chatAllowedTab;
 
   // splitRootPath: "other-project/src/a.js" with extra_dirs [other-project] → { root: 'other-project', path: 'src/a.js' }
   const splitRootPath = (path: string): { root: string; path: string } => {
@@ -322,6 +331,11 @@ export function TaskView({ taskId }: { taskId: string }) {
           )}
           {!quick && (
             <div className="tv__meta">
+              {chat && (
+                <span className="tv__meta-chip" title="Complex chat — configured tools without task planning/review" data-testid="chat-kind-chip">
+                  <MessageSquare size={12} />Complex chat
+                </span>
+              )}
               <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
                 <Bot size={12} />{agent?.name || task.agent_id}
               </span>
@@ -366,7 +380,7 @@ export function TaskView({ taskId }: { taskId: string }) {
               </div>
             )}
           </div>
-          {!quick && (
+          {fullTask && (
             <button
               className={cls('pr-pill', prs.length > 0 && 'has-prs')}
               onClick={openPrModal}
@@ -430,6 +444,8 @@ export function TaskView({ taskId }: { taskId: string }) {
               <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} onPointerEnter={() => preloadTab('files')} onFocus={() => preloadTab('files')} data-testid="tab-files">
                 <FolderTree size={14} /><span>Files</span>
               </button>
+              {fullTask && (
+              <>
               <button role="tab" aria-selected={effTab === 'changes'} className={cls('tv__tab', effTab === 'changes' && 'is-active')} onClick={() => setTab('changes')} onPointerEnter={() => preloadTab('changes')} onFocus={() => preloadTab('changes')} data-testid="tab-changes">
                 <FileDiff size={14} /><span>Changes</span>
                 {changeCount > 0 && <span className="tv__tab-badge" data-testid="changes-badge">{changeCount}</span>}
@@ -445,6 +461,8 @@ export function TaskView({ taskId }: { taskId: string }) {
                   </span>
                 )}
               </button>
+              </>
+              )}
             </>
           )}
           {quick && (
@@ -464,9 +482,9 @@ export function TaskView({ taskId }: { taskId: string }) {
         <Suspense fallback={<div className="tv__loading">Loading…</div>}>
           {effTab === 'chat' && <ChatTab task={task} detail={d} />}
           {!quick && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
-          {!quick && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
-          {!quick && effTab === 'review' && <ReviewTab task={task} />}
-          {!quick && effTab === 'workflow' && <WorkflowTab task={task} />}
+          {fullTask && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
+          {fullTask && effTab === 'review' && <ReviewTab task={task} />}
+          {fullTask && effTab === 'workflow' && <WorkflowTab task={task} />}
           {debugEnabled && effTab === 'debug' && <DebugTab task={task} />}
         </Suspense>
       </div>

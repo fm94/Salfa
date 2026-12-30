@@ -37,6 +37,7 @@ flowchart LR
 class ChatRequest:
     system: str
     messages: list[dict]          # [{role: user|assistant|tool, content, tool_calls?, reasoning?, tool_call_id?, tool_name?}]
+                                  # user content is str, or a multimodal list [{type:"text",text}, {type:"image_url",image_url:{url}}]
     tools: list[dict] = []        # OpenAI-style function schemas
     effort: str | None = None     # off | low | medium | high | max  (None = provider default)
     max_tokens: int | None = None
@@ -154,7 +155,8 @@ endpoint), Ollama, LM Studio and almost every gateway. Also the engine behind Co
 ```
 
 - **`to_wire_messages`**: prepends `{"role": "system", "content": system}`; user messages as
-  `{role, content}`; assistant messages as `{role, content, tool_calls?, reasoning_content?}`
+  `{role, content}` (a multimodal list is passed through as `text` + `image_url` parts with
+  data URLs); assistant messages as `{role, content, tool_calls?, reasoning_content?}`
   — `reasoning_content` is echoed (when the mode is `deepseek` **and** tools are present) as
   DeepSeek requires; tool messages as `{role: "tool", tool_call_id, content}`; assistant
   messages with empty content/tool_calls/reasoning are skipped. Field order is fixed →
@@ -197,7 +199,10 @@ endpoint), Ollama, LM Studio and almost every gateway. Also the engine behind Co
   tool, `temperature` when set, and `messages`. No OpenAI-style `reasoning_effort`/`thinking`
   fields are sent; reasoning blocks in the response are still surfaced as reasoning events
   (see below).
-- **Message conversion** (`to_anthropic_messages`): user messages become text blocks;
+- **Message conversion** (`to_anthropic_messages`): user messages become text blocks; a
+  multimodal user content list maps `text` parts to text blocks and `image_url` data URLs to
+  `{type:"image", source:{type:"base64", media_type, data}}` (http(s) image URLs become
+  `source:{type:"url", url}`);
   assistant messages become text + `tool_use` blocks (input parsed from the JSON arguments);
   tool results become `tool_result` blocks inside a **user** message (`tool_use_id`); adjacent
   same-role messages are merged (the API requires alternation); the last content block gets
@@ -289,6 +294,7 @@ matched on the last user message (or the system prompt for the two markers):
 | `mock:wfplan <goal> :: <step> \| <step>` | `workflow_plan` tool call (the appended `<workflow-status>` is stripped first) |
 | `mock:wfupdate <step_id> <status> [note]` / `mock:wfupdate {json}` | `workflow_update` tool call |
 | `mock:wfadd <after\|-> :: <step> \| <step>` | `workflow_update` with `add_steps` (+ `insert_after`) |
+| `mock:show <path>` | final answer text `Here is the image.\nMEDIA:<path>` (inline screenshot tests) |
 | `mock:slow <seconds> <text>` | streams `<text>` in 4-char chunks spread over `<seconds>` (steer/queue/stream tests) |
 | `mock:burst [mock:reason] <text>` | one single `text` delta after 0.15 s (smooth reveal/finish tests); `mock:reason` also emits reasoning |
 | `mock:inline <thinking> | <answer>` | streams `<think>…</think><answer>` in 7-char chunks through the content channel (tests `ThinkSplitter`) |
@@ -302,6 +308,9 @@ There are no commands for read_file or errors — tests that need those use a fa
 
 ## 7. Registry (`providers/registry.py`)
 
+- **Responses wire**: `responses._convert_input` maps multimodal user content to
+  `input_text` + `input_image` (`image_url` = the data URL or URL) parts; tools are flat
+  function definitions.
 - `get_client(cfg)` → `CopilotClient` (type `copilot`), `AnthropicClient` (`anthropic`),
   `MockClient` (`mock`), else `OpenAICompatClient`.
 - `fetch_models(cfg)` → list of model ids: OpenAI-style `GET {base}/models` (Bearer key);

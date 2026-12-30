@@ -62,6 +62,9 @@ providers:
           output_per_m: 2.0
 YAML
 
+# Ignore any inherited PYTHONPATH (e.g. a different tool's venv) — the E2E server must run
+# with the project's backend venv dependencies only.
+unset PYTHONPATH
 export SALFA_HOME="$HOME_DIR"
 export SALFA_NO_OPEN=1
 cd "$ROOT"

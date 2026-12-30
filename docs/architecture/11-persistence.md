@@ -14,6 +14,7 @@ erDiagram
     tasks ||--o{ accepted_hunks : "task_id + path + hunk_hash"
     tasks ||--o{ learnings : "task_id (nullable)"
     tasks ||--o{ debug_log : "task_id"
+    tasks ||--o{ attachments : "task_id (message_seq nullable)"
     tasks ||--o{ memory_history : "task_id (nullable)"
     tasks {
         text id PK
@@ -40,6 +41,12 @@ erDiagram
         text purpose
         text status
     }
+    attachments {
+        text id PK
+        text task_id
+        int message_seq
+        text kind
+    }
 ```
 
 Logical links only — the schema has no `FOREIGN KEY` constraints; rows are keyed by `task_id`
@@ -49,10 +56,11 @@ text and reads always scope by it.
 
 ```
 <SALFA_HOME>/
-├── config.yaml           settings (Pydantic Settings tree; never contains raw API keys)
+├── config.yaml           settings (Pydantic Settings tree; never contains raw API keys; `chat.tools` = complex-chat tool selection)
 ├── .env                  secrets: SALFA_<PROVIDER_ID>_API_KEY=… (mode 600 on POSIX)
 ├── state.db              SQLite database (WAL) — all transactional state
 ├── token                 access token (32 hex bytes; printed in the server banner)
+├── attachments/          uploaded + generated attachment blobs: <task_id>/<attachment_id>.<ext> (dirs 0700, files 0600 on POSIX)
 ├── agents/               agent profiles: <id>.md (YAML frontmatter + soul markdown)
 ├── memory/
 │   ├── MEMORY.md         agent notes (entries separated by a line "§")
@@ -72,7 +80,7 @@ writes outside the home (and the working directories of tasks, through tools).
 
 - **`config.yaml`** mirrors the `Settings` Pydantic model: `server`, `model` (default
   provider/model), `auxiliary` (title/compaction/reflection overrides), `providers` (dict),
-  `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `web`, `debug`,
+  `chat` (`tools`: complex-chat tool list), `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `web`, `debug`,
   `mcp_servers`, `ui`, `update`, `migrations` (`list[str]`: one-shot migrations already
   applied, e.g. `commandcode-zdr`). `SettingsManager.load()` reads it (creating defaults on
   first run) and runs pending migrations (`_migrate()`), writing the file back when
@@ -99,8 +107,9 @@ callbacks). `Database.__init__` creates tables if missing and runs idempotent
 
 | Table | Columns | Notes |
 | --- | --- | --- |
-| `tasks` | `id, title, title_source, kind, agent_id, workdir, extra_dirs, workflow, prs, lifecycle, provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, system_prompt, tools_hash, baseline, tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, last_reflection_seq, learned, learned_writes, created_at, updated_at` | JSON columns: `extra_dirs` `[ {name, path, description?} ]`, `workflow` task plan (see [08](08-workflows-engine.md)), `prs` `[ {id, root, repo, url, title, created_at} ]`, `baseline` `{kind:"git", root, tree}` or `{kind:"snapshot", root, files…}`, `last_usage` `{input_tokens, cached_tokens, output_tokens, reasoning_tokens, latency_ms, cost_usd, …}`. `title_source` = `user` | `auto`; `kind` = `task` | `quick`; `lifecycle` = `active|done|abandoned`; `status` = `idle|running|awaiting_approval|awaiting_input|error|interrupted`. `system_prompt` holds the frozen epoch prompt. Legacy `workflow_id`/`workflow_state` columns on upgraded DBs are ignored and stripped from API payloads. |
-| `messages` | `id, task_id, seq, role, content, reasoning, tool_calls, tool_call_id, tool_name, meta, usage, epoch, active, created_at` | `seq` is per-task 1,2,3… (append-only order); `role` user/assistant/tool; `tool_calls` JSON `[{id, name, arguments}]`; `usage` JSON; `active` 0/1 (only active rows are sent to the model); `meta` JSON — `refs[]`, `steer`, `pending`, `queued`, `promoted_at`, `finish_reason`, `latency_ms`, `provider_id`, `model`, `stream_id`, `interrupted`, `denied`, `cancelled`, `ok` (tool results), `kind:"summary"`, `removed`, `fallback`, `manual` (compaction), … |
+| `tasks` | `id, title, title_source, kind, agent_id, workdir, extra_dirs, workflow, prs, lifecycle, provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, system_prompt, tools_hash, baseline, tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, last_reflection_seq, learned, learned_writes, created_at, updated_at` | JSON columns: `extra_dirs` `[ {name, path, description?} ]`, `workflow` task plan (see [08](08-workflows-engine.md)), `prs` `[ {id, root, repo, url, title, created_at} ]`, `baseline` `{kind:"git", root, tree}` or `{kind:"snapshot", root, files…}`, `last_usage` `{input_tokens, cached_tokens, output_tokens, reasoning_tokens, latency_ms, cost_usd, …}`. `title_source` = `user` | `auto`; `kind` = `task` | `quick` | `chat`; `lifecycle` = `active|done|abandoned`; `status` = `idle|running|awaiting_approval|awaiting_input|error|interrupted`. `system_prompt` holds the frozen epoch prompt. Legacy `workflow_id`/`workflow_state` columns on upgraded DBs are ignored and stripped from API payloads. Complex chats store `workdir`/`extra_dirs` and have `baseline = null`. |
+| `messages` | `id, task_id, seq, role, content, reasoning, tool_calls, tool_call_id, tool_name, meta, usage, epoch, active, created_at` | `seq` is per-task 1,2,3… (append-only order); `role` user/assistant/tool; `tool_calls` JSON `[{id, name, arguments}]`; `usage` JSON; `active` 0/1 (only active rows are sent to the model); `meta` JSON — `refs[]`, `attachments[]` (public attachment rows on user messages), `images[]` (generated/tool inline images incl. `source_path` and `tool`), `steer`, `pending`, `queued`, `promoted_at`, `finish_reason`, `latency_ms`, `provider_id`, `model`, `stream_id`, `interrupted`, `denied`, `cancelled`, `ok` (tool results), `kind:"summary"`, `removed`, `fallback`, `manual` (compaction), … |
+| `attachments` | `id, task_id, message_seq, name, mime, size, kind, path, text_content, source, created_at` | one row per uploaded file/image or generated inline image. `kind` = `image` | `file`; `path` is relative to `<home>` (`attachments/<task_id>/<id>.<ext>`); `text_content` = extracted text (≤ 120 000 chars) for text/PDF/Office files, null for images/binaries; `source` = `user` | `generated` | `tool`; `message_seq` is null until sent/bound to a message (generated images bind immediately). Deleted with the task; queued/steer promotion rebinds `message_seq`. |
 | `approvals` | `id, task_id, tool_call_id, tool, args, preview, status, reason, created_at, decided_at` | status `pending|allowed|denied|cancelled`; `preview` JSON (diff/command/summary). |
 | `questions` | `id, task_id, tool_call_id, question, options, status, answer, created_at, answered_at` | status `pending|answered|cancelled`; `options` JSON list or null. |
 | `events` | `id, task_id, type, payload, created_at` | persistent events (audit trail); never replayed to clients. |
@@ -111,7 +120,7 @@ callbacks). `Database.__init__` creates tables if missing and runs idempotent
 | `accepted_hunks` | `task_id, path, hunk_hash, created_at` | accepted/rejected hunk hashes per task so they don't reappear in the Changes tab. |
 | `kv` | `key, value` | JSON key-value: `epoch_meta:<task_id>` (memory/skills hashes), misc. |
 
-Indexes: `messages(task_id, seq)`, `usage_log(task_id)`, `events(task_id, id)`, `debug_log(task_id, created_at)` (see db.py).
+Indexes: `messages(task_id, seq)`, `messages(task_id, active, seq)`, `attachments(task_id, message_seq, created_at)`, `usage_log(task_id)`, `events(task_id, id)`, `debug_log(task_id, created_at)` (see db.py).
 `db.list_messages(task_id, active_only=…)` is the single read used by the agent loop;
 `deactivate_messages(task_id, up_to_seq)` flips `active=0` for the compacted head;
 `reset_running_tasks()` and `cancel_all_pending()` are called on boot.
@@ -150,7 +159,8 @@ Indexes: `messages(task_id, seq)`, `usage_log(task_id)`, `events(task_id, id)`, 
 
 | State | After restart |
 | --- | --- |
-| Tasks, messages, approvals (cancelled), questions (cancelled), learnings, memory history, usage | In `state.db` |
+| Tasks, messages, attachments metadata, approvals (cancelled), questions (cancelled), learnings, memory history, usage | In `state.db` |
+| Attachment blobs | `<home>/attachments/<task_id>/<id>.<ext>` |
 | Settings, providers, keys | `config.yaml` + `.env` |
 | Agents, skills, memory files, tools | Files |
 | Task change baselines | `tasks.baseline` + `snapshots/` or git tree |
@@ -171,9 +181,9 @@ database may retain inactive/compacted messages — that is the transcript histo
 - JSON columns are decoded in the DAO (`_loads` with fallback), so malformed legacy values
   come back as empty dicts/lists instead of raising.
 - Deleting a task (`DELETE /api/tasks/{tid}`) removes its rows from `messages`, `approvals`,
-  `questions`, `usage_log`, `accepted_hunks`, `learnings?` (kept? learnings reference task_id
-  but are global history), the snapshots directory, and stops its worker. Files on disk are
-  never touched.
+  `questions`, `usage_log`, `accepted_hunks`, `attachments`, `debug_log` and stops its worker;
+  its snapshots and `<home>/attachments/<task_id>/` directories are removed too. Project
+  files on disk are never touched.
 - Timestamps are `time.time()` floats in DB columns, ISO strings only in rendered text.
 
 Next: [Change tracking, review & self-update →](12-changes-review-update.md)

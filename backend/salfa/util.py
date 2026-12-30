@@ -65,7 +65,17 @@ def estimate_messages_tokens(messages: list[dict]) -> int:
     total = 0
     for m in messages:
         total += 4  # per-message overhead
-        total += estimate_tokens(m.get("content") or "")
+        content = m.get("content")
+        if isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "text":
+                    total += estimate_tokens(str(part.get("text") or ""))
+                elif part.get("type") in ("image_url", "input_image"):
+                    total += 800
+        else:
+            total += estimate_tokens(content or "")
         if m.get("reasoning"):
             total += estimate_tokens(m.get("reasoning"))
         for tc in m.get("tool_calls") or []:

@@ -73,9 +73,12 @@ database, config, frontend build, token and reports readable answers.
   (`Ctrl+Shift+R`).
 - **GUI shows “Reconnecting…”** — the backend stopped or restarted; check the terminal
   running `salfa serve` and the logs in `<home>/logs/`. When it is back the page reconnects
-  and resyncs by itself. If the chip stays on “Reconnecting…” while the server menu shows both
-  servers green, the WebSocket was blocked — fixed for remote servers on LAN/VPN (loopback GUI
-  origins are now accepted by the remote backend's WebSocket handshake).
+  and resyncs by itself. The sidebar chip shows **Live** while the WebSocket is open and
+  **Connected** when the REST API answers but live updates are still connecting; a stale
+  WebSocket close from a previous server no longer overwrites the new connection's state, so
+  switching to a remote backend stops leaving the chip on *Reconnecting…*. If it still says
+  *Reconnecting…*, the backend is unreachable over REST — check the URL/token and firewall.
+  (Loopback GUI origins are accepted by a remote backend's WebSocket handshake.)
 - **Update not detected / settings or remote servers missing after an update** — opening
   Settings → Update now always performs a fresh check, and the app checks once a day in the
   background. Remote server profiles moved to `~/.salfa/servers.json` on the local backend
@@ -196,7 +199,7 @@ database, config, frontend build, token and reports readable answers.
   GitHub branch link appears only when the folder has a `github.com` remote.
 - **PR list is empty after reload** — PR links are saved on the task the moment you press
   *Add PR link* (`tasks.prs`); check you are looking at the same task and that the URL starts
-  with `http://` or `https://`. Quick chats have no PR button.
+  with `http://` or `https://`. Quick chats and complex chats have no PR button (use a task).
 - **Statistics show 0 tokens for the period** — usage is recorded per model call; check the
   selected period (try *All time*) and that the provider reports usage. Old calls outside the
   window are excluded by design.
@@ -242,7 +245,7 @@ database, config, frontend build, token and reports readable answers.
   plan with `workflow_plan`. If your task was created before 0.6.0 and its existing prompt
   epoch has no workflow instructions, start a new task (or use *Reload context*) so the agent
   gets them; otherwise check the chat for a tool error (plan already exists → the agent must
-  use `workflow_update`; quick chats cannot have a plan).
+  use `workflow_update`; quick chats and complex chats cannot have a plan).
 - **A step stays "in progress"** — the agent updates the plan with `workflow_update`. You can
   steer it: “mark the current workflow step done and continue”. Marking a step `done` or
   `skipped` starts the next pending one automatically.
@@ -280,6 +283,23 @@ database, config, frontend build, token and reports readable answers.
 
 ## Tools, MCP and the CLI bridge
 
+- **Complex chat doesn't have a tool I expect** — open **Settings → Chats**, tick the tool and
+  save, then start a new complex chat or press **Reload context** on the existing one. Also
+  check the agent's tool allowlist and Web access (`web.enabled`); workflow tools are
+  task-only.
+- **A message with an image fails at the model** — the provider rejected image input for that
+  model (not every model accepts `image_url` parts). Switch to a vision-capable model or send
+  the content as text/file; text attachments never use vision support. Upload limits are 8
+  files per message, 25 MB each and 40 MB total.
+- **File attachment content is missing from the model's view** — only text/code files and
+  PDF/Office files (PDF needs `pypdf`/`PyPDF2` in the backend venv) are inlined; other binary
+  files are noted by their stored path instead. Check the attachment is not larger than the
+  120 000-character extraction cap.
+- **The model's screenshot does not appear inline** — the answer must reference a real local
+  PNG/JPEG/GIF/WebP/BMP file (a line `MEDIA:/absolute/path.png`, a local Markdown image link,
+  or a tool result JSON with `image_path` / `screenshot_path`). The rules prompt the agent to
+  emit `MEDIA:` for images it creates; for an old task press *Reload context* to pick up the
+  updated rules. Quick chats only serve generated images from their own stored attachments.
 - **`salfa` not found inside the agent’s shell** — Salfa puts a shim in `~/.salfa/bin` and
   prepends it to PATH for tool calls; check `salfa doctor`.
 - **`salfa tool call` fails with 401/connection refused** — the CLI talks to the running
@@ -334,7 +354,7 @@ database, config, frontend build, token and reports readable answers.
   `--log-level info` or `debug`). A task's provider error is also stored on the task and shown
   in the chat banner.
 - **Backup everything** — copy the home dir (default `~/.salfa`): `config.yaml`, `.env`,
-  `state.db`, `memory/`, `skills/`, `agents/`, `tools/`, `snapshots/`, `token`. Restore while
+  `state.db`, `memory/`, `skills/`, `agents/`, `tools/`, `snapshots/`, `attachments/`, `token`. Restore while
   Salfa is stopped. (`workflows.json` from versions before 0.6.0 is no longer used and need not
   be backed up.)
 - **Clean reset** — stop Salfa and delete `~/.salfa` (this deletes tasks, memory, skills you

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import {
-  CheckCircle2, Download, GitPullRequest, Plus, Search, Trash2, X, XCircle, Zap,
+  CheckCircle2, Download, GitPullRequest, MessagesSquare, Plus, Search, Trash2, X, XCircle, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { ServerSwitcher } from './ServerSwitcher';
@@ -40,7 +40,7 @@ function taskStateTag(task: Task): { label: string; tone: string } | null {
   return null;
 }
 
-export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
+export function Sidebar({ onNewTask, onNewChat }: { onNewTask: () => void; onNewChat: () => void }) {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const createQuickChat = useStore((s) => s.createQuickChat);
@@ -114,6 +114,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           <Zap size={14} />
           <span>Quick chat</span>
         </button>
+        <button
+          className="quickchat-btn complexchat-btn" data-testid="complex-chat"
+          title="Complex chat — project-aware chat with the tools you select in Settings → Chats"
+          onClick={onNewChat}
+        >
+          <MessagesSquare size={14} />
+          <span>Complex chat</span>
+        </button>
         <div className="search">
           <Search size={13} />
           <input
@@ -129,11 +137,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
         ) : (
           (() => {
             const quickTasks = filtered.filter((t) => t.kind === 'quick');
-            const normalTasks = filtered.filter((t) => t.kind !== 'quick');
+            const chatTasks = filtered.filter((t) => t.kind === 'chat');
+            const normalTasks = filtered.filter((t) => t.kind !== 'quick' && t.kind !== 'chat');
             const renderItem = (t: Task) => {
               const activeTask = active && active.kind === 'task' && active.id === t.id;
               const unread = !!details[t.id]?.unread;
               const isQuick = t.kind === 'quick';
+              const isChat = t.kind === 'chat';
+              const kindLabel = isQuick ? 'quick chat' : isChat ? 'complex chat' : 'task';
               const life = t.lifecycle || 'active';
               const stateTag = taskStateTag(t);
               const prCount = (t.prs || []).length;
@@ -142,7 +153,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                   key={t.id}
                   role="button" tabIndex={0}
                   className={cls(
-                    'task-item', activeTask && 'is-active', isQuick && 'task-item--quick',
+                    'task-item', activeTask && 'is-active', isQuick && 'task-item--quick', isChat && 'task-item--chat',
                     `task-life-${life}`, stateTag?.tone === 'running' && 'task-item--running',
                   )}
                   onClick={() => openTask(t.id)}
@@ -155,12 +166,19 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                   <span className="task-item__body">
                     <span className="task-item__title">
                       {isQuick && <Zap size={11} className="task-item__quickicon" />}
+                      {isChat && <MessagesSquare size={11} className="task-item__chaticon" />}
                       {t.title}
                     </span>
                     <span className="task-item__meta">
                       {isQuick ? (
                         <>
                           <b>Quick chat</b>
+                          <span className="dot">·</span>
+                          <span>{shortModel(t.model)}</span>
+                        </>
+                      ) : isChat ? (
+                        <>
+                          <b>Complex chat</b>
                           <span className="dot">·</span>
                           <span>{shortModel(t.model)}</span>
                         </>
@@ -188,8 +206,8 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                   </span>
                   {unread && !activeTask && <span className="task-item__unread" title="Finished while you were away" />}
                   <button
-                    className="iconbtn task-item__del" title={isQuick ? 'Delete quick chat' : 'Delete task'} aria-label={isQuick ? 'Delete quick chat' : 'Delete task'}
-                    data-testid={isQuick ? 'delete-quick-chat' : 'delete-task'}
+                    className="iconbtn task-item__del" title={`Delete ${kindLabel}`} aria-label={`Delete ${kindLabel}`}
+                    data-testid={isQuick ? 'delete-quick-chat' : isChat ? 'delete-chat' : 'delete-task'}
                     onClick={(e) => { e.stopPropagation(); setConfirmDelete(t); }}
                   >
                     <Trash2 size={13} />
@@ -205,7 +223,13 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                     {quickTasks.map(renderItem)}
                   </>
                 )}
-                {normalTasks.length > 0 && quickTasks.length > 0 && <div className="tasklist__section">Tasks</div>}
+                {chatTasks.length > 0 && (
+                  <>
+                    <div className="tasklist__section" data-testid="complex-chats-section"><MessagesSquare size={11} /> Complex chats</div>
+                    {chatTasks.map(renderItem)}
+                  </>
+                )}
+                {normalTasks.length > 0 && (quickTasks.length > 0 || chatTasks.length > 0) && <div className="tasklist__section">Tasks</div>}
                 {normalTasks.map(renderItem)}
               </>
             );
@@ -227,8 +251,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
       <Modal
         open={!!confirmDelete}
         onClose={() => setConfirmDelete(null)}
-        title={confirmDelete?.kind === 'quick' ? 'Delete this quick chat?' : 'Delete this task?'}
-        subtitle={confirmDelete ? (confirmDelete.kind === 'quick' ? `“${confirmDelete.title}” and its conversation will be removed from Salfa. Nothing on disk is touched.` : `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`) : ''}
+        title={confirmDelete?.kind === 'quick' ? 'Delete this quick chat?' : confirmDelete?.kind === 'chat' ? 'Delete this complex chat?' : 'Delete this task?'}
+        subtitle={confirmDelete ? (
+          confirmDelete.kind === 'quick'
+            ? `“${confirmDelete.title}” and its conversation will be removed from Salfa. Nothing on disk is touched.`
+            : confirmDelete.kind === 'chat'
+              ? `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`
+              : `“${confirmDelete.title}” and its whole conversation will be removed from Salfa. Files in ${basename(confirmDelete.workdir)} are not touched.`
+        ) : ''}
         width={440}
         footer={
           <>
@@ -242,12 +272,12 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                 setDeleting(false);
                 setConfirmDelete(null);
               }}
-            >{confirmDelete?.kind === 'quick' ? 'Delete quick chat' : 'Delete task'}</Button>
+            >{confirmDelete?.kind === 'quick' ? 'Delete quick chat' : confirmDelete?.kind === 'chat' ? 'Delete complex chat' : 'Delete task'}</Button>
           </>
         }
       >
         <div className="muted" style={{ fontSize: 12.5 }}>
-          {confirmDelete?.kind === 'quick' ? 'The conversation is deleted permanently.' : 'Running work for this task is stopped immediately.'}
+          {confirmDelete?.kind === 'quick' ? 'The conversation is deleted permanently.' : confirmDelete?.kind === 'chat' ? 'The conversation and its attachments are deleted permanently.' : 'Running work for this task is stopped immediately.'}
         </div>
       </Modal>
     </aside>

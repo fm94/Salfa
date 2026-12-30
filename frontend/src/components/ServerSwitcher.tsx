@@ -12,6 +12,7 @@ export function ServerSwitcher() {
   const servers = useStore((s) => s.servers);
   const activeServerId = useStore((s) => s.activeServerId);
   const wsOpen = useStore((s) => s.wsOpen);
+  const conn = useStore((s) => s.conn);
   const switchServer = useStore((s) => s.switchServer);
   const refreshServerStatuses = useStore((s) => s.refreshServerStatuses);
   const openPage = useStore((s) => s.openPage);
@@ -63,15 +64,22 @@ export function ServerSwitcher() {
     setBusyId(null);
   };
 
+  const restOnline = conn === 'connected';
+  const chipLabel = wsOpen ? 'Live' : restOnline ? 'Connected' : 'Reconnecting…';
+  const chipTitle = active
+    ? `${active.name} — ${serverUrl(active)}${restOnline && !wsOpen ? ' (connected; live updates reconnecting…)' : ''} (click to switch server)`
+    : 'Servers';
+
   return (
     <>
       <button
         ref={btnRef} type="button" className="conn conn--btn" onClick={toggle}
-        title={active ? `${active.name} — ${serverUrl(active)} (click to switch server)` : 'Servers'}
+        title={chipTitle}
         data-testid="server-switcher-sidebar" data-active-server={active?.name || ''}
+        data-connected={restOnline ? '1' : '0'} data-ws-open={wsOpen ? '1' : '0'}
       >
-        <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} />
-        <span className="conn__text">{wsOpen ? 'Live' : 'Reconnecting…'} · {active ? active.name : 'local'}</span>
+        <span className={cls('conn__dot', (wsOpen || restOnline) ? 'is-on' : 'is-off')} />
+        <span className="conn__text">{chipLabel} · {active ? active.name : 'local'}</span>
         <ChevronDown size={11} className="conn__chev" />
       </button>
       {open && pos && createPortal(

@@ -69,8 +69,9 @@ flowchart LR
 ### Static instructions (system prompt, frozen per epoch)
 
 `Runtime.build_epoch` passes `workflow.PROMPT_INSTRUCTIONS` as `workflow_text` for every
-regular task. `agent/prompt.py` renders it under `# Execution plan (Workflow tab)`. Quick chats
-get no instructions and no workflow tools. The prompt epoch is **not** rebuilt when the plan
+regular task (quick chats and complex chats have no workflow instructions; complex chats
+also never get the workflow tool schemas). `agent/prompt.py` renders it under `# Execution plan (Workflow tab)`.
+The prompt epoch is **not** rebuilt when the plan
 changes — the instructions are static so the cached prefix stays valid.
 
 ### Tools (`tools/schemas.py`)
@@ -88,7 +89,7 @@ by `GET /api/meta` and `GET /api/tools`. `tool_schema(name)` resolves them.
 
 ### Handlers (`runtime.py`)
 
-- `_handle_workflow_plan(task, args, finish)`: rejects quick chats and rejects a second plan
+- `_handle_workflow_plan(task, args, finish)`: rejects quick chats and complex chats and rejects a second plan
   (use `workflow_update`); builds the plan via `workflow.create_plan`; saves
   `db.update_task(workflow=plan)`; emits `task.updated` + `workflow.updated` (payload
   `{task, workflow}`); replies with `plan_result_text` (goal, progress, plan lines, current

@@ -66,6 +66,20 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_task ON messages(task_id, seq);
 CREATE INDEX IF NOT EXISTS idx_messages_active ON messages(task_id, active, seq);
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  message_seq INTEGER,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'file',
+  path TEXT NOT NULL,
+  text_content TEXT,
+  source TEXT NOT NULL DEFAULT 'user',
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_task ON attachments(task_id, message_seq, created_at);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id TEXT,
@@ -297,7 +311,7 @@ class Database:
         self._exec("UPDATE tasks SET updated_at = ? WHERE id = ?", (now(), task_id))
 
     def delete_task(self, task_id: str) -> None:
-        for table in ("messages", "events", "approvals", "questions", "accepted_hunks", "usage_log", "debug_log"):
+        for table in ("messages", "events", "approvals", "questions", "accepted_hunks", "usage_log", "debug_log", "attachments"):
             self._exec(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
         self._exec("UPDATE learnings SET task_id = NULL WHERE task_id = ?", (task_id,))
         self._exec("DELETE FROM tasks WHERE id = ?", (task_id,))
@@ -398,6 +412,54 @@ class Database:
     def deactivate_messages(self, task_id: str, upto_seq: int) -> int:
         cur = self._exec("UPDATE messages SET active = 0 WHERE task_id = ? AND active = 1 AND seq <= ?", (task_id, upto_seq))
         return cur.rowcount
+
+    # --- attachments -----------------------------------------------------
+    def add_attachment(
+        self,
+        task_id: str,
+        *,
+        id: str | None = None,
+        aid: str | None = None,
+        name: str,
+        mime: str,
+        size: int,
+        kind: str,
+        path: str,
+        text_content: str | None = None,
+        source: str = "user",
+        message_seq: int | None = None,
+    ) -> dict[str, Any]:
+        att_id = id or aid or new_id("att")
+        self._exec(
+            """INSERT INTO attachments (id, task_id, message_seq, name, mime, size, kind, path, text_content, source, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (att_id, task_id, message_seq, name, mime, int(size or 0), kind, path, text_content, source, now()),
+        )
+        return self.get_attachment(att_id)  # type: ignore[return-value]
+
+    def get_attachment(self, attachment_id: str) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM attachments WHERE id = ?", (str(attachment_id),))
+        return dict(row) if row else None
+
+    def list_attachments(self, task_id: str, *, message_seq: int | None = None) -> list[dict[str, Any]]:
+        if message_seq is None:
+            rows = self._query("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC, id ASC", (task_id,))
+        else:
+            rows = self._query(
+                "SELECT * FROM attachments WHERE task_id = ? AND message_seq = ? ORDER BY created_at ASC, id ASC",
+                (task_id, int(message_seq)),
+            )
+        return [dict(r) for r in rows]
+
+    def bind_attachments(self, attachment_ids: list[str], message_seq: int) -> None:
+        for aid in attachment_ids:
+            self._exec("UPDATE attachments SET message_seq = ? WHERE id = ?", (int(message_seq), str(aid)))
+
+    def delete_attachment(self, attachment_id: str) -> dict[str, Any] | None:
+        row = self.get_attachment(attachment_id)
+        if row is not None:
+            self._exec("DELETE FROM attachments WHERE id = ?", (str(attachment_id),))
+        return row
 
     # --- events ----------------------------------------------------------
     def add_event(self, task_id: str | None, type_: str, payload: dict | None = None) -> dict[str, Any]:

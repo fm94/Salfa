@@ -6,7 +6,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { cls } from '../../lib/format';
-import type { Message, ToolCall } from '../../lib/types';
+import type { Attachment, Message, ToolCall } from '../../lib/types';
+import { GeneratedImages } from '../../components/AttachmentView';
 
 const TOOL_ICONS: Record<string, LucideIcon> = {
   shell: SquareTerminal,
@@ -57,6 +58,7 @@ export function ToolCard({ call, result, defaultOpen, waitingApproval }: { call:
   const args = parseToolArgs(call.arguments);
   const Icon = toolIcon(call.name);
   const meta = (result?.meta || {}) as Record<string, any>;
+  const images: Attachment[] = Array.isArray(meta.images) ? meta.images : [];
   const ok = result ? meta.ok !== false : undefined;
   const pending = !result;
   const summary = toolSummary(call.name, args);
@@ -79,6 +81,7 @@ export function ToolCard({ call, result, defaultOpen, waitingApproval }: { call:
         {pending && !meta.denied ? <span className={cls('toolcard__pending', waitingApproval && 'is-approval')}>{waitingApproval ? 'awaiting approval' : 'running…'}</span> : null}
         <span className="toolcard__chev">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
       </button>
+      {images.length > 0 && <GeneratedImages images={images} testId="tool-generated-image" />}
       {open && (
         <div className="toolcard__body">
           {call.name === 'shell' && args.command ? (

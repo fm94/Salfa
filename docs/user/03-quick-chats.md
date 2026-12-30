@@ -4,7 +4,10 @@ A **quick chat** is a task with no project context: the model receives *only* th
 system prompt plus the conversation itself (and, while Web access is enabled, the two web
 tools `web_search` / `web_extract`). Nothing else is injected — no
 identity/environment/location sections, no `AGENTS.md` standards, no memory snapshot, no skill
-index, no workspace folders, no workflow plan and no file/shell tools.
+index, no workspace folders, no workflow plan and no file/shell tools. You can still **attach
+images and files** to any message (see [Complex chats, attachments & inline
+screenshots](14-complex-chats.md#attachments-quick-chats-complex-chats-and-tasks)); the
+attachments are part of the message, not project context.
 
 Quick chats always run on the **local server** (the backend serving this GUI). There is no
 server picker for them: if the default server is a remote one, starting a quick chat creates
@@ -19,8 +22,10 @@ it on the local server and switches the default back to local.
 - Trying things out without picking an agent, directory or model override.
 - On a phone: a quick chat is one tap away and doesn't touch a project.
 
-If a request turns out to need files, commands, memory or skills, start a normal task instead
-— the quick-chat prompt tells the model to say so plainly when something needs a real task.
+If a request turns out to need files, commands, memory or skills, start a **complex chat**
+(project workspace + tools you choose in Settings → Chats, no task plan) or a normal task
+instead — the quick-chat prompt tells the model to say so plainly when something needs a
+real project task.
 
 ## Starting and using a quick chat
 
@@ -50,6 +55,10 @@ collapsed *Quick chats* section). A new conversation opens immediately:
 - Deleting a quick chat asks *Delete this quick chat?* (and says so on the button) — quick
   chats are never called “tasks” in that dialog.
 - The empty state explains the mode. Just type and press Enter (or the send button).
+- The composer has a **paperclip** button (also paste or drag files onto it) for up to 8
+  images/files per message; images render inline under your bubble and text-file contents are
+  inlined for the model. See [Complex chats, attachments & inline
+  screenshots](14-complex-chats.md#attachments-quick-chats-complex-chats-and-tasks).
 - While a quick chat is working, the composer shows **Queue | Steer** exactly like a task; on a
   phone the same chat layout applies inside the task view (Home → Quick chat → chat, ← back
   returns to the list).
@@ -86,11 +95,13 @@ verbatim are upgraded automatically on load.
 - **Only** the two web tools: no shell, file reads/writes, `ask_user`, `memory`, `skill_view`
   or workflow tools (`workflow_plan` / `workflow_update`) — the model isn't offered those
   schemas, and a call to them is rejected. `web_search` / `web_extract` are read-only and
-  never ask for approval.
+  never ask for approval. (Attachments you add to a message still reach the model as message
+  content; they do not grant file tools.)
 - No memory reads or writes (no snapshot injected, no `memory` tool).
-- No workflow plan, no workspace folders, no approvals (and no PR links or branch info).
+- No workflow plan, no workspace folders, no approvals (and no PR links, Files tab or branch
+  info).
 - The model is still auto-titled from your first message (unless you renamed it), and usage
   (tokens, cache, cost) is recorded for it like for any task.
 
-That's the whole feature — a deliberately minimal mode that behaves like a plain chat with web
-lookup.
+For project-aware chat with files/shell tools but without a task workflow plan, use a
+[complex chat](14-complex-chats.md); for a full tracked task use **New task**.

@@ -64,25 +64,50 @@ module-level agent-loop constants and nudge texts) holds the loop state; `Runtim
 
 ## 1. Starting a turn: `Runtime.send_message`
 
-`send_message(task_id, text, mode=None, …)` does, in order:
+`send_message(task_id, text, mode=None, attachment_ids=None, …)` does, in order:
 
-1. **Expand `@references`** (`expand_references`): parses `@path` / `@path#symbol` tokens
-   against the workspace roots, appends a `<referenced-context>` block to the text, returns
-   `(expanded_text, refs_meta)`. Unknown paths are skipped; unknown symbols are recorded with
-   `missing: true` (the UI strikes those chips through). Limits: 12 000 chars per reference,
-   8 references, 48 000 chars total.
-2. **Append `<workflow-status>`** at the tail when the task has a workflow plan (see [08](08-workflows-engine.md)).
-3. Decides how to store the message:
+1. **Validate attachments** (`attachment_ids`): max 8 ids, each must belong to the task, not
+   already sent, total ≤ 40 MB. Image rows stay image attachments; text/PDF/Office rows carry
+   their extracted `text_content` (extraction happens at upload). After the same checks as
+   text-only messages, the stored user message gets an `<attachments>` block appended
+   (`[Image attached: name (mime, size)]`, `<file name=…>` with extracted text, or a binary
+   path note), and `meta.attachments` stores the public rows for the GUI. The rows are bound
+   to the message `seq` (`db.bind_attachments`) whether the message is sent, queued or
+   steered; queued/steer promotion rebinds them to the new active `seq`.
+2. **Expand `@references`** (`expand_references`, complex chats and regular tasks only):
+   parses `@path` / `@path#symbol` tokens against the workspace roots, appends a
+   `<referenced-context>` block to the text, returns `(expanded_text, refs_meta)`. Unknown
+   paths are skipped; unknown symbols are recorded with `missing: true` (the UI strikes
+   those chips through). Limits: 12 000 chars per reference, 8 references, 48 000 chars total.
+3. **Append `<workflow-status>`** at the tail for regular tasks with a workflow plan (see [08](08-workflows-engine.md)); quick chats and complex chats never have one.
+4. Decides how to store the message:
    - Task **idle**: a new **active** `user` message is inserted (`seq` = next), `meta` carries
-     `refs` (and `steer`/`queued` flags when relevant), `epoch` = current `prompt_epoch`.
-     Title generation is scheduled if `title_source == "auto"` and there is no user message yet.
+     `refs`, `attachments` (and `steer`/`queued` flags when relevant), `epoch` = current
+     `prompt_epoch`. Title generation is scheduled if `title_source == "auto"` and there is
+     no user message yet.
    - Task **running**: the message is stored **inactive** (not visible to the model yet) with
      `meta.steer = true, meta.pending = true` (steer mode) or `meta.queued = true`. A WS
      `message.created` informs the GUI (pending chip).
-4. If the task is idle → `status = "running"`, WS `task.updated`, `TaskSession.start()`.
+5. If the task is idle → `status = "running"`, WS `task.updated`, `TaskSession.start()`.
+
+Assistant and tool messages run through `Runtime.attach_message_images(...)` right after they
+are persisted (assistant inside `finish`, tool results in both `finish` and the parallel-read
+batch): local image paths from `MEDIA:` lines, local Markdown image links and tool-result
+`image_path`/`screenshot_path` JSON fields are copied into `<home>/attachments/<task>/`,
+inserted as `attachments` rows (`source="generated"|"tool"`), recorded in `meta.images`
+(including `source_path`) and broadcast with the updated `message.completed` event. Failed
+tool results are skipped; quick chats only accept paths already inside their own attachment
+directory. `to_wire_internal` later turns the newest 3 user images into native content parts.
 
 `start()` creates the worker `asyncio.Task(self._main())` unless one is already running and
 resets `steps_since_turn`.
+
+Every tool result and assistant answer is persisted first and then passed through
+`attach_message_images` so local image references become inline `meta.images`; the tool
+enforcement gates in `_handle_tool_call` / `_handle_parallel_reads` reject calls outside the
+conversation's tool set (quick: web tools only; complex chat: `settings.chat.tools`; tasks:
+agent-filtered builtins + workflow tools; `workflow_plan`/`workflow_update` refuse complex
+chats as well).
 
 ## 2. The worker loop: `TaskSession._main`
 

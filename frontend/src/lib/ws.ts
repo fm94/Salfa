@@ -11,7 +11,9 @@ function wsUrl(): string {
   const base = getApiBase();
   const u = new URL(base);
   const proto = u.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${u.host}/ws`;
+  // Keep a reverse-proxy path prefix in the backend URL (e.g. https://host/salfa -> /salfa/ws).
+  const prefix = u.pathname.replace(/\/+$/, '');
+  return `${proto}//${u.host}${prefix}/ws`;
 }
 
 function openSocket(url: string, token: string): WebSocket {
@@ -39,19 +41,23 @@ export function connectWs(onEvent: (ev: WsEvent) => void, onStatus: (open: boole
 
   const open = () => {
     if (closed) return;
+    let sock: WebSocket;
     try {
-      ws = openSocket(wsUrl(), getToken());
+      sock = openSocket(wsUrl(), getToken());
     } catch {
       schedule();
       return;
     }
-    ws.onopen = () => {
+    ws = sock;
+    sock.onopen = () => {
+      if (closed || ws !== sock) return;
       attempt = 0;
       onStatus(true);
       if (!firstOpen) onEvent({ id: null, task_id: null, type: '__reconnected', payload: null, ts: Date.now() / 1000 });
       firstOpen = false;
     };
-    ws.onmessage = (e) => {
+    sock.onmessage = (e) => {
+      if (closed || ws !== sock) return;
       try {
         const ev = JSON.parse(e.data) as WsEvent;
         if (ev.type === 'hello' || ev.type === 'heartbeat') return;
@@ -60,13 +66,17 @@ export function connectWs(onEvent: (ev: WsEvent) => void, onStatus: (open: boole
         /* ignore malformed frames */
       }
     };
-    ws.onclose = () => {
+    sock.onclose = () => {
+      // A close() from us (server switch / reload) must never mark the *new* connection closed —
+      // this was leaving the sidebar chip stuck on "Reconnecting…" after switching servers.
+      if (closed || ws !== sock) return;
+      ws = null;
       onStatus(false);
       schedule();
     };
-    ws.onerror = () => {
+    sock.onerror = () => {
       try {
-        ws?.close();
+        sock.close();
       } catch {
         /* noop */
       }
@@ -78,10 +88,18 @@ export function connectWs(onEvent: (ev: WsEvent) => void, onStatus: (open: boole
     close() {
       closed = true;
       window.clearTimeout(timer);
-      try {
-        ws?.close();
-      } catch {
-        /* noop */
+      const sock = ws;
+      ws = null;
+      if (sock) {
+        sock.onopen = null;
+        sock.onmessage = null;
+        sock.onclose = null;
+        sock.onerror = null;
+        try {
+          sock.close();
+        } catch {
+          /* noop */
+        }
       }
     },
   };

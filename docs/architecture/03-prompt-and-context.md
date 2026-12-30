@@ -19,7 +19,7 @@ flowchart TB
         TOOLS["tool schemas (fixed order)<br/>tools_hash"]
     end
     subgraph Conv["Append-only conversation (active=1 rows in seq order)"]
-        M1["user message (+ @refs, workflow-status)"]
+        M1["user message (+ attachments, @refs, workflow-status)"]
         M2["assistant + tool_calls"]
         M3["tool results"]
         M4["new tail (user / tool result)"]
@@ -68,7 +68,10 @@ ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash`
 
 `_epoch_drifted(task)` recomputes the memory+skill hashes and compares with `epoch_meta`;
 `send_message` rebuilds the epoch when `memory.refresh == "new_epoch"` and the hashes differ
-and the task is not quick. With the default `next_task`, existing tasks keep their frozen
+and the task is not quick. Complex chats (`kind="chat"`) get the full workspace prompt
+(standards, memory, skills, workspace folders, git) with `workflow_text=""`; their tool list
+comes from `settings.chat.tools` via `tools_spec_for(..., chat_tools=...)`. With the default
+`next_task`, existing tasks keep their frozen
 snapshot and only *new* tasks pick up changes (this is deliberate: a mid-conversation system
 prompt change throws away the provider's prefix cache).
 
@@ -93,13 +96,27 @@ and `tools_for_task(kind="quick", web_enabled=True)` returns **only the web tool
 allowlist still applies); with `web.enabled` false it returns `[]`. No identity line, no agent
 profile, no rules, no environment/location, no standards, no memory, no skills, no workflow, no
 custom instructions. `_epoch_drifted` is always False for quick chats, and `update_task`
-refuses `extra_dirs` on them and ignores workflow fields. The default `context.quick_chat_prompt` mentions
+refuses `extra_dirs` on them and ignores workflow fields. Quick chats can still carry user
+attachments (images native, files inlined), and only serve generated images from their own
+attachment storage. The default `context.quick_chat_prompt` mentions
 the web tools; configs that stored the pre-web-tools default verbatim are upgraded on load
 (`SettingsManager.load` compares against `OLD_QUICK_CHAT_PROMPT`), and custom prompts that
 don't mention `web_search` get `QUICK_WEB_NOTE` appended at build time. Because the prompt
 plus two web tool schemas is ~600 tokens, quick chats are large enough for provider prompt
 caching once the conversation grows — see [Debugging & observability](14-debugging.md) for
 cache diagnostics.
+
+### Complex chats
+
+`kind="chat"` uses the full workspace system prompt (identity, rules, standards, memory,
+skills, environment/location, git, CLI bridge — no workflow section) and the tool list
+`tools_for_task(..., chat_tools=settings.chat.normalized_tools())`: the saved subset of the 11
+non-workflow built-ins, still filtered by the agent allowlist and `web.enabled`. Workflow
+tools are never offered. `_epoch_drifted` works like tasks (memory/skills drift can bump the
+epoch when `memory.refresh == "new_epoch"`); changing `chat.tools` needs Reload context (or a
+new chat) because the epoch prompt/tools stay frozen. `extra_dirs` are allowed, baselines are
+not created (no Changes tab), and `task_branches` also resolves branch info for chat
+workspaces.
 
 ## 3. The system prompt, section by section
 
@@ -114,7 +131,7 @@ Every section is deterministic given its inputs. Order and gates:
 | 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` |
 | 4 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
 | 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
-| 6 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` | `workflow.PROMPT_INSTRUCTIONS` | regular tasks (not quick chats); the live plan is NOT in the epoch |
+| 6 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats or complex chats); the live plan is NOT in the epoch |
 | 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
 | 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
 | 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
@@ -225,14 +242,16 @@ an agent's `skills` restriction (`all` or a name list) filters the index — and
 
 ## 4. Building the model request
 
-`build_chat_request(task, agent, messages, purpose="main", settings=None)` (`agent/context.py`):
+`build_chat_request(task, agent, messages, purpose="main", settings=None, attachment_lookup=None, attachment_home=None)` (`agent/context.py`):
 
 ```python
 ChatRequest(
     system   = task["system_prompt"],              # the frozen epoch prompt
-    messages = to_wire_internal(messages),          # active rows, DB shape → wire-ish dicts
+    messages = to_wire_internal(messages,          # active rows, DB shape → wire-ish dicts
+                                attachment_lookup=..., attachment_home=...),
     tools    = task_tools(task, agent, settings),   # builtin (agent-filtered; web pair only while
-                                                    # web.enabled) + WORKFLOW_COMPLETE_TOOL if bound
+                                                    # web.enabled; complex chats use chat.tools)
+                                                    # + WORKFLOW_TOOLS for regular tasks
     effort   = task["reasoning_effort"],            # None = provider default
     max_tokens = None, temperature = None,
     purpose  = "main",
@@ -243,11 +262,12 @@ ChatRequest(
 request in an epoch matches the `tools_hash` stored at epoch build. Without `settings` (tests,
 direct callers) `task_tools` includes the web tools.
 
-`to_wire_internal(rows)` maps DB rows to the internal message dicts all clients accept:
+`to_wire_internal(rows, attachment_lookup=..., attachment_home=...)` maps DB rows to the
+internal message dicts all clients accept:
 
 | DB row | Internal dict |
 | --- | --- |
-| `user` | `{role: "user", content}` (content already contains any `<referenced-context>` / `<workflow-status>` blocks and, for compaction summaries, the summary text) |
+| `user` | `{role: "user", content}` (content already contains any `<referenced-context>` / `<attachments>` / `<workflow-status>` blocks and, for compaction summaries, the summary text). When the message has image attachments in `meta.attachments`, content becomes a multimodal list `[{type:"text", text}, {type:"image_url", image_url:{url:"data:<mime>;base64,…"}}, …]` — only the newest **3** user images across active history are attached natively (`MAX_NATIVE_IMAGES`); older ones keep their text hint. Missing/unreadable files silently stay text-only. |
 | `assistant` | `{role: "assistant", content, tool_calls?}` + `reasoning?` |
 | `tool` | `{role: "tool", content, tool_call_id, tool_name}` — normalised to each provider's wire format by the client (OpenAI: `tool_call_id`; Anthropic: a `tool_result` block inside a user message) |
 
@@ -258,6 +278,11 @@ deleted rows never reach the model.
 Each provider client then converts the internal shape to its protocol — most importantly
 `openai_compat.to_wire_messages(req, reasoning_passthrough=…)`:
 
+- user content lists are passed through as OpenAI content parts (`text` + `image_url` data
+  URL); `anthropic.to_anthropic_messages` maps the image part to
+  `{type:"image", source:{type:"base64", media_type, data}}`; `responses._convert_input` maps
+  it to `{type:"input_image", image_url}`. Provider APIs that reject image parts return their
+  error unchanged (no automatic text fallback);
 - assistant messages keep `tool_calls` in OpenAI form (`[{id, type:"function", function:{name,
   arguments}}]`) — the DB already stores that shape;
 - `reasoning` is sent back as `reasoning_content` on every assistant turn when
@@ -265,6 +290,11 @@ Each provider client then converts the internal shape to its protocol — most i
   /`auto` and the request has tools (DeepSeek requires the thinking to be echoed while tool
   calling; other providers ignore or accept it; `anthropic` maps it to thinking blocks);
 - an assistant message with empty content, no tool calls and no reasoning is skipped.
+
+**Cache note:** stored user content never changes; only the wire representation of an image
+becomes text-only once three newer images exist, so the prefix from that old message onward
+changes at that point (Hermes' replay-window trade-off, bounded request size). Images on the
+newest user message never alter earlier cached messages.
 
 ## 5. What gets injected *along the way* (not in the system prompt)
 
@@ -274,6 +304,7 @@ the cached prefix before it is untouched:
 | Injected text | Where | Produced by | Stored in |
 | --- | --- | --- | --- |
 | `<referenced-context>` with `@path` / `@path#symbol` code blocks | appended to the user message when it is sent | `runtime.expand_references` (`agent/refs.py` parses, `runtime` resolves & formats) | the message `content`; `meta.refs = [{path, root, symbol, line, missing?}]` |
+| `<attachments>` block (`[Image attached: …]`, `<file name=…>` text, binary path note) | appended at send time from validated `attachment_ids` (all modes) | `attachments.attachments_block` in `Runtime.send_message` | the message `content`; `meta.attachments = [public rows]` (images additionally become native wire parts) |
 | `<workflow-status>` progress block | appended at the tail of every user message when the task has a plan | `send_message` → `workflow.status_text(task.workflow)` | the message `content` |
 | `## Context summary (earlier conversation compacted)` | a new `user` message, inserted at compaction time; older rows become `active=0` | `compact_task` | `content`, `meta = {kind: "summary", removed, fallback, model, manual}` |
 | `User answered: …` / approval outcomes / tool output | `tool` role messages | `_handle_tool_call.finish()` | `content`, `meta = {ok, denied?, cancelled?, interrupted?, …}` |
@@ -281,7 +312,8 @@ the cached prefix before it is untouched:
 | Steering messages | promoted user message at the tail | `_promote` | `meta.steer/pending/promoted_at` |
 
 The GUI hides these blocks when rendering a user bubble: `cleanUserContent` in `ChatTab.tsx`
-strips `<referenced-context>…</referenced-context>` and `<workflow-status>…</workflow-status>`
+strips `<referenced-context>…</referenced-context>`, `<workflow-status>…</workflow-status>` and
+`<attachments>…</attachments>`
 from the displayed text and renders ref chips from `meta.refs` instead. The stored `content`
 (the truth the model saw) is what is replayed in later turns.
 

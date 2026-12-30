@@ -2,20 +2,68 @@
 
 from __future__ import annotations
 
+import base64
 import json
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 from ..agents import Agent
+from ..attachments import MAX_NATIVE_IMAGES
 from ..config import Settings
 from ..providers.base import ChatRequest
 from ..tools.schemas import tools_for_task
 from ..util import estimate_messages_tokens, estimate_tokens
 
+AttachmentLookup = Callable[[str], dict[str, Any] | None]
 
-def to_wire_internal(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """DB message rows → the internal dict shape providers expect."""
+
+def _data_url(row: dict[str, Any], attachment_home: Path | None) -> str | None:
+    if attachment_home is None:
+        return None
+    rel = str(row.get("path") or "")
+    if not rel:
+        return None
+    path = Path(attachment_home) / rel
+    try:
+        if not path.is_file():
+            return None
+        mime = str(row.get("mime") or "image/png")
+        if not mime.startswith("image/"):
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if not data or len(data) > 25 * 1024 * 1024:
+        return None
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def to_wire_internal(
+    rows: list[dict[str, Any]],
+    *,
+    attachment_lookup: AttachmentLookup | None = None,
+    attachment_home: Path | None = None,
+) -> list[dict[str, Any]]:
+    """DB message rows → the internal dict shape providers expect.
+
+    User messages with image attachments become multimodal content lists (text part plus
+    OpenAI-style ``image_url`` data URLs); the newest ``MAX_NATIVE_IMAGES`` images across the
+    active history are attached natively, older ones keep their text hint already stored in
+    the message content. Text/file attachments are already inlined (or noted) in that text
+    at send time, so no lookup is needed for them. Deterministic for the same DB rows/files.
+    """
+    image_slots: list[tuple[int, int]] = []
+    for i, m in enumerate(rows):
+        if m.get("role") != "user":
+            continue
+        meta = m.get("meta") or {}
+        for j, att in enumerate(meta.get("attachments") or []):
+            if isinstance(att, dict) and att.get("kind") == "image":
+                image_slots.append((i, j))
+    keep_slots = set(image_slots[-MAX_NATIVE_IMAGES:]) if image_slots else set()
+
     out: list[dict[str, Any]] = []
-    for m in rows:
+    for i, m in enumerate(rows):
         role = m.get("role")
         if role not in ("user", "assistant", "tool"):
             continue
@@ -28,21 +76,41 @@ def to_wire_internal(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if role == "tool":
             item["tool_call_id"] = m.get("tool_call_id") or ""
             item["tool_name"] = m.get("tool_name") or ""
+        if role == "user" and attachment_lookup is not None:
+            atts = (m.get("meta") or {}).get("attachments") or []
+            parts: list[dict[str, Any]] = []
+            text = m.get("content") or ""
+            if text:
+                parts.append({"type": "text", "text": text})
+            for j, att in enumerate(atts):
+                if not isinstance(att, dict) or att.get("kind") != "image" or (i, j) not in keep_slots:
+                    continue
+                row = attachment_lookup(str(att.get("id") or ""))
+                url = _data_url(row, attachment_home) if row else None
+                if url:
+                    parts.append({"type": "image_url", "image_url": {"url": url}})
+            if any(p.get("type") == "image_url" for p in parts):
+                if not parts or parts[0].get("type") != "text":
+                    parts.insert(0, {"type": "text", "text": "(attached image)"})
+                item["content"] = parts
         out.append(item)
     return out
 
 
 def task_tools(task: dict[str, Any], agent: Agent, settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Tool schemas for this task: none for quick chats; regular tasks get workflow tools.
+    """Tool schemas for this task: web-only for quick chats, configured tools for complex
+    chats, agent tools + workflow tools for regular tasks.
 
     The web tools are offered only while ``settings.web.enabled`` is true (default on); without
     settings they are included (tests and callers that don't have the settings object).
     """
     web_enabled = bool(settings.web.enabled) if settings is not None else True
+    chat_tools = settings.chat.normalized_tools() if settings is not None else None
     return tools_for_task(
         agent,
         kind=str(task.get("kind") or "task"),
         web_enabled=web_enabled,
+        chat_tools=chat_tools,
     )
 
 
@@ -55,13 +123,15 @@ def build_chat_request(
     system: str | None = None,
     tools: list[dict[str, Any]] | None = None,
     settings: Settings | None = None,
+    attachment_lookup: AttachmentLookup | None = None,
+    attachment_home: Path | None = None,
 ) -> ChatRequest:
     """Assemble one model call. Deterministic: same inputs → identical request."""
     if tools is None:
         tools = task_tools(task, agent, settings) if purpose == "main" else []
     return ChatRequest(
         system=system if system is not None else (task.get("system_prompt") or ""),
-        messages=to_wire_internal(messages),
+        messages=to_wire_internal(messages, attachment_lookup=attachment_lookup, attachment_home=attachment_home),
         tools=tools,
         effort=task.get("reasoning_effort"),
         max_tokens=None,
@@ -73,6 +143,14 @@ def build_chat_request(
 def estimate_prompt_tokens(task: dict[str, Any], agent: Agent, messages: list[dict[str, Any]], settings: Settings | None = None) -> int:
     total = estimate_tokens(task.get("system_prompt") or "")
     total += estimate_messages_tokens(messages)
+    images = sum(
+        1
+        for m in messages
+        if m.get("role") == "user"
+        for att in ((m.get("meta") or {}).get("attachments") or [])
+        if isinstance(att, dict) and att.get("kind") == "image"
+    )
+    total += 800 * min(images, MAX_NATIVE_IMAGES)
     try:
         total += estimate_tokens(json.dumps(task_tools(task, agent, settings), ensure_ascii=False))
     except (TypeError, ValueError):

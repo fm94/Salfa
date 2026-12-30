@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..tool_sets import CHAT_TOOL_NAMES, DEFAULT_CHAT_TOOLS, WEB_TOOL_NAMES, WORKFLOW_TOOL_NAMES
+
 # Tools that never need approval and are auto-allowed in every mode.
 SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_plan", "workflow_update", "web_search", "web_extract"}
 # Tools that only read state (no side effects on the machine or project).
 READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}
 
 # Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
-WEB_TOOL_NAMES = {"web_search", "web_extract"}
 # Task workflow tools: appended to every regular task (never offered in quick chats).
-WORKFLOW_TOOL_NAMES = {"workflow_plan", "workflow_update"}
 
 BUILTIN_TOOL_NAMES = [
     "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
@@ -253,16 +253,22 @@ WORKFLOW_TOOLS: list[dict[str, Any]] = [
 
 
 def tools_for_task(
-    agent: Any, *, kind: str = "task", web_enabled: bool = True
+    agent: Any, *, kind: str = "task", web_enabled: bool = True, chat_tools: list[str] | None = None
 ) -> list[dict[str, Any]]:
     """Tool schemas exposed for one task.
 
-    Quick chats are workspace-less, so they only get the web tools (``web_search`` /
-    ``web_extract``, while ``web.enabled``); regular tasks get the agent-filtered builtins
-    plus the workflow planning tools (``workflow_plan`` / ``workflow_update``).
+    Quick chats always get the fixed web tools (``web_search`` / ``web_extract`` while
+    ``web.enabled``). Complex chats (``kind="chat"``) get the tools configured in
+    Settings → Chats (default: all non-workflow builtins), still filtered by the agent and
+    ``web.enabled``; workflow planning tools are never offered there. Regular tasks get the
+    agent-filtered builtins plus ``workflow_plan`` / ``workflow_update``.
     """
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
+    if kind == "chat":
+        selected = list(chat_tools) if chat_tools is not None else list(DEFAULT_CHAT_TOOLS)
+        allowed = {name for name in selected if name in CHAT_TOOL_NAMES}
+        return tools_for_agent(agent, web_enabled=web_enabled, only=allowed)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
     return tools + WORKFLOW_TOOLS
 

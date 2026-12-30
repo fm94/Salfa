@@ -7,6 +7,38 @@ for prereleases. The version has a single source of truth — `__version__` in
 `backend/salfa/__init__.py` — bumped with `python3 scripts/bump_version.py` (see
 [RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **Complex chats** — a middle mode between quick chats and tasks: project workspace, files
+  tab, `@` references and the tools selected in **Settings → Chats** (default all 11
+  non-workflow built-ins; workflow tools are task-only). No workflow plan, PR links,
+  Changes/Review tabs or change gate. Sidebar/Home section **Complex chats**, header chip,
+  dialog **New complex chat**, delete wording, `kind="chat"` in the DB/API.
+- **Attachments in every chat mode** — paperclip / paste / drag-and-drop in the composer
+  (8 files, 25 MB each, 40 MB per message); images become native multimodal content parts
+  (OpenAI-compatible `image_url` data URLs, Anthropic base64 `image`, Responses
+  `input_image`; newest 3 replayed), text/PDF/Office files are extracted into an
+  `<attachments>` message block, other binaries get a path note. New `attachments` table,
+  `POST/DELETE /api/tasks/{id}/attachments`, authenticated inline `GET /api/attachments/{id}`,
+  per-task storage under `<home>/attachments/<task>/` (0600), cleanup on delete.
+- **Inline images from the agent** — the operating rules teach `MEDIA:/absolute/path.png`
+  in answers; runtime also harvests `MEDIA:` lines, local Markdown image links and tool-result
+  `image_path`/`screenshot_path` values, copies them into attachment storage and records
+  `meta.images`; the chat renders them under the answer or tool card (click to open), and
+  hides the raw `MEDIA:` lines. Mock directive `mock:show <path>` for tests.
+
+### Fixed
+
+- **Sidebar server chip stuck on “Reconnecting…” after switching servers** — `connectWs`
+  now detaches the old WebSocket handlers and ignores late events from a closed socket, so
+  the new connection's state is not overwritten. The chip shows **Live** when the WebSocket
+  is open, **Connected** when REST is reachable but the socket is still connecting, and only
+  **Reconnecting…** when the backend is unreachable.
+- **E2E server ignores inherited `PYTHONPATH`** — `e2e/start-server.sh` unsets it so the
+  backend always uses the project venv's dependencies.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added

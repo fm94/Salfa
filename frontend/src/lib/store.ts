@@ -112,7 +112,7 @@ interface Store {
   toast: (kind: Toast['kind'], title: string, detail?: string) => void;
   dismissToast: (id: string) => void;
   handleEvent: (ev: WsEvent) => void;
-  sendMessage: (taskId: string, text: string, mode?: 'queue' | 'steer') => Promise<void>;
+  sendMessage: (taskId: string, text: string, mode?: 'queue' | 'steer', attachmentIds?: string[]) => Promise<boolean>;
   createTask: (body: Record<string, unknown>) => Promise<Task | null>;
   deleteTask: (id: string) => Promise<void>;
   resolveApproval: (approval: Approval, decision: 'allow' | 'deny', reason?: string, remember?: boolean) => Promise<void>;
@@ -835,11 +835,13 @@ export const useStore = create<Store>((set, get) => ({
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-  sendMessage: async (taskId, text, mode) => {
+  sendMessage: async (taskId, text, mode, attachmentIds) => {
     try {
-      await api.sendMessage(taskId, text, mode);
+      await api.sendMessage(taskId, text, mode, attachmentIds);
+      return true;
     } catch (err) {
       get().toast('error', 'Message not sent', (err as Error).message);
+      return false;
     }
   },
 

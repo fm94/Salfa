@@ -621,3 +621,86 @@
 @media (max-width: 620px) {
   .stats-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------------------------------------------- complex chats (middle mode) */
+.complexchat-btn svg { color: var(--sky, var(--accent-strong)); }
+.task-item__chaticon { color: var(--sky, var(--accent-strong)); margin-right: 4px; flex: none; }
+.task-item--chat .task-item__title { font-weight: 560; }
+
+/* ---------------------------------------------- chat attachments */
+.composer__file-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.composer__attach { width: 28px; height: 28px; flex: none; color: var(--text-2); }
+.composer__attach:hover { color: var(--text); background: var(--panel-3); }
+.composer__drafts {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 9px; margin-bottom: 4px;
+  border-bottom: 1px dashed var(--border);
+}
+.comp-att {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 230px; min-width: 0;
+  padding: 4px 5px 4px 5px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel-2); font-size: 11.5px;
+}
+.comp-att.is-err { border-color: var(--red-line); background: var(--red-soft); }
+.comp-att__thumb { width: 30px; height: 30px; object-fit: cover; border-radius: 7px; flex: none; border: 1px solid var(--border); }
+.comp-att__icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 7px; background: var(--panel-3); color: var(--text-2); flex: none; }
+.comp-att__meta { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.comp-att__name { max-width: 140px; font-weight: 560; color: var(--text); }
+.comp-att__sub { font-size: 10px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.comp-att.is-err .comp-att__sub { color: var(--red); }
+.comp-att__spin { color: var(--accent-strong); flex: none; }
+.comp-att__remove { width: 22px; height: 22px; flex: none; }
+
+.msg__attachments { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
+.msg__att-images { display: flex; flex-wrap: wrap; gap: 6px; }
+.msg__att-files { display: flex; flex-wrap: wrap; gap: 5px; }
+.att-image-btn { border: none; padding: 0; background: transparent; cursor: zoom-in; display: block; max-width: 100%; }
+.att-image-btn img { display: block; max-width: 220px; max-height: 160px; width: auto; height: auto; border-radius: 9px; border: 1px solid var(--border); object-fit: cover; background: var(--panel-2); }
+.att-image--loading, .att-image--err {
+  display: inline-grid; place-items: center; width: 92px; height: 64px; border-radius: 9px;
+  border: 1px dashed var(--border-strong); background: var(--panel-2); color: var(--text-3);
+}
+.att-file {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 4px 8px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text);
+  font-size: 11.5px; cursor: pointer; transition: border-color var(--t-fast), background var(--t-fast);
+}
+.att-file:hover { border-color: var(--border-strong); background: var(--panel-3); }
+.att-file__name { max-width: 160px; font-weight: 520; }
+.att-file__size { color: var(--text-3); font-size: 10px; flex: none; }
+.att-file__dl { color: var(--text-3); flex: none; }
+
+.msg__images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.msg__images .att-image-btn img { max-width: 420px; max-height: 320px; border-radius: 10px; }
+.toolcard__images { padding: 0 10px 8px; }
+.toolcard > .msg__images { padding: 0 10px 9px; margin-top: 0; }
+.toolcard > .msg__images .att-image-btn img { max-width: 320px; max-height: 240px; }
+
+/* ---------------------------------------------- Settings → Chats */
+.toolcfg__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.toolcfg__count { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); font-weight: 560; }
+.toolcfg { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 7px; max-height: 430px; overflow-y: auto; padding-right: 2px; }
+.toolcfg__row {
+  position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 8px 9px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--panel); cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.toolcfg__row:hover { border-color: var(--border-strong); background: var(--panel-2); }
+.toolcfg__row.is-on { border-color: var(--accent-line); background: var(--accent-soft); }
+.toolcfg__check { position: absolute; opacity: 0; pointer-events: none; }
+.toolcfg__box {
+  width: 16px; height: 16px; flex: none; margin-top: 1px; border-radius: 5px; border: 1px solid var(--border-strong);
+  display: grid; place-items: center; background: var(--panel-2); color: var(--accent-ink);
+}
+.toolcfg__row.is-on .toolcfg__box { background: var(--accent); border-color: var(--accent); }
+.toolcfg__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.toolcfg__name { font-size: 12px; font-weight: 650; color: var(--text); }
+.toolcfg__desc { font-size: 10.5px; line-height: 1.35; color: var(--text-3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.toolcfg__warn { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--amber-line, var(--border)); border-radius: 8px; background: var(--amber-soft, var(--panel-2)); font-size: 11.5px; color: var(--text-2); }
+.chatmodes { display: flex; flex-direction: column; gap: 8px; }
+.chatmodes__row { display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: baseline; font-size: 12px; color: var(--text-2); padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.chatmodes__row:last-child { border-bottom: none; padding-bottom: 0; }
+.chatmodes__row b { color: var(--text); font-weight: 620; }
+@media (max-width: 620px) {
+  .chatmodes__row { grid-template-columns: 1fr; gap: 2px; }
+  .toolcfg { grid-template-columns: 1fr; max-height: none; }
+}

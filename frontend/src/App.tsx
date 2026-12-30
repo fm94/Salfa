@@ -28,6 +28,9 @@ export default function App() {
   const tasks = useStore((s) => s.tasks);
   const mobile = useStore((s) => s.mobile);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newTaskMode, setNewTaskMode] = useState<'task' | 'chat'>('task');
+  const openNewTask = () => { setNewTaskMode('task'); setNewTaskOpen(true); };
+  const openNewChat = () => { setNewTaskMode('chat'); setNewTaskOpen(true); };
 
   useEffect(() => {
     void useStore.getState().boot();
@@ -62,7 +65,7 @@ export default function App() {
 
   return (
     <div className={sidebarOpen ? 'app is-sidebar-open' : 'app'}>
-      <Sidebar onNewTask={() => setNewTaskOpen(true)} />
+      <Sidebar onNewTask={openNewTask} onNewChat={openNewChat} />
       {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
       <main className="app__main">
         {active?.kind !== 'home' && (
@@ -81,14 +84,14 @@ export default function App() {
         ) : active?.kind === 'page' ? (
           <Suspense fallback={null}><Pages page={active.page} param={active.param} /></Suspense>
         ) : mobile ? (
-          <HomeScreen onNewTask={() => setNewTaskOpen(true)} />
+          <HomeScreen onNewTask={openNewTask} onNewChat={openNewChat} />
         ) : (
-          <Landing onNewTask={() => setNewTaskOpen(true)} />
+          <Landing onNewTask={openNewTask} />
         )}
       </main>
       <StatusBar />
       <Toasts />
-      <NewTaskDialog open={newTaskOpen} onClose={() => setNewTaskOpen(false)} />
+      <NewTaskDialog open={newTaskOpen} onClose={() => setNewTaskOpen(false)} mode={newTaskMode} />
     </div>
   );
 }

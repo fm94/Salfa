@@ -24,6 +24,8 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Files, search & quick open** — tabbed CodeMirror editor, project-wide search (`Ctrl+Shift+F`), fuzzy quick open (`Ctrl+Shift+P`), workspace folders and `@file#symbol` references.
 - **Task states, PRs & workspace branches** — mark tasks Active / Done / Abandoned with distinct sidebar icons and colours; attach PR links per workspace repository; see the current branch of every workspace folder (with GitHub link and dirty count) in the status-bar dropdown.
 - **Live workflow plan & statistics** — the agent plans each task with `workflow_plan`, updates steps as it executes (green when done), adds later steps with an *Added later* badge, and the Workflow tab shows the full timeline; Settings → Statistics aggregates tokens, cache rate, cost, models, purposes and task/learning counts per period.
+- **Three modes — quick chats, complex chats, tasks** — quick chats stay context-free with only web search/extraction; **complex chats** add a project workspace and the tools you pick in **Settings → Chats** (read/write files, shell, grep/glob, memory, skills, web — default all 11, no workflow tools) without task planning or review; tasks keep the full workflow + change-review + PR machinery.
+- **Image, file & screenshot support in chat** — attach images and text/PDF/Office files with the composer clip (or paste/drop) in quick chats, complex chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript.
 - **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
 - **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
 - **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
@@ -93,10 +95,10 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 273 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 281 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 43 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 46 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/
@@ -107,7 +109,7 @@ After `npm run build`, copy `frontend/dist` to `backend/salfa/web_dist` before s
 
 ## Documentation
 
-- **[User guide](docs/user/README.md)** — install & first task, tasks & chat, quick chats, files/editor/changes/review, workspace folders & @refs, workflows, agents/providers/models, skills/memory/learning, tools & MCP, settings reference, shortcuts & phone UI, troubleshooting, debugging.
+- **[User guide](docs/user/README.md)** — install & first task, tasks & chat, quick chats, complex chats, attachments & inline screenshots, files/editor/changes/review, workspace folders & @refs, workflows, agents/providers/models, skills/memory/learning, tools & MCP, settings reference, shortcuts & phone UI, troubleshooting, debugging.
 - **[Architecture & developer docs](docs/architecture/README.md)** — agent core, prompt epochs, tokens & compaction, tools, providers, memory/skills/learning, workflows, server & realtime API, frontend, persistence, changes/review/update, development, debugging.
 - **[Docs index](docs/README.md)** · **[Changelog](CHANGELOG.md)** · **[Releasing](docs/RELEASING.md)**
 

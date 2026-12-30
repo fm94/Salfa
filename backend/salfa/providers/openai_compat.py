@@ -66,7 +66,22 @@ def to_wire_messages(req: ChatRequest, *, reasoning_passthrough: bool) -> list[d
     for m in req.messages:
         role = m.get("role")
         if role == "user":
-            out.append({"role": "user", "content": m.get("content") or ""})
+            content = m.get("content")
+            if isinstance(content, list):
+                parts: list[dict[str, Any]] = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text":
+                        parts.append({"type": "text", "text": str(part.get("text") or "")})
+                    elif part.get("type") == "image_url":
+                        iu = part.get("image_url")
+                        url = iu.get("url") if isinstance(iu, dict) else iu
+                        if isinstance(url, str) and url:
+                            parts.append({"type": "image_url", "image_url": {"url": url}})
+                out.append({"role": "user", "content": parts or [{"type": "text", "text": "(attached content)"}]})
+            else:
+                out.append({"role": "user", "content": content or ""})
         elif role == "assistant":
             content = m.get("content") or ""
             tcs = m.get("tool_calls") or []

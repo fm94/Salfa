@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
 
 from .. import __version__
 from .. import update as update_mod
@@ -815,11 +816,55 @@ async def list_messages(request: Request, tid: str, after_seq: int = 0) -> dict[
 @router.post("/tasks/{tid}/messages", dependencies=[Depends(require_auth)])
 async def send_message(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
     rt = rt_of(request)
+    raw_ids = body.get("attachment_ids")
     try:
-        result = await rt.send_message(tid, str(body.get("text") or ""), body.get("mode") or None)
+        result = await rt.send_message(
+            tid,
+            str(body.get("text") or ""),
+            body.get("mode") or None,
+            attachment_ids=raw_ids if isinstance(raw_ids, list) else None,
+        )
     except ValueError as exc:
         raise _bad(str(exc)) from exc
     return result
+
+
+@router.post("/tasks/{tid}/attachments", dependencies=[Depends(require_auth)])
+async def upload_attachment(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        attachment = await asyncio.to_thread(rt.save_attachment_upload, tid, body)
+    except ValueError as exc:
+        raise _bad(str(exc)) from exc
+    return {"attachment": attachment}
+
+
+@router.delete("/tasks/{tid}/attachments/{aid}", dependencies=[Depends(require_auth)])
+async def delete_attachment(request: Request, tid: str, aid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        await asyncio.to_thread(rt.delete_attachment, tid, aid)
+    except ValueError as exc:
+        raise _bad(str(exc), 404) from exc
+    return {"ok": True}
+
+
+@router.get("/attachments/{aid}", dependencies=[Depends(require_auth)])
+async def get_attachment(request: Request, aid: str, download: bool = False) -> FileResponse:
+    rt = rt_of(request)
+    found = rt.attachment_path(aid)
+    if found is None:
+        raise _bad("attachment not found", 404)
+    row, path = found
+    return FileResponse(
+        path,
+        media_type=str(row.get("mime") or "application/octet-stream"),
+        filename=str(row.get("name") or "attachment"),
+        content_disposition_type="attachment" if download else "inline",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.post("/tasks/{tid}/stop", dependencies=[Depends(require_auth)])

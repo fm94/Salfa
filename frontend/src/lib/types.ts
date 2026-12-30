@@ -66,6 +66,7 @@ export interface SettingsData {
   model: { provider: string | null; model: string | null };
   auxiliary: { title: AuxTask; compaction: AuxTask; reflection: AuxTask };
   providers: Record<string, ProviderSettings>;
+  chat: { tools: string[] };
   agent: {
     max_steps: number;
     reasoning_effort: string | null;
@@ -428,11 +429,24 @@ export interface BranchRoot {
   error: string;
 }
 
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'file';
+  source?: string;
+  created_at?: number;
+  /** Local source path for generated images (only on message meta.images). */
+  source_path?: string;
+  tool?: string;
+}
+
 export interface Task {
   id: string;
   title: string;
   title_source: string;
-  kind?: 'task' | 'quick';
+  kind?: 'task' | 'quick' | 'chat';
   agent_id: string;
   workdir: string;
   extra_dirs?: WorkspaceRoot[] | null;

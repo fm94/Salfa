@@ -8,6 +8,7 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Section | Purpose |
 | --- | --- |
 | General | Defaults for new tasks |
+| Chats | Tools available to complex chats |
 | Statistics | Token usage, cost, cache hit rate, tasks, learning over time |
 | Providers | Endpoints, keys, models |
 | Models & auxiliary | Default model + per-purpose routing |
@@ -28,6 +29,25 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Sending while the agent works | `agent.send_mode` | `queue` | Queue (deliver after the turn) or Steer (inject at the next step). Toggle in the composer overrides per message. |
 | Reasoning effort default | `agent.reasoning_effort` | provider default | off / low / high / max for reasoning models. |
 | Max steps per turn | `agent.max_steps` | 100 | Model calls (with tool batches) per user turn. At ~80 % a progress checkpoint notice is appended to the tool output, and at the limit the agent gets one tool-free wrap-up step (short summary) — the run ends `idle`, not `error`. |
+
+## Chats — complex chat tools
+
+Choose which tools **complex chats** may use. The list shows all built-in tools except the
+task-only workflow tools (`workflow_plan` / `workflow_update`); tick tools and press **Save
+chat tools**.
+
+| Setting | Key | Default |
+| --- | --- | --- |
+| Complex-chat tools | `chat.tools` | all 11 non-workflow built-ins: `shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract` |
+
+- Unknown names, workflow tools and duplicates are dropped when saving/loading.
+- Each chat's agent allowlist and **Web access** (`web.enabled`) still filter the selection.
+- Changes affect **new** complex chats immediately; existing complex chats pick them up after
+  **Reload context** (a tool call outside the selection is refused until then).
+- Quick chats always use only `web_search` / `web_extract`; regular tasks keep their agent
+  tools plus workflow tools, regardless of this setting.
+- The page also summarizes the three modes (quick / complex / task). See [Complex chats,
+  attachments & inline screenshots](14-complex-chats.md).
 
 ## Statistics
 

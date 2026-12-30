@@ -2,12 +2,27 @@
    and GitHub-Copilot-style @ mentions: @path (file) and @path#symbol (function/class). */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, ListPlus, Play, Square, X } from 'lucide-react';
+import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, ListPlus, Loader2, Paperclip, Play, Square, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { cls, parseErrorText } from '../../lib/format';
 import { useStore, type DetailState } from '../../lib/store';
-import type { SendMode, SymbolInfo, Task } from '../../lib/types';
+import type { Attachment, SendMode, SymbolInfo, Task } from '../../lib/types';
 import { Segmented } from '../../components/ui';
+
+interface PendingAttachment {
+  lid: string;
+  name: string;
+  size: number;
+  mime: string;
+  kind: 'image' | 'file';
+  preview?: string;
+  uploading: boolean;
+  id?: string;
+  error?: string;
+}
+
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const MAX_PENDING = 8;
 
 interface MentionState {
   mode: 'file' | 'symbol';
@@ -53,6 +68,10 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   const [mode, setMode] = useState<SendMode>(task.send_mode);
   const [sending, setSending] = useState(false);
   const [mention, setMention] = useState<MentionState | null>(null);
+  const [drafts, setDrafts] = useState<PendingAttachment[]>([]);
+  const draftsRef = useRef<PendingAttachment[]>([]);
+  draftsRef.current = drafts;
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const indexRef = useRef<{ taskId: string; files: string[] } | null>(null);
   const symSeqRef = useRef(0);
@@ -61,17 +80,29 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   const sendMessage = useStore((s) => s.sendMessage);
   const toast = useStore((s) => s.toast);
   const quick = task.kind === 'quick';
+  const complexChat = task.kind === 'chat';
   const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
 
   useEffect(() => {
     setMode(task.send_mode);
   }, [task.send_mode]);
 
+  const clearDrafts = () => {
+    for (const p of draftsRef.current) if (p.preview) URL.revokeObjectURL(p.preview);
+    setDrafts([]);
+  };
+
   useEffect(() => {
     setText('');
     setMention(null);
     indexRef.current = null;
+    for (const p of draftsRef.current) if (p.preview) URL.revokeObjectURL(p.preview);
+    setDrafts([]);
   }, [task.id]);
+
+  useEffect(() => () => {
+    for (const p of draftsRef.current) if (p.preview) URL.revokeObjectURL(p.preview);
+  }, []);
 
   useEffect(() => {
     const el = taRef.current;
@@ -85,13 +116,76 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
     api.patchTask(task.id, { send_mode: m }).catch(() => undefined);
   };
 
+  const uploadOne = async (lid: string, file: File) => {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read the file'));
+        reader.readAsDataURL(file);
+      });
+      const res = await api.uploadAttachment(task.id, { name: file.name, mime: file.type || undefined, data: dataUrl });
+      const att: Attachment = res.attachment;
+      setDrafts((cur) => cur.map((p) => (p.lid === lid ? { ...p, uploading: false, id: att.id, kind: att.kind, mime: att.mime } : p)));
+    } catch (err) {
+      const msg = (err as Error).message || 'Upload failed';
+      setDrafts((cur) => cur.map((p) => (p.lid === lid ? { ...p, uploading: false, error: msg } : p)));
+      toast('error', 'Attachment not uploaded', `${file.name}: ${msg}`);
+    }
+  };
+
+  const addFiles = (files: File[]) => {
+    const room = MAX_PENDING - draftsRef.current.length;
+    if (room <= 0) {
+      toast('error', 'Too many attachments', `At most ${MAX_PENDING} attachments per message.`);
+      return;
+    }
+    const next: PendingAttachment[] = [];
+    for (const file of files.slice(0, room)) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        toast('error', 'File too large', `${file.name} is larger than 25 MB.`);
+        continue;
+      }
+      if (!file.size) continue;
+      const kind = (file.type || '').startsWith('image/') ? 'image' : 'file';
+      const item: PendingAttachment = {
+        lid: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name || 'attachment',
+        size: file.size,
+        mime: file.type || 'application/octet-stream',
+        kind,
+        preview: kind === 'image' ? URL.createObjectURL(file) : undefined,
+        uploading: true,
+      };
+      next.push(item);
+      void uploadOne(item.lid, file);
+    }
+    if (next.length) setDrafts((cur) => [...cur, ...next]);
+  };
+
+  const removeDraft = async (lid: string) => {
+    const item = draftsRef.current.find((p) => p.lid === lid);
+    if (item?.preview) URL.revokeObjectURL(item.preview);
+    setDrafts((cur) => cur.filter((p) => p.lid !== lid));
+    if (item?.id) {
+      try { await api.deleteAttachment(task.id, item.id); } catch { /* best-effort */ }
+    }
+  };
+
+  const uploading = drafts.some((p) => p.uploading);
+  const hasErrors = drafts.some((p) => !!p.error);
+  const readyIds = drafts.filter((p) => p.id && !p.error).map((p) => p.id as string);
+  const canSend = (!!text.trim() || readyIds.length > 0) && !sending && !uploading && !hasErrors;
+
   const submit = async () => {
     const value = text.trim();
-    if (!value || sending) return;
+    if (!canSend) return;
     setSending(true);
     setMention(null);
-    await sendMessage(task.id, value, running ? mode : undefined);
+    const ok = await sendMessage(task.id, value, running ? mode : undefined, readyIds);
     setSending(false);
+    if (!ok) return;
+    clearDrafts();
     setText('');
     requestAnimationFrame(() => taRef.current?.focus());
   };
@@ -262,7 +356,57 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
 
   return (
     <div className="composer-wrap">
-      <div className="composer">
+      <div
+        className="composer"
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+        onDrop={(e) => {
+          const files = Array.from(e.dataTransfer.files || []);
+          if (files.length) {
+            e.preventDefault();
+            addFiles(files);
+          }
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="composer__file-input"
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length) addFiles(files);
+            e.target.value = '';
+          }}
+          data-testid="composer-file-input"
+        />
+        {drafts.length > 0 && (
+          <div className="composer__drafts" data-testid="composer-attachments">
+            {drafts.map((p) => (
+              <div key={p.lid} className={cls('comp-att', p.error && 'is-err')} data-testid="composer-attachment" data-kind={p.kind} data-uploading={p.uploading ? '1' : '0'}>
+                {p.preview
+                  ? <img src={p.preview} alt={p.name} className="comp-att__thumb" data-testid="composer-attachment-image" />
+                  : <span className="comp-att__icon"><FileText size={16} /></span>}
+                <span className="comp-att__meta">
+                  <span className="comp-att__name truncate" title={p.name}>{p.name}</span>
+                  <span className="comp-att__sub">
+                    {p.error ? p.error : p.uploading ? 'Uploading…' : formatBytesLocal(p.size)}
+                  </span>
+                </span>
+                {p.uploading && <Loader2 size={13} className="spin comp-att__spin" data-testid="composer-uploading" />}
+                <button
+                  type="button"
+                  className="iconbtn comp-att__remove"
+                  title="Remove attachment"
+                  onClick={() => { void removeDraft(p.lid); }}
+                  disabled={sending}
+                  data-testid="composer-attachment-remove"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         {pending.length > 0 && (
           <div className="composer__pending" data-testid="pending-messages">
             {pending.map((m) => (
@@ -337,13 +481,22 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
           className="composer__input"
           rows={1}
           placeholder={quick
-            ? 'Ask anything — quick chat has no project context…'
-            : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Message Salfa — type @ to reference a file or function…'}
+            ? 'Ask anything — quick chat searches the web and can read attached images…'
+            : complexChat
+              ? (running ? (mode === 'steer' ? 'Steer the agent — injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Complex chat — tools from Settings → Chats are available; attach images or files with the clip…')
+              : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Message Salfa — type @ to reference a file or function…'}
           value={text}
           onChange={(e) => {
             const v = e.target.value;
             setText(v);
             updateMention(v, e.target.selectionStart ?? v.length);
+          }}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files || []);
+            if (files.length) {
+              e.preventDefault();
+              addFiles(files);
+            }
           }}
           onClick={(e) => updateMention(text, e.currentTarget.selectionStart ?? text.length)}
           onKeyDown={onKeyDown}
@@ -353,6 +506,16 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
 
         <div className="composer__bar">
           <div className="composer__left">
+            <button
+              type="button"
+              className="iconbtn composer__attach"
+              title="Attach images or files (also paste or drop files here)"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={sending || drafts.length >= MAX_PENDING}
+              data-testid="composer-attach"
+            >
+              <Paperclip size={15} />
+            </button>
             <Segmented<SendMode>
               size="xs"
               value={mode}
@@ -363,7 +526,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
               ]}
             />
             <span className="composer__hint">
-              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? '' : 'Enter to send · @ references · Shift+Enter for a new line')}
+              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? 'Enter to send · attach up to 8 images/files' : 'Enter to send · @ references · Shift+Enter for a new line')}
             </span>
           </div>
           <div className="composer__right">
@@ -375,7 +538,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
             <button
               className={cls('composer__send', running && 'is-running')}
               onClick={submit}
-              disabled={!text.trim() || sending}
+              disabled={!canSend}
               title={running ? (mode === 'steer' ? 'Send steering message' : 'Queue message') : 'Send (Enter)'}
               data-testid="composer-send"
             >
@@ -390,4 +553,10 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
 
 function somethingOpen(m: MentionState): boolean {
   return m.loading || m.error !== '' || m.files.length > 0 || m.symbols.length > 0 || m.mode === 'symbol';
+}
+
+function formatBytesLocal(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }

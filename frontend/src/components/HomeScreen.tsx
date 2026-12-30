@@ -3,7 +3,7 @@
 
 import { useMemo, useState } from 'react';
 import {
-  ChevronRight, LayoutGrid, Plus, Search, Zap,
+  ChevronRight, LayoutGrid, MessagesSquare, Plus, Search, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { cls, relativeTime, shortModel } from '../lib/format';
@@ -15,11 +15,13 @@ import { Modal } from './ui';
 function HomeRow({ task, agentName, unread }: { task: Task; agentName: string; unread: boolean }) {
   const openTask = useStore((s) => s.openTask);
   const quick = task.kind === 'quick';
+  const chat = task.kind === 'chat';
   const running = task.status === 'running';
   const waiting = task.status === 'awaiting_approval' || task.status === 'awaiting_input';
   const sub = [
     quick ? '' : (agentName || task.agent_id),
     quick ? '' : shortModel(task.model),
+    chat ? 'Complex chat' : null,
     running ? 'working…' : waiting ? 'needs you' : relativeTime(task.updated_at),
   ].filter(Boolean).join(' · ');
   return (
@@ -29,6 +31,7 @@ function HomeRow({ task, agentName, unread }: { task: Task; agentName: string; u
     >
       <span className="home-row__title">
         {quick && <Zap size={12} className="home-row__quick" />}
+        {chat && <MessagesSquare size={12} className="home-row__quick" />}
         <span>{task.title}</span>
         {(unread || running || waiting) && <i className={cls('home-row__dot', (running || waiting) && 'is-busy')} />}
       </span>
@@ -37,7 +40,7 @@ function HomeRow({ task, agentName, unread }: { task: Task; agentName: string; u
   );
 }
 
-export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
+export function HomeScreen({ onNewTask, onNewChat }: { onNewTask: () => void; onNewChat: () => void }) {
   const tasks = useStore((s) => s.tasks);
   const taskOrder = useStore((s) => s.taskOrder);
   const agents = useStore((s) => s.agents);
@@ -57,7 +60,8 @@ export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
     );
   }, [taskOrder, tasks, query, agentName]);
   const quicks = list.filter((t) => t.kind === 'quick');
-  const normals = list.filter((t) => t.kind !== 'quick');
+  const chats = list.filter((t) => t.kind === 'chat');
+  const normals = list.filter((t) => t.kind !== 'quick' && t.kind !== 'chat');
 
   const startQuick = async () => {
     setCreating(true);
@@ -89,6 +93,9 @@ export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
         <button type="button" className="home__action" onClick={startQuick} disabled={creating} data-testid="home-quick-chat">
           <Zap size={15} /><span>Quick chat</span>
         </button>
+        <button type="button" className="home__action" onClick={onNewChat} data-testid="home-complex-chat">
+          <MessagesSquare size={15} /><span>Complex chat</span>
+        </button>
       </div>
 
       <label className="home__search">
@@ -104,6 +111,14 @@ export function HomeScreen({ onNewTask }: { onNewTask: () => void }) {
           <section data-testid="home-quick-section">
             <h3 className="home__section"><Zap size={12} /> Quick chats <span className="home__count">{quicks.length}</span></h3>
             {quicks.map((t) => (
+              <HomeRow key={t.id} task={t} agentName={agentName[t.agent_id] || t.agent_id} unread={!!details[t.id]?.unread} />
+            ))}
+          </section>
+        )}
+        {chats.length > 0 && (
+          <section data-testid="home-chat-section">
+            <h3 className="home__section"><MessagesSquare size={12} /> Complex chats <span className="home__count">{chats.length}</span></h3>
+            {chats.map((t) => (
               <HomeRow key={t.id} task={t} agentName={agentName[t.agent_id] || t.agent_id} unread={!!details[t.id]?.unread} />
             ))}
           </section>

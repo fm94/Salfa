@@ -68,7 +68,9 @@ chats):
 ## Quick chats
 
 Quick chats have no workspace and no workflow plan; the agent is not offered the workflow
-tools and the Workflow tab is not shown.
+tools and the Workflow tab is not shown. Complex chats also have no workflow plan (the
+Workflow tab, PR links, Changes and Review tabs are task-only); regular tasks keep the plan
+flow below.
 
 ## Data and legacy files
 

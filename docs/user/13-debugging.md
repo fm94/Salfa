@@ -11,7 +11,7 @@ really injected?”*, *“why did the provider return that?”* or *“why is th
 
 | Field | Key | Default | Meaning |
 | --- | --- | --- | --- |
-| Capture model requests | `debug.enabled` | off | While on, every task and quick chat gets a **Debug** tab and every model call is recorded. |
+| Capture model requests | `debug.enabled` | off | While on, every task, complex chat and quick chat gets a **Debug** tab and every model call is recorded. |
 | Captures kept per task | `debug.max_entries` | 30 | Older captures beyond this are pruned (1–500). |
 | Max payload size (KB) | `debug.max_chars` (bytes) | 400 | Cap per stored request and per response; larger payloads are truncated with a visible `…[truncated at N chars]` marker (2 000–5 000 000 bytes). |
 

@@ -8,9 +8,10 @@ does — messages, tool calls, approvals, questions, file changes — belongs to
 Tasks run **in parallel**: each one has its own background worker, so you can start task B
 while task A is still thinking.
 
-The sidebar lists tasks in two groups: **Tasks** and **Quick chats** (see
-[Quick chats](03-quick-chats.md)). Each entry shows the title, a state icon and tag, and the
-agent/model/time meta. Runtime status and your own task lifecycle are both visible:
+The sidebar lists conversations in three groups: **Tasks**, **Complex chats** (project-aware
+chat with configurable tools — see [Complex chats](14-complex-chats.md)) and **Quick chats**
+(see [Quick chats](03-quick-chats.md)). Each entry shows the title, a state icon and tag, and
+the agent/model/time meta. Runtime status and your own task lifecycle are both visible:
 
 - **Running** — animated spinner + a *Running* tag and a coloured left edge;
 - **Waiting** — amber pulsing dot + *Waiting* when an approval or answer is pending;
@@ -85,17 +86,26 @@ the task:
 
 You can add several PRs (one or more per workspace folder), open them in the browser, and
 remove any with the trash button. Links are stored on the task (`tasks.prs`) and survive
-reloads, restarts and updates. Only `http(s)` URLs are accepted; quick chats have no workspace
-folders so they have no PR button.
+reloads, restarts and updates. Only `http(s)` URLs are accepted; quick chats and complex
+chats have no PR button (use a task for PR tracking).
 
 Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**, and —
 while debug capture is enabled in Settings — **Debug** (see
-[Debugging](13-debugging.md)). Quick chats only have Chat. The selected tab (and the open
-file / search state) is remembered per task for the session.
+[Debugging](13-debugging.md)). Quick chats only have Chat. Complex chats have **Chat**,
+**Files** and **Debug** (when capture is on) — no Changes, Review or Workflow. The selected
+tab (and the open file / search state) is remembered per task for the session.
 
 **Workflow** shows the agent's live plan for this task — planned steps, which step is in
 progress, completed steps turning green, steps added later when the agent changed course, and
 the full timeline. See [Workflows](06-workflows.md).
+
+**Attachments & inline images:** every composer (quick chat, complex chat, task) has a
+paperclip button next to Queue/Steer — or paste/drop files onto it — for up to 8 images/files
+per message. Images render under your bubble and go to the model as native multimodal parts;
+text/PDF/Office files are inlined for the model and shown as download chips. The agent can
+show an image or screenshot inline by writing a `MEDIA:/absolute/path.png` line, and local
+image paths in tool results are displayed under the tool card. See [Complex chats,
+attachments & inline screenshots](14-complex-chats.md).
 
 Footer (status bar) shows task status, **workspace branches** (dropdown), context usage, cache
 rate, **cache state** (cold / hot), tokens in/out, **session cost** and latency (the active

@@ -224,6 +224,12 @@ def build_system_prompt(
                 "Prefer non-interactive commands."
             ),
             "When you are genuinely blocked or need a decision only the user can make, call `ask_user`. Otherwise proceed with sensible defaults and state the choice you made.",
+            (
+                "Show images inline when they matter to the user: when you create or inspect an image file "
+                "(screenshots, charts, renders, diagrams), include a line `MEDIA:/absolute/path/to/image.png` in your "
+                "final answer — Salfa copies the image into the chat and shows it under your message. Use real existing "
+                "PNG/JPEG/GIF/WebP/BMP files only; never reference images that do not exist."
+            ),
             "Extra tools are available through the `salfa` CLI on PATH:\n  " + "\n  ".join(cli_bits),
         ]
         if skill_bits:
@@ -311,8 +317,10 @@ def _hostname() -> str:
         return "unknown"
 
 
-def tools_spec_for(agent: Agent, *, kind: str = "task", web_enabled: bool = True) -> tuple[list[dict[str, Any]], str]:
-    tools = tools_for_task(agent, kind=kind, web_enabled=web_enabled)
+def tools_spec_for(
+    agent: Agent, *, kind: str = "task", web_enabled: bool = True, chat_tools: list[str] | None = None
+) -> tuple[list[dict[str, Any]], str]:
+    tools = tools_for_task(agent, kind=kind, web_enabled=web_enabled, chat_tools=chat_tools)
     return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
 
 
@@ -353,5 +361,7 @@ def build_epoch_payload(
         workflow_text=workflow_text,
         kind=kind,
     )
-    tools, tools_hash = tools_spec_for(agent, kind=kind, web_enabled=settings.web.enabled)
+    tools, tools_hash = tools_spec_for(
+        agent, kind=kind, web_enabled=settings.web.enabled, chat_tools=settings.chat.normalized_tools()
+    )
     return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}

@@ -44,7 +44,32 @@ def to_anthropic_messages(req: ChatRequest) -> list[dict[str, Any]]:
     for m in req.messages:
         role = m.get("role")
         if role == "user":
-            push("user", [{"type": "text", "text": m.get("content") or "(empty message)"}])
+            content = m.get("content")
+            if isinstance(content, list):
+                blocks: list[dict[str, Any]] = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text":
+                        blocks.append({"type": "text", "text": str(part.get("text") or "")})
+                    elif part.get("type") == "image_url":
+                        iu = part.get("image_url")
+                        url = iu.get("url") if isinstance(iu, dict) else iu
+                        if not isinstance(url, str) or not url:
+                            continue
+                        if url.startswith("data:"):
+                            header, _, data = url.partition(",")
+                            mime = header[5:].split(";", 1)[0] or "image/png"
+                            if data:
+                                blocks.append({
+                                    "type": "image",
+                                    "source": {"type": "base64", "media_type": mime, "data": data},
+                                })
+                        elif url.startswith(("http://", "https://")):
+                            blocks.append({"type": "image", "source": {"type": "url", "url": url}})
+                push("user", blocks or [{"type": "text", "text": "(empty message)"}])
+            else:
+                push("user", [{"type": "text", "text": content or "(empty message)"}])
         elif role == "assistant":
             blocks: list[dict[str, Any]] = []
             if m.get("content"):

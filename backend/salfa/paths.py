@@ -68,6 +68,10 @@ class Paths:
     def logs_dir(self) -> Path:
         return self.home / "logs"
 
+    @property
+    def attachments_dir(self) -> Path:
+        return self.home / "attachments"
+
     def ensure(self) -> "Paths":
         for d in (
             self.home,
@@ -76,6 +80,7 @@ class Paths:
             self.skills_dir,
             self.memory_dir,
             self.snapshots_dir,
+            self.attachments_dir,
             self.bin_dir,
             self.logs_dir,
         ):

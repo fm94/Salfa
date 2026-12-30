@@ -59,8 +59,22 @@ def _convert_input(req: ChatRequest) -> list[dict[str, Any]]:
         role = m.get("role")
         if role == "user":
             content = m.get("content")
-            text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False) if content is not None else ""
-            items.append({"role": "user", "content": [{"type": "input_text", "text": text}]})
+            if isinstance(content, list):
+                parts: list[dict[str, Any]] = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "text":
+                        parts.append({"type": "input_text", "text": str(part.get("text") or "")})
+                    elif part.get("type") == "image_url":
+                        iu = part.get("image_url")
+                        url = iu.get("url") if isinstance(iu, dict) else iu
+                        if isinstance(url, str) and url:
+                            parts.append({"type": "input_image", "image_url": url})
+                items.append({"role": "user", "content": parts or [{"type": "input_text", "text": "(empty message)"}]})
+            else:
+                text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False) if content is not None else ""
+                items.append({"role": "user", "content": [{"type": "input_text", "text": text}]})
         elif role == "assistant":
             text = m.get("content") or ""
             if text:

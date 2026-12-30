@@ -9,6 +9,7 @@ Directives understood in the *last* user message:
 - ``mock:wfplan goal :: step | step`` → workflow_plan tool call
 - ``mock:wfupdate s1 done note``    → workflow_update tool call (or JSON args)
 - ``mock:wfadd s1 :: new step``     → workflow_update add_steps tool call
+- ``mock:show <path>``             → answer with a ``MEDIA:<path>`` line (inline image test)
 - ``mock:slow <seconds> <text>``   → streams ``text`` slowly for N seconds
 - anything else                    → "Mock reply: <text>"
 
@@ -39,15 +40,21 @@ def json_loads_safe(raw: str) -> dict[str, Any]:
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
     for m in reversed(messages):
         if m.get("role") == "user":
-            return m.get("content") or ""
+            content = m.get("content") or ""
+            if isinstance(content, list):
+                return "\n".join(
+                    str(p.get("text") or "")
+                    for p in content
+                    if isinstance(p, dict) and p.get("type") == "text"
+                ).strip()
+            return str(content)
     return ""
 
 
 def _mock_usage(req: ChatRequest, out_text: str) -> dict[str, int]:
     msgs = [{"content": req.system}] + list(req.messages)
     total = estimate_messages_tokens(msgs) + (estimate_tokens(dumps(req.tools)) if req.tools else 0)
-    last = req.messages[-1] if req.messages else {}
-    last_tokens = estimate_tokens(last.get("content") or "") + 8
+    last_tokens = estimate_tokens(_last_user_text(req.messages) or "") + 8
     cached = max(0, total - last_tokens) if len(req.messages) > 1 else 0
     return {
         "input_tokens": total,
@@ -150,7 +157,7 @@ class MockClient:
         finish_override: str | None = None  # mock:length / mock:empty testing hooks
         last_user = _last_user_text(req.messages)
         last = req.messages[-1] if req.messages else {"role": "user", "content": ""}
-        user_texts = [(m.get("content") or "") for m in req.messages if m.get("role") == "user"]
+        user_texts = [_last_user_text([m]) for m in req.messages if m.get("role") == "user"]
         always_length = any(c.startswith("mock:always_length") for c in user_texts)
         always_empty = any(c.startswith("mock:always_empty") for c in user_texts)
         shell_dirs = [c[len("mock:always_shell ") :].strip() for c in user_texts if c.startswith("mock:always_shell ")]
@@ -229,6 +236,9 @@ class MockClient:
         elif last.get("role") == "tool":
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
             text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"
+        elif last_user.startswith("mock:show "):
+            path = last_user[len("mock:show ") :].split("<workflow-status>")[0].strip()
+            text = f"Here is the image.\nMEDIA:{path}"
         elif last_user.startswith("mock:wfplan "):
             rest = last_user[len("mock:wfplan "):].split("<workflow-status>")[0].strip()
             goal, _, steps_raw = rest.partition("::")

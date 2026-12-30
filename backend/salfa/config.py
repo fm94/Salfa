@@ -15,6 +15,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .paths import Paths
+from .tool_sets import CHAT_TOOL_NAMES, CHAT_TOOL_NAME_SET
 from .util import (
     atomic_write_text,
     env_ref,
@@ -110,6 +111,20 @@ class WebSettings(_Model):
     timeout_s: int = 20                        # per HTTP request / search budget
     extract_max_chars: int = 15_000            # default per-page char budget for web_extract
     allow_private_urls: bool = False           # SSRF guard off for localhost/LAN pages (metadata endpoints stay blocked)
+
+
+class ChatSettings(_Model):
+    """Complex chat defaults (Settings → Chats). Quick chats always use the web tools."""
+
+    tools: list[str] = Field(default_factory=lambda: list(CHAT_TOOL_NAMES))
+
+    def normalized_tools(self) -> list[str]:
+        out: list[str] = []
+        for raw in self.tools or []:
+            name = str(raw or "").strip()
+            if name in CHAT_TOOL_NAME_SET and name not in out:
+                out.append(name)
+        return out
 
 
 class AgentSettings(_Model):
@@ -273,6 +288,7 @@ class Settings(_Model):
     auxiliary: AuxSettings = Field(default_factory=AuxSettings)
     providers: dict[str, ProviderSettings] = Field(default_factory=dict)
     agent: AgentSettings = Field(default_factory=AgentSettings)
+    chat: ChatSettings = Field(default_factory=ChatSettings)
     approvals: ApprovalsSettings = Field(default_factory=ApprovalsSettings)
     learning: LearningSettings = Field(default_factory=LearningSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
@@ -408,6 +424,12 @@ class SettingsManager:
             # config removes it. Reflection is only ever triggered explicitly now.
             self.settings.migrations = [*self.settings.migrations, MIGRATION_LEARNING_MANUAL_ONLY]
             changed = True
+        # Keep complex-chat tools clean even when edited by hand: only known built-in tools,
+        # no duplicates. A config without `chat` gets the defaults from ChatSettings.
+        clean_chat_tools = self.settings.chat.normalized_tools()
+        if clean_chat_tools != list(self.settings.chat.tools or []):
+            self.settings.chat.tools = clean_chat_tools
+            changed = True
         if MIGRATION_COMMANDCODE_ZDR not in done:
             for pid, prov in self.settings.providers.items():
                 if not is_commandcode_provider(pid, prov.base_url):
@@ -471,6 +493,7 @@ class SettingsManager:
             new_settings = Settings.model_validate(merged)
         except ValidationError as exc:
             raise SettingsError(str(exc)) from exc
+        new_settings.chat.tools = new_settings.chat.normalized_tools()
 
         # Persist any new literal provider API keys into .env
         for pid, prov in new_settings.providers.items():

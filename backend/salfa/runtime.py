@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import __version__
+from . import attachments as attachments_mod
 from . import branches as branches_mod
 from . import update as update_mod
 from . import workflow as workflow_mod
@@ -386,6 +387,8 @@ class TaskSession:
         task_id = self.task_id
         new_msg = db.add_message(task_id, "user", msg["content"], meta=meta, active=True, epoch=msg.get("epoch"))
         db.delete_message(task_id, msg["seq"])
+        if isinstance(meta.get("attachments"), list):
+            db.bind_attachments([str(a.get("id")) for a in meta["attachments"] if isinstance(a, dict)], int(new_msg["seq"]))
         self.rt.emit(task_id, "message.deleted", {"seq": msg["seq"]})
         self.rt.emit(task_id, "message.created", {"message": new_msg})
         return new_msg
@@ -441,6 +444,7 @@ class TaskSession:
         req = build_chat_request(
             task=task, agent=agent, messages=msgs, settings=settings,
             tools=[] if self.no_tools else None,  # wrap-up step: no tools offered
+            attachment_lookup=rt.attachment_by_id, attachment_home=rt.paths.home,
         )
         rt.ensure_pricing_catalog(task)
         client = get_client(provider_cfg)
@@ -503,7 +507,10 @@ class TaskSession:
                     if comp.get("compacted"):
                         task = db.get_task(task_id) or task
                         msgs = db.list_messages(task_id, active_only=True)
-                        req = build_chat_request(task=task, agent=agent, messages=msgs, settings=settings)
+                        req = build_chat_request(
+                            task=task, agent=agent, messages=msgs, settings=settings,
+                            attachment_lookup=rt.attachment_by_id, attachment_home=rt.paths.home,
+                        )
                         continue
                 if exc.retryable and attempt < 3 and not text_parts and not reasoning_parts and not self.stop_requested:
                     rt.emit(task_id, "run.retrying", {"attempt": attempt, "message": exc.message}, persist=False)
@@ -545,6 +552,7 @@ class TaskSession:
             task_id, "assistant", content,
             reasoning=reasoning, tool_calls=tool_calls or None, usage=usage, meta=meta, epoch=task.get("prompt_epoch"),
         )
+        msg = rt.attach_message_images(task, msg, source="assistant")
         rt.emit(task_id, "message.completed", {"message": msg, "stream_id": stream_id})
         rt.record_usage(task, usage, purpose="main", latency_ms=latency_ms, model=model)
 
@@ -682,6 +690,10 @@ class TaskSession:
                 p["pre"] = (False, "Web access is disabled — enable it in Settings → Agent & compaction → Web access (web.enabled).", {})
             elif not agent.allows_tool(name):
                 p["pre"] = (False, f"Tool `{name}` is not enabled for agent '{agent.name}'.", {})
+            elif str(task.get("kind") or "task") == "chat" and name not in set(settings.chat.normalized_tools()):
+                p["pre"] = (False, f"Tool `{name}` is not enabled for complex chats. Enable it in Settings → Chats or use another tool.", {})
+            elif str(task.get("kind") or "task") == "quick" and name not in WEB_TOOL_NAMES:
+                p["pre"] = (False, f"Tool `{name}` is not available in quick chats.", {})
             else:
                 sig = self._tool_sig(name, args)
                 p["sig"] = sig
@@ -725,6 +737,7 @@ class TaskSession:
                     task_id, "tool", self._with_notes(content, p["notes"]), tool_call_id=tc["id"], tool_name=name,
                     meta={"ok": ok, **meta}, epoch=task.get("prompt_epoch"),
                 )
+                m = rt.attach_message_images(task, m, source="tool", tool_name=name, ok=ok)
                 rt.emit(task_id, "message.completed", {"message": m})
                 self._note_tool_result(name, sig, content_base, ok, meta)
                 continue
@@ -732,6 +745,7 @@ class TaskSession:
                 task_id, "tool", self._with_notes(content, p["notes"]), tool_call_id=tc["id"], tool_name=name,
                 meta={"ok": ok, **meta}, epoch=task.get("prompt_epoch"),
             )
+            m = rt.attach_message_images(task, m, source="tool", tool_name=name, ok=ok)
             rt.emit(task_id, "message.completed", {"message": m})
 
     # ------------------------------------------------------------------
@@ -744,6 +758,9 @@ class TaskSession:
         fresh = db.get_task(task_id) or task
         if str(fresh.get("kind") or "task") == "quick":
             await finish(False, "Quick chats have no workspace or workflow plan.")
+            return
+        if str(fresh.get("kind") or "task") == "chat":
+            await finish(False, "Complex chats have no task workflow plan — use a task for workflow planning.")
             return
         existing = fresh.get("workflow")
         if isinstance(existing, dict) and existing.get("steps"):
@@ -778,6 +795,9 @@ class TaskSession:
         fresh = db.get_task(task_id) or task
         if str(fresh.get("kind") or "task") == "quick":
             await finish(False, "Quick chats have no workspace or workflow plan.")
+            return
+        if str(fresh.get("kind") or "task") == "chat":
+            await finish(False, "Complex chats have no task workflow plan — use a task for workflow planning.")
             return
         current = fresh.get("workflow")
         if not isinstance(current, dict) or not current.get("steps"):
@@ -823,6 +843,7 @@ class TaskSession:
                 task_id, "tool", self._with_notes(content, notes), tool_call_id=tool_call_id, tool_name=name,
                 meta={"ok": ok, **meta_dict}, epoch=task.get("prompt_epoch"),
             )
+            m = rt.attach_message_images(task, m, source="tool", tool_name=name, ok=ok)
             rt.emit(task_id, "message.completed", {"message": m})
             return m
 
@@ -848,7 +869,14 @@ class TaskSession:
         if not agent.allows_tool(name):
             await finish(False, f"Tool `{name}` is not enabled for agent '{agent.name}'.")
             return
-
+        if str(task.get("kind") or "task") == "chat":
+            configured = set(settings.chat.normalized_tools())
+            if name not in configured:
+                await finish(False, f"Tool `{name}` is not enabled for complex chats. Enable it in Settings → Chats or use another tool.")
+                return
+        if str(task.get("kind") or "task") == "quick" and name not in WEB_TOOL_NAMES:
+            await finish(False, f"Tool `{name}` is not available in quick chats.")
+            return
         if name == "ask_user":
             question = str(args.get("question") or "").strip()
             if not question:
@@ -1168,7 +1196,7 @@ class Runtime:
 
     def task_branches(self, task: dict[str, Any], *, refresh: bool = False) -> dict[str, Any]:
         """Git branch info for every workspace folder (status-bar branch dropdown)."""
-        roots = self.workspace(task) if str(task.get("kind") or "task") == "task" else []
+        roots = self.workspace(task) if str(task.get("kind") or "task") in ("task", "chat") else []
         if not roots:
             return {"task_id": task["id"], "roots": []}
         key = str(task["id"]) + "|" + "|".join(str(r.get("path") or "") for r in roots)
@@ -1273,14 +1301,16 @@ class Runtime:
         defer_baseline: bool = False,
     ) -> dict[str, Any]:
         settings = self.settings
-        kind = "quick" if kind == "quick" else "task"
+        kind = kind if kind in ("task", "quick", "chat") else "task"
         agent = self.resolve_agent(agent_id or "default")
         if agent is None:
             raise ValueError("no agent profiles exist")
         wd: Path | None = None
         extras: list[dict[str, str]] = []
-        if kind == "task":
-            wd = Path(workdir or "").expanduser()
+        if kind in ("task", "chat"):
+            if not str(workdir or "").strip():
+                raise ValueError("working directory is required")
+            wd = Path(workdir).expanduser()
             if not wd.is_dir():
                 raise ValueError(f"working directory does not exist: {workdir}")
             wd = wd.resolve()
@@ -1317,7 +1347,7 @@ class Runtime:
             reasoning_effort=eff or None,
             approval_mode=appr,
             send_mode=send,
-            title=(title or ("Quick chat" if kind == "quick" else "New task")).strip() or "New task",
+            title=(title or ("Quick chat" if kind == "quick" else "New chat" if kind == "chat" else "New task")).strip() or "New task",
             title_source="user" if title else "auto",
             context_window=int(mspec.get("context_window") or 128_000),
         )
@@ -1400,7 +1430,7 @@ class Runtime:
         wd = Path(task["workdir"]) if task.get("workdir") else None
         git_root = self.tracker.git_root(str(wd)) if (wd and not quick) else None
         has_git = git_root is not None
-        workflow_text = "" if quick else workflow_mod.PROMPT_INSTRUCTIONS
+        workflow_text = workflow_mod.PROMPT_INSTRUCTIONS if kind == "task" else ""
         payload = build_epoch_payload(
             agent=agent,
             settings=settings,
@@ -1515,37 +1545,211 @@ class Runtime:
         import shutil
 
         shutil.rmtree(self.paths.snapshots_dir / task_id, ignore_errors=True)
+        shutil.rmtree(self.paths.attachments_dir / task_id, ignore_errors=True)
         self.db.delete_task(task_id)
         self.emit(task_id, "task.deleted", {"task_id": task_id})
 
-    # --- messaging -------------------------------------------------------
-    async def send_message(self, task_id: str, text: str, mode: str | None = None) -> dict[str, Any]:
+    # --- attachments -----------------------------------------------------
+    def attachment_by_id(self, attachment_id: str) -> dict[str, Any] | None:
+        return self.db.get_attachment(str(attachment_id or ""))
+
+    def save_attachment_upload(self, task_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Validate + store one uploaded attachment (base64 JSON) and return its public row."""
         task = self.db.get_task(task_id)
         if task is None:
             raise ValueError("task not found")
+        name, mime, data = attachments_mod.decode_upload_body(body if isinstance(body, dict) else {})
+        kind = attachments_mod.classify(name, mime, data)[1]
+        att_id = new_id("att")
+        rel = attachments_mod.storage_rel(task_id, att_id, name, mime)
+        target = self.paths.home / rel
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if os.name != "nt":
+                try:
+                    os.chmod(target.parent, 0o700)
+                except OSError:
+                    pass
+            target.write_bytes(data)
+            if os.name != "nt":
+                try:
+                    os.chmod(target, 0o600)
+                except OSError:
+                    pass
+            text_content = attachments_mod.extract_text(name, mime, data) if kind == "file" else None
+            row = self.db.add_attachment(
+                task_id, id=att_id, name=name, mime=mime, size=len(data), kind=kind,
+                path=rel, text_content=text_content, source="user",
+            )
+        except Exception:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return attachments_mod.public_attachment(row)
+
+    def delete_attachment(self, task_id: str, attachment_id: str) -> None:
+        row = self.db.get_attachment(attachment_id)
+        if row is None or row.get("task_id") != task_id:
+            raise ValueError("attachment not found")
+        path = self.paths.home / str(row.get("path") or "")
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.db.delete_attachment(attachment_id)
+
+    def attachment_path(self, attachment_id: str) -> tuple[dict[str, Any], Path] | None:
+        row = self.db.get_attachment(attachment_id)
+        if row is None:
+            return None
+        path = self.paths.home / str(row.get("path") or "")
+        if not path.is_file():
+            return None
+        return row, path
+
+    def attach_message_images(
+        self, task: dict[str, Any], msg: dict[str, Any] | None, *, source: str, tool_name: str | None = None, ok: bool = True
+    ) -> dict[str, Any] | None:
+        """Copy local images referenced by an assistant/tool message into task storage and
+        record them in ``meta.images`` (the GUI shows them inline; paths stay real files)."""
+        if msg is None or not ok:
+            return msg
+        task_id = str(task.get("id") or msg.get("task_id") or "")
+        if not task_id:
+            return msg
+        meta = dict(msg.get("meta") or {})
+        existing = [im for im in (meta.get("images") or []) if isinstance(im, dict)]
+        seen_paths = {str(im.get("source_path") or "") for im in existing if im.get("source_path")}
+        content = str(msg.get("content") or "")
+        workdir = task.get("workdir") or None
+        paths = attachments_mod.extract_media_refs(content, tool_result=(source == "tool"), workdir=workdir)
+        # Quick chats have no filesystem tools: only serve images that already live in task storage.
+        if str(task.get("kind") or "task") == "quick":
+            allowed_root = str((self.paths.attachments_dir / task_id).resolve())
+            paths = [p for p in paths if str(Path(p).resolve()).startswith(allowed_root + os.sep)]
+        new_images: list[dict[str, Any]] = []
+        for raw_path in paths:
+            if len(existing) + len(new_images) >= attachments_mod.MAX_GENERATED_IMAGES_PER_MESSAGE:
+                break
+            path = Path(raw_path)
+            resolved = str(path.resolve()) if path.exists() else raw_path
+            if resolved in seen_paths:
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            if not data or len(data) > attachments_mod.MAX_GENERATED_IMAGE_BYTES:
+                continue
+            mime = attachments_mod.sniff_image_mime(data)
+            if not mime:
+                continue
+            att_id = new_id("att")
+            rel = attachments_mod.storage_rel(task_id, att_id, path.name, mime)
+            target = self.paths.home / rel
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if os.name != "nt":
+                    try:
+                        os.chmod(target.parent, 0o700)
+                    except OSError:
+                        pass
+                target.write_bytes(data)
+                if os.name != "nt":
+                    try:
+                        os.chmod(target, 0o600)
+                    except OSError:
+                        pass
+                row = self.db.add_attachment(
+                    task_id, id=att_id, name=attachments_mod.sanitize_filename(path.name), mime=mime,
+                    size=len(data), kind="image", path=rel, source=("tool" if source == "tool" else "generated"),
+                    message_seq=int(msg.get("seq") or 0) or None,
+                )
+            except Exception:  # noqa: BLE001
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                continue
+            pub = attachments_mod.public_attachment(row)
+            pub["source_path"] = resolved
+            if tool_name:
+                pub["tool"] = tool_name
+            new_images.append(pub)
+            seen_paths.add(resolved)
+        if new_images:
+            meta["images"] = [*existing, *new_images]
+            updated = self.db.update_message(task_id, int(msg["seq"]), meta=meta)
+            if updated is not None:
+                return updated
+        return msg
+
+    # --- messaging -------------------------------------------------------
+    async def send_message(
+        self, task_id: str, text: str, mode: str | None = None, attachment_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        task = self.db.get_task(task_id)
+        if task is None:
+            raise ValueError("task not found")
+        kind = str(task.get("kind") or "task")
+        workspace_kind = kind in ("task", "chat")
         text = (text or "").strip()
-        if not text:
+        ids: list[str] = []
+        if attachment_ids is not None:
+            if not isinstance(attachment_ids, list):
+                raise ValueError("attachment_ids must be a list")
+            for raw in attachment_ids:
+                aid = str(raw or "").strip()
+                if aid and aid not in ids:
+                    ids.append(aid)
+            if len(ids) > attachments_mod.MAX_ATTACHMENTS_PER_MESSAGE:
+                raise ValueError(f"too many attachments in one message (max {attachments_mod.MAX_ATTACHMENTS_PER_MESSAGE})")
+        att_rows: list[dict[str, Any]] = []
+        for aid in ids:
+            row = self.db.get_attachment(aid)
+            if row is None or str(row.get("task_id")) != task_id:
+                raise ValueError("attachment not found for this conversation")
+            if row.get("message_seq") is not None:
+                raise ValueError(f"attachment '{row.get('name')}' was already sent")
+            att_rows.append(row)
+        if not text and not att_rows:
             raise ValueError("message is empty")
-        is_task = str(task.get("kind") or "task") == "task"
+        if sum(int(r.get("size") or 0) for r in att_rows) > attachments_mod.MAX_MESSAGE_ATTACHMENT_BYTES:
+            raise ValueError("attachments in one message are too large (max 40 MB total)")
         raw_text = text
         base_meta: dict[str, Any] = {}
-        if is_task:
+        if workspace_kind and text:
             # @file / @file#symbol references expand into a context block appended to the
             # message (tail of the transcript -> keeps the prefix cache intact).
             text, refs = self.expand_references(task, text)
             if refs:
                 base_meta["refs"] = refs
+        if att_rows:
+            block = attachments_mod.attachments_block(att_rows, self.paths.home)
+            text = f"{text}\n\n{block}" if text else block
+            base_meta["attachments"] = [attachments_mod.public_attachment(r) for r in att_rows]
+        if kind == "task":
             status = workflow_mod.status_text(task.get("workflow"))
             if status:
                 text = text + "\n\n" + status
         session = self.session(task_id)
+
+        def bind(msg: dict[str, Any]) -> dict[str, Any]:
+            if ids:
+                self.db.bind_attachments(ids, int(msg["seq"]))
+            return msg
+
         if session.is_running():
             effective = mode if mode in ("steer", "queue") else task["send_mode"]
             if effective == "steer":
                 msg = self.db.add_message(task_id, "user", text, meta={**base_meta, "steer": True, "pending": True}, active=False, epoch=task.get("prompt_epoch"))
+                msg = bind(msg)
                 self.emit(task_id, "message.created", {"message": msg})
                 return {"seq": msg["seq"], "mode": "steer"}
             msg = self.db.add_message(task_id, "user", text, meta={**base_meta, "queued": True}, active=False, epoch=task.get("prompt_epoch"))
+            msg = bind(msg)
             self.emit(task_id, "message.created", {"message": msg})
             return {"seq": msg["seq"], "mode": "queue"}
 
@@ -1554,9 +1758,11 @@ class Runtime:
             task = self.build_epoch(task_id) or task
         had_user = any(m["role"] == "user" for m in self.db.list_messages(task_id, active_only=True))
         msg = self.db.add_message(task_id, "user", text, meta=base_meta or None, active=True, epoch=task.get("prompt_epoch"))
+        msg = bind(msg)
         self.emit(task_id, "message.created", {"message": msg})
         if not had_user and task.get("title_source") == "auto":
-            self.schedule_title(task_id, raw_text)
+            title_seed = raw_text or (f"Attached {att_rows[0]['name']}" if att_rows else "New task")
+            self.schedule_title(task_id, title_seed)
         session.start()
         return {"seq": msg["seq"], "mode": "sent"}
 
@@ -1595,6 +1801,8 @@ class Runtime:
         meta = {**meta, "queued": False, "pending": False}
         new_msg = self.db.add_message(task_id, "user", msg["content"], meta=meta, active=True, epoch=msg.get("epoch"))
         self.db.delete_message(task_id, seq)
+        if isinstance(meta.get("attachments"), list):
+            self.db.bind_attachments([str(a.get("id")) for a in meta["attachments"] if isinstance(a, dict)], int(new_msg["seq"]))
         self.emit(task_id, "message.deleted", {"seq": seq})
         self.emit(task_id, "message.created", {"message": new_msg})
         self.db.update_task(task_id, status="running", error=None)
@@ -1610,6 +1818,12 @@ class Runtime:
         if not (meta.get("queued") or meta.get("steer")):
             return {"ok": False, "error": "message is not queued"}
         self.db.delete_message(task_id, seq)
+        for att in meta.get("attachments") or []:
+            if isinstance(att, dict) and att.get("id"):
+                try:
+                    self.delete_attachment(task_id, str(att["id"]))
+                except ValueError:
+                    pass
         self.emit(task_id, "message.deleted", {"seq": seq})
         return {"ok": True}
 

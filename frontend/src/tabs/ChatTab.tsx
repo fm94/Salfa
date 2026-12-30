@@ -6,7 +6,8 @@ import { api } from '../lib/api';
 import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
 import { statusLetter } from '../components/DiffView';
 import { useLiveStore, useStore, type DetailState } from '../lib/store';
-import type { Approval, Message, Question, Task, ToolCall } from '../lib/types';
+import type { Approval, Attachment, Message, Question, Task, ToolCall } from '../lib/types';
+import { GeneratedImages, UserAttachments } from '../components/AttachmentView';
 import { ApprovalCard } from './chat/ApprovalCard';
 import { Composer } from './chat/Composer';
 import { Markdown } from './chat/Markdown';
@@ -147,12 +148,32 @@ function FinishMessage({ text, startAt, onDone }: { text: string; startAt: numbe
 
 function cleanUserContent(content: string): string {
   // strip the machine blocks Salfa appends to stored user messages (kept at the tail for cache safety)
-  return (content || '').split(/\n\n<(referenced-context|workflow-status)>/)[0].trim();
+  const raw = content || '';
+  const idx = raw.search(/\n\n<(referenced-context|workflow-status|attachments)>|^<attachments>/);
+  return (idx >= 0 ? raw.slice(0, idx) : raw).trim();
+}
+
+function stripEmbeddedImages(content: string, images: Attachment[]): string {
+  // Images are rendered inline below the message; drop the MEDIA: / local-markdown tokens
+  // the model wrote for them so they are not shown twice (or as broken links).
+  let text = content || '';
+  for (const img of images) {
+    const path = img.source_path;
+    if (!path) continue;
+    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`\\n?\\s*MEDIA:\\s*${escaped}\\s*`, 'gi'), '\n');
+    text = text.replace(new RegExp(`!\\[[^\\]]*\\]\\(${escaped}(?:\\s+"[^"]*")?\\)`, 'g'), '');
+  }
+  text = text.replace(/^[ \t]*MEDIA:[ \t]*\S+\.(?:png|jpe?g|gif|webp|bmp)[ \t]*$/gim, '');
+  // Local markdown image links rendered inline by us (remote http/data URLs stay as markdown).
+  text = text.replace(/!\[([^\]]*)\]\((?!https?:|data:|blob:)[^)\s]+(?:\s+"[^"]*")?\)/g, '$1');
+  return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function UserMessage({ msg }: { msg: Message }) {
   const steer = !!(msg.meta && msg.meta.steer);
   const refs: { path: string; symbol?: string | null; missing?: boolean }[] = Array.isArray(msg.meta?.refs) ? msg.meta!.refs : [];
+  const attachments: Attachment[] = Array.isArray(msg.meta?.attachments) ? msg.meta!.attachments : [];
   const text = cleanUserContent(msg.content);
   return (
     <div className="msg msg--user" data-testid="msg-user">
@@ -168,6 +189,7 @@ function UserMessage({ msg }: { msg: Message }) {
               ))}
             </div>
           )}
+          <UserAttachments attachments={attachments} />
         </div>
         <div className="msg__meta">
           {steer && <span className="badge badge--violet">steered</span>}
@@ -298,7 +320,10 @@ function TurnThinking({ rounds, answerSeq, showTools, active }: { rounds: TurnSt
                   {u ? <span>↑ {fmtTokens(u.input_tokens)} ↓ {fmtTokens(u.output_tokens)}{u.latency_ms ? ` · ${(u.latency_ms / 1000).toFixed(1)}s` : ''}</span> : null}
                 </div>
                 {step.reasoning ? <div className="turnstep__reasoning" data-testid="turnstep-reasoning">{step.reasoning}</div> : null}
-                {!isAnswer && step.content ? <div className="turnstep__text"><Markdown text={step.content} /></div> : null}
+                {!isAnswer && step.content ? <div className="turnstep__text"><Markdown text={stripEmbeddedImages(step.content, Array.isArray(step.msg.meta?.images) ? step.msg.meta!.images : [])} /></div> : null}
+                {!isAnswer && Array.isArray(step.msg.meta?.images) && step.msg.meta!.images.length > 0 ? (
+                  <GeneratedImages images={step.msg.meta!.images} testId="step-generated-image" />
+                ) : null}
                 {!isAnswer && showTools && step.calls.length > 0 && (
                   <div className="turnstep__tools">
                     {step.calls.map((c) => (
@@ -322,6 +347,7 @@ function TurnThinking({ rounds, answerSeq, showTools, active }: { rounds: TurnSt
 /** The final (tool-free) answer of a turn — clean markdown, no per-step thinking boxes. */
 function AnswerMessage({ step, revealRef }: { step: TurnStep; revealRef: { current: { streamId: string; revealed: number } | null } }) {
   const m = step.msg;
+  const images: Attachment[] = Array.isArray(m.meta?.images) ? m.meta!.images : [];
   return (
     <div className="msg msg--assistant" data-testid="msg-assistant">
       <div className="msg__orb"><AssistantOrb /></div>
@@ -330,13 +356,14 @@ function AnswerMessage({ step, revealRef }: { step: TurnStep; revealRef: { curre
           const rev = revealRef.current;
           const sid = m.meta?.stream_id ? String(m.meta.stream_id) : '';
           const startAt = rev && sid && rev.streamId === sid ? rev.revealed : step.content.length;
-          if (startAt < step.content.length) {
+          if (startAt < step.content.length && images.length === 0) {
             return <FinishMessage text={step.content} startAt={startAt} onDone={() => { if (revealRef.current?.streamId === sid) revealRef.current = null; }} />;
           }
-          return <Markdown text={step.content} />;
+          return <Markdown text={stripEmbeddedImages(step.content, images)} />;
         })() : (
-          <div className="muted" style={{ fontSize: 12.5 }}>{step.interrupted ? '(interrupted)' : '(empty response)'}</div>
+          !images.length && <div className="muted" style={{ fontSize: 12.5 }}>{step.interrupted ? '(interrupted)' : '(empty response)'}</div>
         )}
+        <GeneratedImages images={images} />
         {step.interrupted && <span className="badge badge--amber">interrupted</span>}
         <AssistantMeta msg={m} />
       </div>
@@ -408,7 +435,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
     flushTurn();
     if (task.status === 'error' && task.error && dismissedError !== task.error) out.push({ kind: 'error', message: task.error });
     const hasChanges = !!detail.changes && detail.changes.files.length > 0;
-    if (hasChanges && lastAssistantFinal && !liveActive && !running) out.push({ kind: 'changes' });
+    if (hasChanges && lastAssistantFinal && !liveActive && !running && task.kind !== 'chat') out.push({ kind: 'changes' });
 
     return {
       items: out,
@@ -459,6 +486,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   };
 
   const empty = items.length === 0 && !running;
+  const complexChat = task.kind === 'chat';
 
   return (
     <div className="chat">
@@ -473,10 +501,12 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
           {empty && (
             <div className="chat-empty">
               <AssistantOrb />
-              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : 'Ready when you are'}</div>
+              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : complexChat ? 'Complex chat — tools, without a task plan' : 'Ready when you are'}</div>
               <div className="chat-empty__sub">
                 {task.kind === 'quick' ? (
                   <>No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.</>
+                ) : complexChat ? (
+                  <>You are in <span className="mono">{task.workdir}</span>. This chat uses the tools selected in Settings → Chats (files, shell, web, memory…), but has no task workflow plan or review gate — pick or change tools there, then start a new chat or reload context.</>
                 ) : (
                   <>You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.</>
                 )}
@@ -486,7 +516,14 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                   <>
                     <span><Check size={12} /> Fast answers without loading a repository</span>
                     <span><Check size={12} /> Web search &amp; page reading when you need current info</span>
-                    <span><Check size={12} /> Keep everything else in regular tasks</span>
+                    <span><Check size={12} /> Attach images or files with the clip (or paste/drop them)</span>
+                  </>
+                ) : complexChat ? (
+                  <>
+                    <span><Check size={12} /> Choose the available tools in Settings → Chats</span>
+                    <span><Check size={12} /> Type <span className="kbd">@</span> to reference files or functions like @src/app.ts#main</span>
+                    <span><Check size={12} /> Attach images/files; screenshots from tools appear inline</span>
+                    <span><Check size={12} /> No workflow plan or PR tracking — use a task for that</span>
                   </>
                 ) : (
                   <>

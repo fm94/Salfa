@@ -80,6 +80,26 @@ function buildApi(getTarget: () => ApiTarget) {
     return data as T;
   }
 
+  async function requestBlob(path: string): Promise<Blob> {
+    const target = getTarget();
+    let resp: Response;
+    try {
+      resp = await fetch(target.baseUrl + path, { headers: { 'x-salfa-token': target.token } });
+    } catch {
+      throw new ApiError(0, 'Cannot reach the Salfa backend. Is `salfa serve` running?');
+    }
+    if (!resp.ok) {
+      const text = await resp.text();
+      let detail = text;
+      try {
+        const data = JSON.parse(text);
+        detail = typeof data?.detail === 'string' ? data.detail : text;
+      } catch { /* keep text */ }
+      throw new ApiError(resp.status, detail || `Request failed (${resp.status})`);
+    }
+    return resp.blob();
+  }
+
   const get = <T,>(path: string) => request<T>('GET', path);
   const post = <T,>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
   const put = <T,>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {});
@@ -155,7 +175,10 @@ function buildApi(getTarget: () => ApiTarget) {
     post<{ task: Task }>(`/api/tasks/${id}/model`, { provider_id, model, ...(reasoning_effort !== undefined ? { reasoning_effort } : {}) }),
   deleteTask: (id: string) => del<{ ok: boolean }>(`/api/tasks/${id}`),
   messages: (id: string, afterSeq = 0) => get<{ messages: import('./types').Message[]; stream: TaskDetail['stream'] }>(`/api/tasks/${id}/messages${qs({ after_seq: afterSeq })}`),
-  sendMessage: (id: string, text: string, mode?: 'queue' | 'steer') => post<{ seq: number; mode: string }>(`/api/tasks/${id}/messages`, { text, ...(mode ? { mode } : {}) }),
+  sendMessage: (id: string, text: string, mode?: 'queue' | 'steer', attachmentIds?: string[]) => post<{ seq: number; mode: string }>(`/api/tasks/${id}/messages`, { text, ...(mode ? { mode } : {}), ...(attachmentIds && attachmentIds.length ? { attachment_ids: attachmentIds } : {}) }),
+  uploadAttachment: (id: string, body: { name: string; mime?: string; data: string }) => post<{ attachment: import('./types').Attachment }>(`/api/tasks/${id}/attachments`, body),
+  deleteAttachment: (id: string, attachmentId: string) => del<{ ok: boolean }>(`/api/tasks/${id}/attachments/${encodeURIComponent(attachmentId)}`),
+  attachmentBlob: (attachmentId: string) => requestBlob(`/api/attachments/${encodeURIComponent(attachmentId)}`),
   stopTask: (id: string) => post<{ ok: boolean; status: string }>(`/api/tasks/${id}/stop`),
   resumeTask: (id: string) => post<{ ok: boolean; error?: string }>(`/api/tasks/${id}/resume`),
   compactTask: (id: string) => post<Record<string, unknown>>(`/api/tasks/${id}/compact`),

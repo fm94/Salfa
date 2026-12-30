@@ -18,7 +18,7 @@
 └── docs/             README.md, RELEASING.md, user/, architecture/
 ```
 
-Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,events,approval,auxiliary,agents,workflow,branches,client_servers,changes,review,update,presets,web,web_worker,util}.py`,
+Backend package layout: `salfa/{cli,cli_boot,config,paths,db,runtime,attachments,tool_sets,events,approval,auxiliary,agents,workflow,branches,client_servers,changes,review,update,presets,web,web_worker,util}.py`,
 `salfa/agent/{prompt,context,compact,learning,refs,think}.py`,
 `salfa/providers/{base,openai_compat,anthropic,copilot,mock,registry}.py`,
 `salfa/tools/{schemas,executor,custom}.py`, `salfa/server/{app,api}.py`,
@@ -36,7 +36,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 244 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 281 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -57,7 +57,8 @@ env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # 
 Tests cover: config/settings & secrets, db, memory store (budgets/history), skills store,
 diffutil, changes (accept/reject), review, providers (httpx `MockTransport`, error
 classification, effort mapping, SSE parsing), agent loop (steering, queue, approvals,
-questions, stop/resume, retries, compaction, `@refs`, workflows, quick chats, context toggles,
+questions, stop/resume, retries, compaction, `@refs`, workflows, quick chats, complex chats &
+configured tools, attachments/multimodal wire parts, inline generated images, context toggles,
 streaming/think splitter), API endpoints (FastAPI `TestClient`/httpx ASGI), MCP manager
 (fake stdio/http server objects), update (scratch git repos), workspace tools (list/read/
 write/search/symbols), learning (reflection parsing, apply/undo), cost (gateway `usage.cost`
@@ -86,7 +87,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 39 specs, ~1.5 min (serial, 1 worker)
+npx playwright test                  # 46 specs, ~1.8 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -98,7 +99,8 @@ run). `start-server.sh`:
 1. recreates `e2e/.home` (`SALFA_HOME`) with a `config.yaml` holding the **mock** provider and
    model, and `e2e/.repo` — a git fixture (branch `main` with commit “Initial commit” +
    “Add subtract helper”, branch `feature/calc` with `mul`, a stash, `.gitignore`).
-2. starts `SALFA_HOME=e2e/.home backend/.venv/bin/python -m salfa serve --port 8792
+2. `unset PYTHONPATH` (so an inherited Hermes/other venv on `PYTHONPATH` cannot shadow the
+   project's dependencies), then starts `SALFA_HOME=e2e/.home backend/.venv/bin/python -m salfa serve --port 8792
    --no-open --home e2e/.home --log-level warning` (`exec`'d as the Playwright `webServer`
    command; its output is captured by Playwright, and `SALFA_NO_OPEN=1` prevents a browser
    window).

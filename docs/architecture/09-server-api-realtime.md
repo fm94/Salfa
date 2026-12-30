@@ -33,7 +33,7 @@ flowchart LR
 2. builds `SettingsManager(paths)` and `load()`s `config.yaml` + `.env`; secrets from `.env`
    are resolved on demand and are **not** copied into `os.environ`; obtains the token
    (`settings.token()` — reads `<home>/token` or creates a random 32-byte URL-safe token with
-   mode `0600`);
+   mode `0600`); `Paths.ensure()` also creates `attachments/` (mode `0700` on POSIX);
 3. opens `Database(paths.db)` (creates/migrates tables, mode `0600`);
 4. builds `Runtime(paths, sm, db, server_url, token)`:
    - constructs stores: `AgentStore`, `MemoryStore` (with limits from settings), `SkillStore`,
@@ -136,16 +136,19 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | Method & path | Body → Response |
 | --- | --- |
 | `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
-| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?}` → `{task}`; quick chats skip workdir checks; non-quick tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
+| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick"|"chat", extra_dirs?}` → `{task}`; quick chats skip workdir checks; **complex chats (`kind:"chat"`)** require a workdir like tasks, allow `extra_dirs`, have `baseline = None` (no change tracking), and use `settings.chat.tools` / no workflow tools; non-quick tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
 | `POST /api/tasks/{tid}/prs` · `DELETE /api/tasks/{tid}/prs/{pr_id}` | add `{root, url, title?}` / remove a PR link (validated http/https URL, known workspace root); returns `{task}` |
-| `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); 4 s cache, `refresh=1` bypasses |
+| `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); regular tasks **and complex chats**; 4 s cache, `refresh=1` bypasses |
 | `GET /api/stats?days=` | usage/task/learning statistics; `days` ∈ `7|30|90|365|0` (0 = all time; invalid → 400) |
 | `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
 | `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, extra_dirs?, lifecycle?}` → `{task}` (`extra_dirs` rebuilds the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode`/`lifecycle` are plain updates — no epoch bump) |
 | `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
 | `DELETE /api/tasks/{tid}` | → `{ok}`; stops the worker, deletes rows, emits `task.deleted` |
 | `GET /api/tasks/{tid}/messages?after_seq=` | → `{messages, stream}` |
-| `POST /api/tasks/{tid}/messages` | `{text, mode?}` → `{ok, message?, queued?, steered?}`; expands refs & workflow status; idle → starts the worker |
+| `POST /api/tasks/{tid}/messages` | `{text, mode?, attachment_ids?}` → `{seq, mode}` (`sent` / `queue` / `steer`); validates + binds attachments, appends `<attachments>` block, expands refs (task/chat) & workflow status (task only); idle → starts the worker |
+| `POST /api/tasks/{tid}/attachments` | `{name, mime?, data}` (raw base64 or `data:` URL; ≤ 25 MB) → `{attachment: {id, name, mime, size, kind, source, created_at}}`; image bytes are sniffed; text/PDF/Office files get extracted `text_content`; blob stored under `<home>/attachments/<tid>/<id>.<ext>` (0600) |
+| `DELETE /api/tasks/{tid}/attachments/{aid}` | remove an uploaded (not yet sent) attachment → `{ok}`; deletes row + file |
+| `GET /api/attachments/{aid}?download=` | authenticated blob download/inline response (`FileResponse`, `Cache-Control: private, max-age=3600`, `Content-Disposition` inline by default, attachment with `download=1`) |
 | `POST /api/tasks/{tid}/stop` | → `{ok, status}` |
 | `POST /api/tasks/{tid}/resume` | → `{ok, error?}` |
 | `POST /api/tasks/{tid}/compact` | → `{compacted, removed?, kept?, reason?…}` |
