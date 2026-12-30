@@ -742,12 +742,16 @@
   display: flex; flex-direction: column; align-items: center; padding-top: 8px;
 }
 .terminal-rail__btn {
-  display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%;
-  padding: 8px 0 10px; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
-  writing-mode: vertical-rl; text-orientation: mixed; transition: color var(--t-fast), background var(--t-fast);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; flex: 1; padding: 10px 0; color: var(--text-3); font-size: 11px; font-weight: 600;
+  letter-spacing: 0.08em; transition: color var(--t-fast), background var(--t-fast);
 }
 .terminal-rail__btn:hover { color: var(--text); background: var(--panel-2); }
-.terminal-rail__btn svg { flex: none; }
+.terminal-rail__btn svg { flex: none; display: block; }
+.terminal-rail__btn span {
+  display: block; writing-mode: vertical-rl; text-orientation: mixed; line-height: 1;
+  letter-spacing: 0.08em;
+}
 
 .terminal-pane {
   flex: none; width: 390px; max-width: 42vw; min-width: 280px; display: flex; flex-direction: column;

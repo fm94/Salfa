@@ -30,7 +30,12 @@ executed** and **Timeline** — with the same progress summary available in the 
   planned from the beginning and what changed along the way. Its tab shows the event count.
 
 The tab is read-only: the plan is the agent's record of intent and progress. It updates live
-while the task runs and survives reloads and restarts (it is stored on the task).
+while the task runs and survives reloads and restarts (it is stored on the task). The agent is
+instructed to make `workflow_plan` its **very first tool call** on every regular task — even a
+small single-file script — so the Workflow tab fills in immediately. If a task was started
+before that rule (or the model ignored it), the empty tab explains this and offers **Ask agent
+to create plan**, which sends one short turn asking the agent to call `workflow_plan`; the
+diagram appears as soon as the tool call lands.
 
 ## How the agent plans and updates
 

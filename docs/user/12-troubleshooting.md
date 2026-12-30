@@ -162,11 +162,17 @@ database, config, frontend build, token and reports readable answers.
   idle with a summary of what is done and what is left. Send “continue” to keep going, split
   the work into smaller requests, raise the limit, or let the agent plan with the
   [Workflow](06-workflows.md) tab to keep it focused.
+- **The Workflow tab stays on “Waiting for the agent to plan this task”** — the agent did not
+  call `workflow_plan` (older prompt epochs allowed skipping the plan for simple-looking
+  tasks). Click **Ask agent to create plan** in the empty Workflow tab, or press *Reload
+  context* to rebuild the task's prompt epoch with the current mandatory plan-first
+  instructions. New tasks call `workflow_plan` before any other tool.
 - **The agent keeps ending right after editing without running tests** — the verify nudge
   (`agent.verify_nudge`, on by default) usually catches this; if the model still skips tests,
   mention the exact test command in your request. Verification detection covers pytest,
-  python -m unittest/compileall, npm/pnpm/yarn test|build|lint, cargo, go, make, tsc, eslint,
-  ruff, mypy and similar.
+  python -m unittest/compileall/py_compile, node --check, npm/pnpm/yarn test|build|lint, cargo,
+  go, make, tsc, eslint, ruff, mypy and similar, plus ad-hoc interpreter checks that run or
+  import the edited file (`python3 tictactoe.py`, `python3 - <<'EOF' … import tictactoe …`).
 - **A new task keeps its message as title (e.g. “Refactor the billing module to u…”)** — that
   is the fallback used when the title model returned no text (no aux model, provider error,
   or a reasoning reply that ran out of tokens twice). Check the `title` capture in the Debug

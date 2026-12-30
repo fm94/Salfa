@@ -168,10 +168,13 @@ Key points:
 - **Verify nudge** (`agent.verify_nudge`, default `true`): a small in-memory ledger records
   successful `write_file`/`edit_file` calls that touch non-documentation paths
   (`_edited_paths`, `_last_edit_step`) and successful verification-looking shell commands
-  (`_verify_ok_step`; `_looks_like_verify_command` matches pytest, `python -m unittest/compileall`,
-  npm/pnpm/yarn test|build|lint, cargo/go/make/mvn/gradle/dotnet, jest/vitest/mocha, tsc,
-  eslint/ruff/flake8/mypy/pyright, shellcheck, golangci-lint, rspec, phpunit). If the model ends
-  its turn after an edit without a passing verification run, `_maybe_verify_nudge` appends one
+  (`_verify_ok_step`; `_looks_like_verify_command` matches pytest, `python -m unittest/compileall/py_compile`,
+  `node --check`, npm/pnpm/yarn test|build|lint, cargo/go/make/mvn/gradle/dotnet,
+  jest/vitest/mocha, tsc, eslint/ruff/flake8/mypy/pyright, shellcheck, golangci-lint, rspec,
+  phpunit — **and ad-hoc checks**: an interpreter invocation (`python3 - <<'EOF'`, `python3
+  app.py`, `node -e …`, `bash …`) whose command mentions an edited file or module stem, such
+  as the inline property tests agents write for a single-file script). If the model ends its
+  turn after an edit without a passing verification run, `_maybe_verify_nudge` appends one
   synthetic user message (`meta: {kind: "nudge", nudge: "verify"}`) and the loop runs again.
   `.md`/`.txt`/`.rst`/`.csv`/`.adoc` edits are ignored; at most one nudge per turn; disabled
   (`verify_nudge: false`) in the backend test fixtures and the e2e server config so scripted

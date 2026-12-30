@@ -867,6 +867,8 @@ test('workflow tab: agent plans the task, steps turn green, added steps and full
   await expect(wf).toBeVisible();
   await expect(wf).toHaveAttribute('data-has-plan', '0');
   await expect(wf).toContainText('Waiting for the agent to plan this task');
+  await expect(page.getByTestId('wf-ask-plan')).toBeVisible();
+  await expect(page.getByTestId('wf-empty-help')).toContainText('workflow_plan');
   await expect(page.locator('[data-testid="wf-stage"]')).toHaveCount(0); // old palette is gone
 
   // the agent creates the plan when the task starts

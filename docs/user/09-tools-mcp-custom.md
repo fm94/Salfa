@@ -56,6 +56,9 @@ The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORK
   capped at 50 calls per turn.
 - **Verify nudge** — after editing code, if the model ends its turn without a passing
   test/lint/build command it gets one reminder to verify (`agent.verify_nudge`, default on).
+  Ad-hoc test commands that run or import the edited file (an inline `python3` property test,
+  `python3 script.py`, `node --check app.js`) count as verification too, so agents that write
+  throwaway checks for a single-file deliverable are not nudged unnecessarily.
 
 > **Per-mode tool sets.** Quick chats get **only the web tools** (`web_search` /
 > `web_extract`, while **Web access** is enabled): no shell, file tools, memory, skills or

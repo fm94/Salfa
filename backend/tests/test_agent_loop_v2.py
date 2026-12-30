@@ -213,6 +213,44 @@ async def test_verify_nudge_ignores_documentation_only_edits(home: Path, repo: P
     assert not any((m["meta"] or {}).get("nudge") == "verify" for m in msgs)
 
 
+def test_verify_command_detection_covers_ad_hoc_python_checks():
+    from salfa.runtime import _looks_like_verify_command
+
+    # named runners / compilers
+    assert _looks_like_verify_command("python3 -m py_compile tictactoe.py")
+    assert _looks_like_verify_command("node --check app.js")
+    assert _looks_like_verify_command("pytest -q")
+    # ad-hoc verification of the edited module (inline heredoc, direct run, -c probe)
+    cmd_heredoc = "python3 - <<'EOF'\nimport tictactoe as t\nassert t.winner(['X'] * 3) == 'X'\nEOF"
+    assert _looks_like_verify_command(cmd_heredoc, {"tictactoe.py"})
+    assert _looks_like_verify_command("printf '1\\n5\\n' | python3 tictactoe.py", {"tictactoe.py"})
+    assert _looks_like_verify_command('node -e "require(\'./app.js\')"', {"src/app.js"})
+    # unrelated inspection / unrelated scripts are still not verification
+    assert not _looks_like_verify_command("ls -la tictactoe.py", {"tictactoe.py"})
+    assert not _looks_like_verify_command("cat tictactoe.py", {"tictactoe.py"})
+    assert not _looks_like_verify_command("python3 - <<'EOF'\nprint('hello')\nEOF", {"tictactoe.py"})
+    assert not _looks_like_verify_command("rg minimax tictactoe.py", {"tictactoe.py"})
+
+
+async def test_verify_nudge_skipped_after_ad_hoc_python_check(home: Path, repo: Path):
+    rt = mock_runtime(home, agent={"verify_nudge": True})
+    task = rt.create_task(workdir=str(repo))
+    sess = rt.session(task["id"])
+    sess._begin_turn()
+    sess.steps_since_turn = 1
+    sess._verification_ledger("edit_file", {"path": "tictactoe.py"}, True, {"path": "tictactoe.py"})
+    assert sess._last_edit_step == 1
+    sess.steps_since_turn = 2
+    sess._verification_ledger(
+        "shell",
+        {"command": "python3 - <<'EOF'\nimport tictactoe as t\nassert t.winner(['X', 'X', 'X', ' ', ' ', ' ', ' ', ' ', ' ']) == 'X'\nEOF"},
+        True,
+        {"exit_code": 0},
+    )
+    assert sess._verify_ok_step > sess._last_edit_step
+    assert not sess._maybe_verify_nudge(task["id"], {"role": "assistant", "content": "Done"})
+
+
 # --------------------------------------------------------------------------- tool-call repair
 
 async def test_tool_call_alias_and_argument_repair_through_the_runtime(home: Path, repo: Path):

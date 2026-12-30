@@ -36,7 +36,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 287 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 289 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -268,6 +268,18 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
 - **Image preview blob lifecycle**: `FilesTab` fetches `/file-raw` via `api.fileBlob` and
   revokes the object URL in the effect cleanup; e2e writes a 1×1 PNG into the fixture repo
   and removes it in `finally` so untracked files never leak into changes-tab specs.
+- **Verify nudge false positives**: the ledger must accept ad-hoc verification commands, not
+  only named runners — a real task's post-edit `python3 - <<'EOF' … import tictactoe …`
+  property test was not matched by `VERIFY_CMD_RE`, so the verify nudge fired after an
+  already-verified "Done" and cost four extra model calls. `_looks_like_verify_command(cmd,
+  edited_paths)` now also accepts interpreter invocations that mention an edited file/module
+  stem (`python3 script.py`, inline heredocs, `node -e …`) and recognises `py_compile` /
+  `node --check`; tests in `test_agent_loop_v2.py` cover both accepted and rejected commands.
+- **Workflow tab empty on a real task**: the prompt already had workflow rules but the model
+  skipped `workflow_plan` on a "simple" task (all tool calls were shell/write_file/edit_file).
+  The execution-plan section is now the final system-prompt section with a REQUIRED FIRST
+  ACTION rule (plus stronger `workflow_plan` tool description) and the empty Workflow tab
+  offers **Ask agent to create plan** (`wf-ask-plan`) to backfill a plan in one short turn.
 - **Workflow sub-tabs in e2e**: content is conditionally mounted, so `wf-breakdown-panel` and
   `wf-timeline-panel` assert `toHaveCount(0)` on the default plan tab, then click
   `wf-tab-compare` / `wf-tab-timeline`; returning to the workflow task tab remounts

@@ -140,7 +140,9 @@ is unaffected. The chat UI renders the expanded `<workflow-status>` only where i
 ## 4. GUI rendering (`WorkflowTab.tsx`)
 
 - **No plan**: friendly waiting state (`data-has-plan="0"`) explaining the agent will plan
-  when the task starts.
+  when the task starts, plus a short help note and **Ask agent to create plan**
+  (`wf-ask-plan`) button that sends a message asking the agent to call `workflow_plan` (for a
+  task that finished without a plan); disabled while the task is busy.
 - **Plan present** (`data-has-plan="1"`, `data-completed` when `completed_at`): three
   sub-tabs under the task's Workflow tab (`wf-tabs`, `role="tablist"`):
   - **Execution plan** (`wf-tab-plan`, default): header (goal, created/updated timestamps,

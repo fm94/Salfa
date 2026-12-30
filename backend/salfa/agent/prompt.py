@@ -284,8 +284,9 @@ def build_system_prompt(
         sections.append("## Operating rules\n" + "\n".join(rule_lines))
 
     # Cache-friendly order (Hermes / OpenCode): stable identity + rules first, then project
-    # context (standards, memory, skills, workflow, custom), and the volatile tail (host,
-    # working directory, date, git branch) last. Within one prompt epoch bytes are frozen.
+    # context (standards, memory, skills, custom), the volatile tail (host, working directory,
+    # date, git branch), and finally the task-only execution-plan rule so the model reads the
+    # mandatory workflow_plan instruction last. Within one prompt epoch bytes are frozen.
     if ctx.standards and settings.standards.enabled and not chat:
         sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
 
@@ -294,9 +295,6 @@ def build_system_prompt(
 
     if ctx.skills and settings.skills.enabled:
         sections.append("# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index))
-
-    if workflow_text.strip():
-        sections.append("# Execution plan (Workflow tab)\n" + workflow_text.strip())
 
     if ctx.custom_instructions.strip():
         sections.append("# Custom instructions\n" + ctx.custom_instructions.strip())
@@ -325,6 +323,9 @@ def build_system_prompt(
                 note = f" — {w['description']}" if w.get("description") else ""
                 loc_lines.append(f"  - {w.get('name')}: {w.get('path')}{note}")
         sections.append("## Location\n" + "\n".join(f"- {line}" if not line.startswith("  ") else line for line in loc_lines))
+
+    if workflow_text.strip():
+        sections.append("# Execution plan (Workflow tab)\n" + workflow_text.strip())
 
     return "\n\n".join(sections).strip() + "\n"
 

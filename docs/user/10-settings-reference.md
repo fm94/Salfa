@@ -101,7 +101,8 @@ reference.
 
 Config-file-only keys (no GUI field yet, edit `config.yaml` and restart):
 `agent.verify_nudge` (default `true`) — after editing code, a turn that ends without a passing
-test/lint/build run gets one reminder to verify before finishing. See
+test/lint/build run gets one reminder to verify before finishing (ad-hoc interpreter runs of
+the edited file also count). See
 [architecture 02](../architecture/02-agent-core.md) for the loop details and the other
 loop safeguards (parallel reads, repeated-call guardrail, truncated/empty-reply
 continuations, graceful step-budget wrap-up).

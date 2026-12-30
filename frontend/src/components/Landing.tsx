@@ -20,7 +20,7 @@ export function Landing({ onNewTask }: { onNewTask: () => void }) {
           <Button variant="primary" size="lg" icon={Plus} onClick={onNewTask} data-testid="landing-new-task">New task</Button>
         </div>
         <div className="landing__points">
-          <span><Zap size={13} /> 99%+ prompt-cache hit rate</span>
+          <span><Zap size={13} /> Frozen prompt epochs for high prompt-cache reuse</span>
           <span><FolderTree size={13} /> Code preview + per-hunk review</span>
           <span><GitCompareArrows size={13} /> Branch, stash &amp; history diffing</span>
           <span><ShieldCheck size={13} /> Manual, auto or YOLO approvals</span>

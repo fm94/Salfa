@@ -196,10 +196,11 @@ WORKFLOW_TOOLS: list[dict[str, Any]] = [
     _fn(
         "workflow_plan",
         (
-            "Create the task's initial execution plan, shown to the user as a live diagram in the Workflow tab. "
-            "Call this once at the very start of a task that needs more than a one-line answer — before editing files "
-            "or running commands — with a short goal and an ordered list of clear, verifiable steps (typically 2-8). "
-            "Planned steps are labeled 'planned'; use workflow_update to track progress and add steps discovered later."
+            "REQUIRED first tool call for every regular task — call it before any shell, read_file, write_file or edit_file call, "
+            "even for small single-file scripts or games. Create the task's initial execution plan, shown to the user as a live "
+            "diagram in the Workflow tab. Pass a short goal and an ordered list of clear, verifiable steps (typically 2-8). "
+            "The Workflow tab stays empty until this is called. Planned steps are labeled 'planned'; use workflow_update to track "
+            "progress and add steps discovered later."
         ),
         {
             "goal": {"type": "string", "description": "Short one-line goal of the task."},

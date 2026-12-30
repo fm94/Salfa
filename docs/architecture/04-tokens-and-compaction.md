@@ -40,13 +40,24 @@ Every provider client normalises usage from its wire format into one dict
    `usage.cost_usd ?? ...` — see `resolve_cost` above; `compute_cost(model, usage)` itself stays a
    pure pricing function.
 
-The GUI status bar computes from `task.last_usage`/totals: cache hit rate =
-`cached_tokens / input_tokens`, **cache state** (`cache_state` segment: `hot` when the last
-call's `last_usage.cached_tokens > 0`, `cold` when 0, `unknown` before any call), tokens
-in/out, session cost (`task.cost_usd`, always rendered for tasks and quick chats; tooltip
-shows `last_usage.cost_source`), latency. Per-answer chat meta lines show model, tokens, cost
-and latency only (not cache %). `context_tokens` is also taken
-from the main call's `input_tokens` — the real size of the last prompt.
+The GUI status bar computes from `task.last_usage`/totals: **session cache hit rate** =
+`tokens_cached / tokens_in` (weighted average over all main calls), **last-turn rate** =
+`last_usage.cached_tokens / last_usage.input_tokens`, **cache state** (`cache_state` segment:
+`hot` when the last call's `last_usage.cached_tokens > 0`, `cold` when 0, `unknown` before any
+call), tokens in/out, session cost (`task.cost_usd`, always rendered for tasks and quick chats;
+tooltip shows `last_usage.cost_source`), latency. Per-answer chat meta lines show model,
+tokens, cost and latency only (not cache %). `context_tokens` is also taken from the main
+call's `input_tokens` — the real size of the last prompt.
+
+**Why the session rate is below the per-call rate:** prompt caching only reuses the prefix
+that was already sent. A call with context size `S_i` can cache at most `S_{i-1}` tokens (the
+previous prompt); the new assistant output + tool result appended since then is fresh uncached
+input, and the very first call is 0% cached. So for a conversation of growing calls the
+theoretical ceiling is `1 − S_final / Σ S_i`. Example from a real 18-call task: final context
+15,893, total input 195,817 → max 91.9%, observed 91.3% (last call 97.5%). Long conversations
+or many turns with small appended outputs push the average toward 97-99%; a short multi-step
+run cannot reach 98% even with perfect prefix caching. `usage_log` rows for title/compaction/
+reflection are separate aux calls and do not enter the task totals.
 
 ## 2. The context meter
 

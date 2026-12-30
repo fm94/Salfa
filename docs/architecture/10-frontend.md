@@ -62,7 +62,7 @@ frontend/src/
 │   ├── FilesTab.tsx      root switcher + tree that follows/highlights the active file, multi-tab strip (`file-tabs` / `file-tab` / `file-tab-close`, per-tab mode & draft), viewer (CodeView editable / diff / markdown preview), inline binary-image preview (`files__image` / `file-image-preview` / `file-image` via authenticated blob fetch `api.fileBlob` → object URL, click opens a new tab; PNG/JPEG/GIF/WebP/BMP/AVIF/SVG/ICO), unsaved badge, search panel
 │   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
 │   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
-│   ├── WorkflowTab.tsx   read-only live task plan with three sub-tabs (`wf-tabs` / `wf-tab-plan` **Execution plan** — goal, progress bar, step cards; `wf-tab-compare` **Planned vs executed** — planned/added breakdown; `wf-tab-timeline` **Timeline** — event history with count badge; only the selected tab's content is mounted) (`wf-*` test ids)
+│   ├── WorkflowTab.tsx   read-only live task plan with three sub-tabs (`wf-tabs` / `wf-tab-plan` **Execution plan** — goal, progress bar, step cards; `wf-tab-compare` **Planned vs executed** — planned/added breakdown; `wf-tab-timeline` **Timeline** — event history with count badge; only the selected tab's content is mounted); empty state has help copy + **Ask agent to create plan** (`wf-ask-plan`, sends a message asking for `workflow_plan` when the agent skipped it) (`wf-*` test ids)
 │   └── DebugTab.tsx      captured model calls: list (purpose/status/attempt/sizes) + detail views Request / Response / Stream events, Copy view, Clear, disabled banner
 ├── pages/
 │   ├── Pages.tsx         page switch
@@ -458,7 +458,7 @@ on the backend).
 
 See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Reads-only from
 `task.workflow` (no API calls); the live plan comes from `task.updated` / `workflow.updated`.
-Empty state when `task.workflow` is null; otherwise three sub-tabs (`wf-tabs`:
+Empty state when `task.workflow` is null (waiting copy + `wf-ask-plan` button); otherwise three sub-tabs (`wf-tabs`:
 `wf-tab-plan` default **Execution plan** with goal/progress/diagram, `wf-tab-compare`
 **Planned vs executed** with `PlanBreakdown`, `wf-tab-timeline` **Timeline** with history and
 count badge). Only the selected sub-tab's content is in the DOM (`data-testid="wf-tab-panel"`

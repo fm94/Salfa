@@ -83,6 +83,10 @@ async def test_workflow_tools_lifecycle_via_mock_and_api(home: Path, repo: Path)
     assert task["workflow"] is None
     assert "workflow_plan" in task["system_prompt"]
     assert "Execution plan (Workflow tab)" in task["system_prompt"]
+    # the mandatory planning rule is the final system-prompt section (model attention is strongest there)
+    sp = task["system_prompt"]
+    assert sp.index("Execution plan (Workflow tab)") > sp.index("Location")
+    assert "REQUIRED FIRST ACTION" in sp and "no exception for tasks that look simple" in sp
     # tools metadata exposes the new workflow tools, not the old one
     async with make_client(rt) as c:
         r = await c.get("/api/meta", headers=H)

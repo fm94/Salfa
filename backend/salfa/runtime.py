@@ -126,7 +126,8 @@ VERIFY_NUDGE_TEXT = (
     "If verification is genuinely not possible here, say so explicitly instead of claiming the work is verified.]"
 )
 VERIFY_CMD_RE = re.compile(
-    r"(?i)(^|[\s;&|(])(pytest|py\.test|python\d?(\.\d+)?\s+-m\s+(pytest|unittest|compileall)|uv\s+run\s+pytest|"
+    r"(?i)(^|[\s;&|(])(pytest|py\.test|python\d?(\.\d+)?\s+-m\s+(pytest|unittest|compileall|py_compile)|uv\s+run\s+pytest|"
+    r"node\s+--check|"
     r"npm\s+(run\s+)?(test|build|lint|typecheck)|pnpm\s+(run\s+)?(test|build|lint|typecheck)|yarn\s+(run\s+)?(test|build|lint)|"
     r"bun\s+(test|run\s+build)|cargo\s+(test|build|check|clippy)|go\s+(test|build|vet)|make\b|mvn\b|gradle\b|"
     r"dotnet\s+(test|build)|jest\b|vitest\b|mocha\b|node\s+--test|tsc\b|eslint\b|ruff\b|flake8\b|mypy\b|pyright\b|"
@@ -141,11 +142,29 @@ def _is_doc_path(rel: str) -> bool:
     return Path(name).suffix.lower() in DOC_SUFFIXES or name in DOC_NAMES
 
 
-def _looks_like_verify_command(cmd: str) -> bool:
+def _looks_like_verify_command(cmd: str, edited_paths: set[str] | None = None) -> bool:
     if not cmd or not cmd.strip():
         return False
-    # stripping a pipe/filter tail usually means the exit code belongs to the filter, not the check
-    return bool(VERIFY_CMD_RE.search(cmd))
+    if VERIFY_CMD_RE.search(cmd):
+        return True
+    # Ad-hoc verification: agents often test a single-file deliverable with an inline script
+    # (`python3 - <<'EOF' … import tictactoe …` or `python3 app.py`) instead of a named test
+    # runner. Count an interpreter invocation that actually mentions an edited file/module as
+    # a verification run; plain inspection commands (ls/cat) still do not qualify.
+    if not edited_paths:
+        return False
+    low = cmd.lower()
+    names: set[str] = set()
+    for rel in edited_paths:
+        p = Path(rel)
+        name = p.name.lower()
+        if len(name) >= 2:
+            names.add(name)
+        if p.suffix.lower() in {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".go", ".php", ".sh"} and len(p.stem) >= 2:
+            names.add(p.stem.lower())
+    if not any(n in low for n in names):
+        return False
+    return bool(re.search(r"(?i)(^|[\s;&|(])(python[\d.]*|node|deno|bun|ruby|php|go|bash|sh)\b", cmd))
 
 
 class TaskSession:
@@ -333,7 +352,7 @@ class TaskSession:
                 self._last_edit_step = self.steps_since_turn
         elif name == "shell" and ok:
             cmd = str(args.get("command") or "")
-            if _looks_like_verify_command(cmd) and meta.get("exit_code") == 0:
+            if _looks_like_verify_command(cmd, self._edited_paths) and meta.get("exit_code") == 0:
                 self._verify_ok_step = self.steps_since_turn
 
     # ------------------------------------------------------------------

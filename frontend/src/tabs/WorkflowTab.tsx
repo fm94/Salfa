@@ -156,7 +156,10 @@ function PlanBreakdown({ plan, steps }: { plan: WorkflowPlan; steps: WorkflowSte
 
 export function WorkflowTab({ task }: { task: Task }) {
   const refreshDetail = useStore((s) => s.refreshDetail);
+  const sendMessage = useStore((s) => s.sendMessage);
   const [tab, setTab] = useState<'plan' | 'compare' | 'timeline'>('plan');
+  const [asking, setAsking] = useState(false);
+  const busy = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
   const plan = task.workflow || null;
   const steps = useMemo(
     () => (plan ? [...(plan.steps || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : []),
@@ -178,6 +181,10 @@ export function WorkflowTab({ task }: { task: Task }) {
             and is updated step by step: finished steps turn green, the current step pulses, and anything
             discovered along the way is added to the flow.
           </p>
+          <p className="wf-empty__text" data-testid="wf-empty-help">
+            No plan yet? If the agent skipped its first planning step, you can ask it to create the plan now —
+            it will run one short turn and the diagram appears as soon as it calls <code>workflow_plan</code>.
+          </p>
           <div className="wf-empty__hint">
             <span><Target size={13} /> Plan from your request</span>
             <ArrowRight size={12} />
@@ -185,7 +192,21 @@ export function WorkflowTab({ task }: { task: Task }) {
             <ArrowRight size={12} />
             <span><Activity size={13} /> Added steps &amp; full history at the end</span>
           </div>
-          <Button variant="ghost" size="xs" onClick={() => void refreshDetail(task.id)} data-testid="wf-refresh">Refresh</Button>
+          <div className="row row--wrap" style={{ gap: 8, justifyContent: 'center' }}>
+            <Button
+              variant="secondary" size="xs" icon={WorkflowIcon} disabled={busy || asking}
+              onClick={async () => {
+                setAsking(true);
+                try {
+                  await sendMessage(task.id, 'Create the execution plan for this task now with workflow_plan (short goal and 2-8 ordered, verifiable steps), then keep it updated with workflow_update as you work.');
+                } finally { setAsking(false); }
+              }}
+              data-testid="wf-ask-plan"
+            >
+              {asking ? 'Asking…' : busy ? 'Task is running…' : 'Ask agent to create plan'}
+            </Button>
+            <Button variant="ghost" size="xs" onClick={() => void refreshDetail(task.id)} data-testid="wf-refresh">Refresh</Button>
+          </div>
         </div>
       </div>
     );

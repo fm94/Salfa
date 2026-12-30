@@ -142,16 +142,17 @@ Every section is deterministic given its inputs. Order and gates:
 | 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` **and** not a complex chat |
 | 4 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
 | 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
-| 6 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats or complex chats); the live plan is NOT in the epoch |
 | 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
 | 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
 | 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo (complex chats instead show `Default working directory: <home> (no project workspace)`), and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `Path.home()` for chats, `socket.gethostname()` | `context.location` |
+| 10 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` (mandatory first action for regular tasks) | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats or complex chats); the live plan is NOT in the epoch |
 
-The order is fixed: identity → profile → rules → standards → memory → skills → workflow →
-custom instructions → environment → location. It is **cache-friendly**: stable identity and
-rules first, then project context, and the volatile tail (host name, working directory, date,
-git branch) last — the sections that can change between epochs sit at the end so a date
-rollover or workdir move only invalidates the smallest possible prefix. Within one prompt epoch
+The order is fixed: identity → profile → rules → standards → memory → skills → custom
+instructions → environment → location → execution plan. It is **cache-friendly**: stable
+identity and rules first, then project context, and the volatile tail (host name, working
+directory, date, git branch) at the end so a date rollover or workdir move only invalidates
+the smallest possible prefix; the execution-plan rule is deliberately the very last section so
+the model reads the mandatory `workflow_plan`-first instruction last. Within one prompt epoch
 the bytes are frozen at epoch build. The stronger cache invariants (unchanged prefix across
 requests, frozen tool list, tail-only appends on memory edits, manual reload bumps the epoch)
 are listed in §7.

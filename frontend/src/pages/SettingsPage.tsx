@@ -892,7 +892,7 @@ function AboutSection() {
       </SectionCard>
       <SectionCard title="What makes it fast" description="Design choices you can see in every task">
         <ul className="about-list">
-          <li><b>Frozen prompt epochs.</b> System prompt + tool schemas are built once and reused byte-for-byte. Memory, skills and AGENTS.md enter as a snapshot, so a 99% cache hit rate is the steady state.</li>
+          <li><b>Frozen prompt epochs.</b> System prompt + tool schemas are built once and reused byte-for-byte. Memory, skills and AGENTS.md enter as a snapshot, so the cache stays hot as the conversation grows (the latest calls typically reach 97-99%; the session average is lower on short multi-step runs because the first call is cold and each new tool result/output is uncached).</li>
           <li><b>Append-only history.</b> Steering messages and tool results are appended at the tail. Compaction is late and explicit — it starts a new epoch only when needed.</li>
           <li><b>Reasoning-aware DeepSeek support.</b> Thinking mode, <span className="mono">reasoning_content</span> echo on tool turns, cache hit/miss usage fields, effort control.</li>
           <li><b>Token-cheap tools.</b> Seven small function schemas; MCP servers and custom tools are reached through the <span className="mono">salfa</span> CLI bridge instead of bloating the prompt.</li>
