@@ -29,7 +29,11 @@ change cache with “no changes” (nothing changed between the two), and emits 
 `files.changed`; `ChangeTracker.wait_baseline(task_id)` unblocks any diff/action that needs the
 baseline meanwhile. `GET /api/tasks/{tid}/changes` answers `{baseline_pending: true, files: []}`
 immediately while pending (the Changes tab shows *Preparing change tracking…*), and
-`Runtime.list_dir` skips changed-path lookup until the baseline is ready. Direct
+`Runtime.list_dir` skips changed-path lookup until the baseline is ready, then uses
+`ChangeTracker.changed_paths_cached`: fresh cache if available, otherwise the stale cached
+set (or empty) immediately while a daemon thread recomputes the diff. Directory entries are
+read with one `os.scandir` pass (no repeated `is_dir`/`stat` per child) and changed-flag
+lookups are set membership (no per-file scan over the changed list). Direct
 `Runtime.create_task()` calls (tests/scripts) still build the baseline synchronously unless
 `defer_baseline=True` is passed inside a running event loop.
 
@@ -86,13 +90,19 @@ invalidates caches and emits `files.changed` so open tabs refresh).
 **Caching & concurrency:** `ChangeTracker` caches the raw diff list per task for
 `CACHE_TTL_S` (10 s) when callers pass `use_cache=True` (the API endpoints, `Runtime.list_dir`,
 `emit_files_changed`); direct `tracker.changes(task)` calls stay uncached for tests and
-internal correctness. Any mutation through Salfa invalidates the task cache explicitly
+internal correctness. One full diff per task runs at a time: `_raw_files` takes a per-task
+lock and re-checks the cache after waiting, so a directory-listing background refresh, the
+Changes tab and `emit_files_changed` share a single git scan instead of running duplicates.
+Any mutation through Salfa invalidates the task cache explicitly
 (`emit_files_changed`, `reject`, `reject_file`), the deferred baseline primes an empty cache,
 and `GET /changes?refresh=1` (the Changes/Files **Refresh** buttons) bypasses the cache.
-`git_root()` is cached per workdir for 30 s. The blocking filesystem/git work in the API
+In-flight background refreshes from before an invalidation are discarded via a cache epoch
+counter. `git_root()` is cached per workdir for 30 s. The blocking filesystem/git work in the API
 (`/changes`, `/files`, `/file`, hunk/file actions, review endpoints) runs in
 `asyncio.to_thread` so a slow scan never stalls the single event loop and the UI stays
-responsive.
+responsive. The frontend store also coalesces concurrent `fetchChanges(id)` calls per task,
+and the Files tab keeps its tree + recently opened files in a session cache (stale-while-
+revalidate) so revisiting the tab paints instantly.
 
 GUI: `ChangesTab.tsx` — file list on the left + full-file view on the right (`DiffView.tsx::FileWithHunks`) with Accept/Reject per hunk (hunk header pinned) and per-file buttons. The GET response and hunk/file action responses include the current file text (`include_content=True`) so the whole file renders around each hunk; lightweight event callers omit it. Accepted hunks are hidden from the pending list, so their lines show up as normal context lines in the full file.
 

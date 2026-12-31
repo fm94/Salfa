@@ -1,4 +1,4 @@
-/* Model picker popover for the task header — switching keeps the conversation. */
+/* Model picker popover for the composer — switching keeps the conversation. */
 
 import { useState } from 'react';
 import { Check, ChevronDown, Cpu } from 'lucide-react';
@@ -37,7 +37,7 @@ export function ModelPicker({ task }: { task: Task }) {
         <ChevronDown size={12} />
       </button>
       {open && (
-        <div className="popover modelpicker" style={{ top: 'calc(100% + 6px)', left: 0 }}>
+        <div className="popover modelpicker" style={{ bottom: 'calc(100% + 6px)', right: 0, left: 'auto' }}>
           {providers.length === 0 && <div className="menu__label">No providers configured</div>}
           {providers.map(([pid, p]) => (
             <div key={pid}>

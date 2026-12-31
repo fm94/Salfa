@@ -31,11 +31,14 @@ something needs a real project task.
 Click **New → New quick chat** in the sidebar (on a phone: the **Quick chat** button on the
 home screen). A new conversation opens immediately:
 
-- The header is clean: just the title, with the model picker and the reasoning-effort picker
-  on the right (switch provider/model/effort per chat if you like). There are no “Quick chat ·
+- The header is clean: just the title and the task state pill (quick chats have no agent,
+  PRs or context actions; model + effort live in the composer). There are no “Quick chat ·
   no context” or model chips repeating what those pickers already show, and the composer has
   no “No context · just the quick-chat prompt” hint — the empty state (and this page) explains
   the mode.
+- The **model picker** and **effort picker** sit in the composer footer on the right, just
+  before Send (switch provider/model/effort per chat if you like). The composer has no
+  “Enter to send / Shift+Enter” hint line.
 - The status bar shows the session **cost** for quick chats exactly as for tasks (see
   [Tasks & chat → Session cost](02-tasks-and-chat.md#session-cost)).
 - A new quick chat starts with the placeholder title **Quick chat** and is auto-titled from
@@ -44,7 +47,7 @@ home screen). A new conversation opens immediately:
   message) — the title prompt covers conversations and small talk, not only coding tasks, so
   you never get a refusal like *“No coding task provided”* as a title. The header title takes
   the remaining width of the header, so longer titles fit instead of being squeezed by the
-  model/effort pickers.
+  right-hand controls.
 - There are no Files / Changes / Review / Workflow tabs, no approval pill, no *Reload
   context*, *Compact* or *Learn now* buttons. (Web tools never need approval, so there is no
   approval pill in quick chats.) While **Debug** capture is enabled (Settings → Agent &

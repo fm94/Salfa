@@ -2575,29 +2575,43 @@ class Runtime:
         pending = (task.get("baseline") or {}).get("kind") == "pending"
         if is_primary and not pending:
             try:
-                changed = self.tracker.changed_paths(task, use_cache=True, wait=False)
+                # Non-blocking: return stale/empty change dots and refresh the git diff in the
+                # background, so opening a folder never waits for a full repository diff.
+                changed = self.tracker.changed_paths_cached(task)
             except Exception:  # noqa: BLE001
                 pass
         repo_root = self.tracker.git_root(wd) if is_primary else None
+        repo_root_path = Path(repo_root) if repo_root else None
         entries = []
+        dirs: list[tuple[str, dict[str, Any]]] = []
+        files: list[tuple[str, dict[str, Any]]] = []
         try:
-            for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-                if child.name in (".git", "node_modules", "__pycache__", ".venv", ".pytest_cache"):
-                    continue
-                if child.is_symlink():
-                    continue
-                try:
-                    stat = child.stat()
-                except OSError:
-                    continue
-                if child.is_dir():
-                    entries.append({"name": child.name, "path": self._rel(wd, child), "type": "dir"})
-                else:
+            with os.scandir(target) as it:
+                for de in it:
+                    name = de.name
+                    if name in (".git", "node_modules", "__pycache__", ".venv", ".pytest_cache"):
+                        continue
+                    try:
+                        if de.is_symlink():
+                            continue
+                        if de.is_dir(follow_symlinks=False):
+                            dirs.append((name.lower(), {"name": name, "path": self._rel(wd, Path(de.path)), "type": "dir"}))
+                            continue
+                        stat = de.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    child = Path(de.path)
                     rel_path = self._rel(wd, child)
-                    changed_flag = is_primary and (rel_path in changed or any(c == rel_path or (repo_root and c == str(self._rel(Path(repo_root), child))) for c in changed))
-                    entries.append({"name": child.name, "path": rel_path, "type": "file", "size": stat.st_size, "changed": changed_flag})
+                    changed_flag = is_primary and (
+                        rel_path in changed
+                        or (repo_root_path is not None and self._rel(repo_root_path, child) in changed)
+                    )
+                    files.append((name.lower(), {
+                        "name": name, "path": rel_path, "type": "file", "size": stat.st_size, "changed": changed_flag,
+                    }))
         except OSError as exc:
             raise ValueError(str(exc)) from exc
+        entries = [e for _, e in sorted(dirs, key=lambda x: x[0])] + [e for _, e in sorted(files, key=lambda x: x[0])]
         return {"path": self._rel(wd, target) if target != wd else "", "entries": entries, "root": info["name"]}
 
     @staticmethod

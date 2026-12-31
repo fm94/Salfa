@@ -2,17 +2,15 @@
 
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  Bot, Bug, Check, CheckCircle2, ChevronDown, Circle, ExternalLink, FileDiff, Folder, FolderTree, GitCompareArrows, GitPullRequest,
+  Bot, Bug, Check, CheckCircle2, ChevronDown, Circle, ExternalLink, FileDiff, FolderTree, GitCompareArrows, GitPullRequest,
   MessageSquare, Minimize2, Plus, RefreshCw, Shield, ShieldAlert,
   ShieldCheck, Sparkles, StickyNote, Trash2, Workflow as WorkflowIcon, XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { approvalLabel, cls, shortenPath } from '../lib/format';
+import { approvalLabel, cls } from '../lib/format';
 import { emptyDetail, useStore } from '../lib/store';
 import type { ApprovalMode, TabId, Task, TaskLifecycle } from '../lib/types';
 import { Badge, Button, Modal, useDismissable } from '../components/ui';
-import { EffortPicker } from '../components/EffortPicker';
-import { ModelPicker } from '../components/ModelPicker';
 import { QuickOpen } from '../components/QuickOpen';
 import { TerminalPane } from '../components/TerminalPane';
 import { ChatTab } from './ChatTab';
@@ -329,17 +327,6 @@ export function TaskView({ taskId }: { taskId: string }) {
               {task.title}
             </button>
           )}
-          {!simpleChat && (
-            <div className="tv__meta">
-              <span className="tv__meta-chip" title={`Agent: ${agent?.name || task.agent_id}`}>
-                <Bot size={12} />{agent?.name || task.agent_id}
-              </span>
-              <span className="tv__meta-chip mono" title={[task.workdir, ...extraDirs.map((e) => `${e.name}: ${e.path}`)].join('\n')}>
-                <Folder size={12} />{shortenPath(task.workdir, 34)}
-                {extraDirs.length > 0 && <b className="tv__meta-plus" title={extraDirs.map((e) => e.name).join(', ')}>+{extraDirs.length}</b>}
-              </span>
-            </div>
-          )}
         </div>
 
         <div className="tv__controls">
@@ -387,8 +374,11 @@ export function TaskView({ taskId }: { taskId: string }) {
               {prs.length > 0 && <b className="pr-pill__count" data-testid="pr-count">{prs.length}</b>}
             </button>
           )}
-          <ModelPicker task={task} />
-          <EffortPicker task={task} />
+          {fullTask && (
+            <span className="tv__meta-chip tv__agent" title={`Agent: ${agent?.name || task.agent_id}`} data-testid="task-agent-chip">
+              <Bot size={12} />{agent?.name || task.agent_id}
+            </span>
+          )}
           {!quick && <div className="pop-anchor" ref={approvalRef}>
             <button className={cls('approval-pill', task.approval_mode === 'yolo' && 'is-yolo', task.approval_mode === 'ask' && 'is-ask')} onClick={() => setApprovalOpen((o) => !o)} title="Approval mode" data-testid="approval-pill">
               <approval.icon size={13} />

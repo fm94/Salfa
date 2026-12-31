@@ -284,7 +284,7 @@ step log and no settings card on this page.
   rebuilds, then restarts the backend and reloads the page.
 - **Background check:** with `update.auto_check` on (default) the backend checks about once
   a day; the result is cached in `<home>/cache/update_status.json` and surfaces as a
-  download badge next to the version in the sidebar plus a one-time toast.
+  download badge in the sidebar brand row (next to the New button) plus a one-time toast.
 - **Config keys** (still editable in `config.yaml` via API; no longer shown in the UI):
   `update.enabled`, `update.repository` (GitHub `<owner>/<repo>`, default `fm94/Salfa`),
   `update.auto_check`, and for git checkouts `update.repo_dir` (empty = auto-detect),

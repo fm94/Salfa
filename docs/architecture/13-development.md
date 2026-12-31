@@ -35,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 306 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 307 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -86,7 +86,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 58 specs, ~2.5 min (serial, 1 worker)
+npx playwright test                  # 59 specs, ~2.5 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```

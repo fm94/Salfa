@@ -1,5 +1,5 @@
-/* Composer: text input, send / stop, queue-vs-steer toggle, queued message chips,
-   and GitHub-Copilot-style @ mentions: @path (file) and @path#symbol (function/class). */
+/* Composer: text input, send / stop, model + effort pickers, queue-vs-steer toggle, queued
+   message chips, and GitHub-Copilot-style @ mentions: @path (file) and @path#symbol. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, Image as ImageIcon, ListPlus, Loader2, Paperclip, Play, Square, X } from 'lucide-react';
@@ -7,6 +7,8 @@ import { api } from '../../lib/api';
 import { cls, parseErrorText } from '../../lib/format';
 import { useStore, type DetailState } from '../../lib/store';
 import type { Attachment, SendMode, SymbolInfo, Task } from '../../lib/types';
+import { EffortPicker } from '../../components/EffortPicker';
+import { ModelPicker } from '../../components/ModelPicker';
 import { Segmented } from '../../components/ui';
 
 interface PendingAttachment {
@@ -573,11 +575,10 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
                 { value: 'steer', label: 'Steer', icon: CornerDownRight, title: 'While working: inject at the next step of the current run' },
               ]}
             />
-            <span className="composer__hint">
-              {running ? (mode === 'queue' ? 'Will run after this turn finishes' : 'Injected into the running turn') : (quick ? 'Enter to send · attach up to 8 images/files' : 'Enter to send · @ references · Shift+Enter for a new line')}
-            </span>
           </div>
           <div className="composer__right">
+            <ModelPicker task={task} />
+            <EffortPicker task={task} />
             {running && (
               <button className="composer__stop" onClick={stop} title="Stop the current run" data-testid="composer-stop">
                 <Square size={13} fill="currentColor" />

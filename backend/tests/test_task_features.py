@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -307,3 +309,48 @@ async def test_stats_api(home: Path, repo: Path):
         assert r.status_code == 400
         r = await c.get("/api/stats")
         assert r.status_code == 401
+
+
+def test_list_dir_never_waits_for_slow_change_diff(home: Path, repo: Path, monkeypatch):
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(repo), title="Fast files")
+    # Pretend the change cache is stale but has a known changed path.
+    with rt.tracker._cache_lock:
+        rt.tracker._cache[task["id"]] = (time.monotonic() - 60.0, [{"path": "README.md"}])
+    started = threading.Event()
+    release = threading.Event()
+    calls: list[int] = []
+
+    def slow_raw(*_args, **_kwargs):
+        calls.append(1)
+        started.set()
+        release.wait(3.0)
+        return [{"path": "README.md"}]
+
+    monkeypatch.setattr(rt.tracker, "_raw_files", slow_raw)
+    try:
+        t0 = time.monotonic()
+        listing = rt.list_dir(task, "")
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.5, f"list_dir blocked for {elapsed:.2f}s"
+        assert started.wait(1.0), "background refresh did not start"
+        entries = {e["name"]: e for e in listing["entries"]}
+        # stale change flags still render immediately
+        assert entries["README.md"]["changed"] is True
+        # a second listing while the refresh runs also returns instantly, no duplicate refresh
+        t1 = time.monotonic()
+        rt.list_dir(task, "")
+        assert time.monotonic() - t1 < 0.5
+        assert len(calls) == 1
+        release.set()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            with rt.tracker._cache_lock:
+                hit = rt.tracker._cache.get(task["id"])
+            if hit and time.monotonic() - hit[0] < 1.0:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("background refresh did not update the cache")
+    finally:
+        release.set()

@@ -55,6 +55,9 @@ class ChangeTracker:
         self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._cache_lock = threading.RLock()
         self._git_root_cache: dict[str, tuple[float, str | None]] = {}
+        self._refresh_inflight: set[str] = set()
+        self._task_locks: dict[str, threading.RLock] = {}
+        self._epoch = 0
         # Deferred (background) baseline init: waiters block on the event until ready.
         self._baseline_events: dict[str, threading.Event] = {}
 
@@ -125,6 +128,8 @@ class ChangeTracker:
 
     def invalidate(self, task_id: str | None = None) -> None:
         with self._cache_lock:
+            self._epoch += 1
+            self._refresh_inflight.clear()
             if task_id is None:
                 self._cache.clear()
             else:
@@ -212,17 +217,22 @@ class ChangeTracker:
         return {"kind": "snapshot", "root": str(wd), "snapshot_dir": str(snap_dir), "files": len(manifest)}
 
     # --- changes ---------------------------------------------------------
+    def _task_lock(self, task_id: str) -> threading.RLock:
+        with self._cache_lock:
+            return self._task_locks.setdefault(task_id, threading.RLock())
+
     def _raw_files(
         self, task: dict[str, Any], *, use_cache: bool = False, refresh: bool = False, wait: bool = True,
     ) -> list[dict[str, Any]]:
         """All changed files vs the task baseline (no accepted-hunk filtering)."""
+        task_id = task["id"]
         baseline = task.get("baseline") or {}
         if baseline.get("kind") == "pending":
             if not wait:
                 return []
-            self.wait_baseline(task["id"])
+            self.wait_baseline(task_id)
             if self.db is not None:
-                fresh = self.db.get_task(task["id"])
+                fresh = self.db.get_task(task_id)
                 if fresh:
                     task = fresh
                     baseline = fresh.get("baseline") or {}
@@ -230,19 +240,27 @@ class ChangeTracker:
                 return []
         if use_cache and not refresh:
             with self._cache_lock:
-                hit = self._cache.get(task["id"])
+                hit = self._cache.get(task_id)
             if hit and time.monotonic() - hit[0] < self.CACHE_TTL_S:
                 return hit[1]
-        if baseline.get("kind") == "git":
-            data = self._git_changes(baseline)
-        elif baseline.get("kind") == "snapshot":
-            data = self._snapshot_changes(baseline)
-        else:
-            data = []
-        if use_cache:
-            with self._cache_lock:
-                self._cache[task["id"]] = (time.monotonic(), data)
-        return data
+        # One full diff per task at a time: directory listings, the Changes tab and the
+        # background refresh all share the result instead of running duplicate git scans.
+        with self._task_lock(task_id):
+            if use_cache and not refresh:
+                with self._cache_lock:
+                    hit = self._cache.get(task_id)
+                if hit and time.monotonic() - hit[0] < self.CACHE_TTL_S:
+                    return hit[1]
+            if baseline.get("kind") == "git":
+                data = self._git_changes(baseline)
+            elif baseline.get("kind") == "snapshot":
+                data = self._snapshot_changes(baseline)
+            else:
+                data = []
+            if use_cache:
+                with self._cache_lock:
+                    self._cache[task_id] = (time.monotonic(), data)
+            return data
 
     def _git_changes(self, baseline: dict[str, Any]) -> list[dict[str, Any]]:
         root, tree = baseline["root"], baseline["tree"]
@@ -427,6 +445,40 @@ class ChangeTracker:
             f["path"]
             for f in self._raw_files(task, use_cache=use_cache, refresh=refresh, wait=wait)
         }
+
+    def changed_paths_cached(self, task: dict[str, Any]) -> set[str]:
+        """Changed paths for latency-sensitive directory listings.
+
+        Returns the fresh cache when possible, otherwise the last known stale value
+        immediately and refreshes the diff vs baseline in a daemon thread. Directory
+        listings must never wait for a full-repository git diff (seconds on Windows).
+        """
+        task_id = task["id"]
+        now = time.monotonic()
+        with self._cache_lock:
+            hit = self._cache.get(task_id)
+            if hit and now - hit[0] < self.CACHE_TTL_S:
+                return {f["path"] for f in hit[1]}
+            stale = {f["path"] for f in hit[1]} if hit else set()
+            if task_id in self._refresh_inflight:
+                return stale
+            self._refresh_inflight.add(task_id)
+            epoch = self._epoch
+
+        def _refresh() -> None:
+            try:
+                data = self._raw_files(task, use_cache=True)
+                with self._cache_lock:
+                    if self._epoch == epoch:
+                        self._cache[task_id] = (time.monotonic(), data)
+            except Exception:  # noqa: BLE001 - listings stay usable without change dots
+                pass
+            finally:
+                with self._cache_lock:
+                    self._refresh_inflight.discard(task_id)
+
+        threading.Thread(target=_refresh, name=f"salfa-changes-{task_id}", daemon=True).start()
+        return stale
 
     # --- accept / reject -------------------------------------------------
     def _target_path(self, task: dict[str, Any], path: str) -> Path:

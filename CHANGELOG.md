@@ -9,8 +9,27 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **Tabbed bottom terminal** — the task terminal now docks at the bottom across the full
+  workspace width (long lines fit, drag the top edge to resize) and supports multiple
+  independent shell tabs (`+`, switch, close, closing the last tab collapses the panel).
+- **Instant Files tab** — directory listings return without waiting for the task's git diff
+  (change markers refresh in the background), the tree and recently opened files are cached
+  for the session (stale-while-revalidate on Chat ↔ Files switches), and a single `scandir`
+  pass plus set-based change lookups speeds up large folders. One diff per task is shared
+  between the Changes tab, `emit_files_changed` and listing refreshes.
+
 ### Changed
 
+- **Compact task header** — one row with the title on the left; task state, PRs, agent name,
+  approval, Reload context, Compact and Learn now on the right. The working-directory path
+  was removed from the header.
+- **Model and effort pickers moved into the composer footer** (right, before Stop/Send) for
+  tasks and quick chats; the “Enter to send · @ references · Shift+Enter…” hint line was
+  removed.
+- **Sidebar brand** — the version is replaced by the **New** button aligned right on the
+  brand row (same dropdown).
 - **Older releases are kept** — the release workflow no longer deletes previous GitHub
   Releases automatically; releases are only removed when the maintainer explicitly asks.
 

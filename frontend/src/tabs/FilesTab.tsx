@@ -27,6 +27,35 @@ function isImageFile(file: FileData | null): boolean {
   return String(file.mime || '').toLowerCase().startsWith('image/') || IMAGE_EXT.test(file.path);
 }
 
+/* Module-level caches survive Files tab unmount/remount (switching tabs or tasks): the tree
+   and recently opened files paint immediately, then revalidate in the background. */
+interface TreeSnapshot {
+  rootEntries: Entry[];
+  children: Record<string, Entry[]>;
+  expanded: Record<string, boolean>;
+}
+const TREE_CACHE = new Map<string, TreeSnapshot>();
+const FILE_CACHE = new Map<string, FileData>();
+const TREE_CACHE_MAX = 8;
+const FILE_CACHE_MAX = 48;
+const treeCacheKey = (taskId: string, root: string) => `${taskId}\u0000${root}`;
+const fileCacheKey = (taskId: string, root: string, path: string) => `${taskId}\u0000${root}\u0000${path}`;
+function cacheSet<T>(cache: Map<string, T>, key: string, value: T, max: number) {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > max) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+function clearTaskFileCache(taskId: string) {
+  const prefix = `${taskId}\u0000`;
+  for (const key of Array.from(FILE_CACHE.keys())) {
+    if (key.startsWith(prefix)) FILE_CACHE.delete(key);
+  }
+}
+
 export interface FilesIntent { kind: 'search' | 'find'; nonce: number }
 
 const TREE_INDENT = 14;
@@ -92,10 +121,12 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const patchDetail = useStore((s) => s.patchDetail);
   const fetchChanges = useStore((s) => s.fetchChanges);
   const toast = useStore((s) => s.toast);
-  // tree state (local `root` = the folder currently shown in the tree)
-  const [rootEntries, setRootEntries] = useState<Entry[] | null>(null);
-  const [children, setChildren] = useState<Record<string, Entry[]>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({ '': true });
+  // tree state (local `root` = the folder currently shown in the tree); seed from the
+  // module-level cache so returning to the Files tab is instant instead of a spinner.
+  const initialTree = TREE_CACHE.get(treeCacheKey(task.id, '')) || null;
+  const [rootEntries, setRootEntries] = useState<Entry[] | null>(initialTree?.rootEntries ?? null);
+  const [children, setChildren] = useState<Record<string, Entry[]>>(initialTree?.children ?? {});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(initialTree?.expanded ?? { '': true });
   const [treeError, setTreeError] = useState('');
   const [root, setRoot] = useState('');
   // editor state (per open tab → `drafts[key]` holds the unsaved buffer of that file)
@@ -178,17 +209,37 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   const pointTreeAt = useCallback((r: string) => {
     rootRef.current = r;
     setRoot(r);
-    setRootEntries(null);
-    setChildren({});
-    setExpanded({ '': true });
+    const snap = TREE_CACHE.get(treeCacheKey(task.id, r));
+    if (snap) {
+      setRootEntries(snap.rootEntries);
+      setChildren(snap.children);
+      setExpanded(snap.expanded);
+    } else {
+      setRootEntries(null);
+      setChildren({});
+      setExpanded({ '': true });
+    }
     void loadDir('');
-  }, [loadDir]);
+  }, [loadDir, task.id]);
+
+  // Persist the current tree so the next mount paints it immediately.
+  useEffect(() => {
+    if (!rootEntries) return;
+    cacheSet(TREE_CACHE, treeCacheKey(task.id, root), { rootEntries, children, expanded }, TREE_CACHE_MAX);
+  }, [task.id, root, rootEntries, children, expanded]);
 
   // full reset when the task changes (open tabs live in the store, drafts are per mount)
   useEffect(() => {
-    setRootEntries(null);
-    setChildren({});
-    setExpanded({ '': true });
+    const snap = TREE_CACHE.get(treeCacheKey(task.id, ''));
+    if (snap) {
+      setRootEntries(snap.rootEntries);
+      setChildren(snap.children);
+      setExpanded(snap.expanded);
+    } else {
+      setRootEntries(null);
+      setChildren({});
+      setExpanded({ '': true });
+    }
     setFile(null);
     setDrafts({});
     setDiskChanged({});
@@ -200,8 +251,9 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     rootRef.current = '';
     setRoot('');
     lastRevealedRef.current = '';
+    setTreeError('');
     void loadDir('');
-    void fetchChanges(task.id);
+    if (!useStore.getState().details[task.id]?.changes) void fetchChanges(task.id);
   }, [task.id, loadDir, fetchChanges]);
 
   // opening a file from another root (quick open / changes tab / tab switch) switches the tree root too
@@ -238,12 +290,20 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
       return;
     }
     let cancelled = false;
-    setFileLoading(true);
+    const cacheKey = fileCacheKey(task.id, activeRoot, filePath);
+    const cachedFile = FILE_CACHE.get(cacheKey);
+    if (cachedFile) {
+      setFile(cachedFile);
+      setFileLoading(false);
+    } else {
+      setFileLoading(true);
+    }
     setFileError('');
     const k = tabKey(activeRoot, filePath);
     api.file(task.id, filePath, activeRoot)
       .then((res) => {
         if (cancelled) return;
+        cacheSet(FILE_CACHE, cacheKey, res, FILE_CACHE_MAX);
         setFile(res);
         const cur = draftsRef.current[k];
         if (cur !== undefined) {
@@ -479,12 +539,14 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   };
 
   const reloadFromDisk = () => {
+    if (filePath) FILE_CACHE.delete(fileCacheKey(task.id, activeRoot, filePath));
     setDrafts((d) => without(d, activeKey));
     setDiskChanged((d) => without(d, activeKey));
     setReloadTick((t) => t + 1);
   };
 
   const refreshAll = () => {
+    clearTaskFileCache(task.id);
     setDrafts({});
     setDiskChanged({});
     setChildren({});
@@ -516,6 +578,8 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     const k = tabKey(activeRoot, filePath);
     try {
       const res = await api.writeFile(task.id, filePath, content, activeRoot);
+      const updated = file ? { ...file, content, size: res.size } : file;
+      cacheSet(FILE_CACHE, fileCacheKey(task.id, activeRoot, filePath), updated as FileData, FILE_CACHE_MAX);
       setFile((prev) => (prev ? { ...prev, content, size: res.size } : prev));
       setDrafts((d) => without(d, k));
       setDiskChanged((d) => without(d, k));

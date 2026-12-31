@@ -1,4 +1,4 @@
-/* Reasoning-effort picker for the task header — changes apply from the next turn. */
+/* Reasoning-effort picker for the composer — changes apply from the next turn. */
 
 import { useState } from 'react';
 import { Check, ChevronDown, Lightbulb } from 'lucide-react';
@@ -59,7 +59,7 @@ export function EffortPicker({ task }: { task: Task }) {
         <ChevronDown size={12} />
       </button>
       {open && (
-        <div className="popover modelpicker" style={{ top: 'calc(100% + 6px)', right: 0, left: 'auto', minWidth: 250 }}>
+        <div className="popover modelpicker" style={{ bottom: 'calc(100% + 6px)', right: 0, left: 'auto', minWidth: 250 }}>
           <div className="menu__label">Reasoning effort</div>
           {EFFORTS.map((e) => {
             const active = (current || null) === e.value;

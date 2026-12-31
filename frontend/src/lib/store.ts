@@ -128,6 +128,7 @@ interface Store {
 let wsHandle: WsHandle | null = null;
 let localRegistryToken = '';
 let announcedUpdate = '';
+const changesInflight = new Map<string, Promise<void>>();
 
 function storedRemoteProfiles(servers: ServerProfile[]): { id: string; name: string; baseUrl: string; token: string; isLocal: boolean }[] {
   return servers
@@ -859,13 +860,25 @@ export const useStore = create<Store>((set, get) => ({
   },
 
   fetchChanges: async (id, force = false) => {
+    if (!force) {
+      const pending = changesInflight.get(id);
+      if (pending) return pending;
+    }
+    const request = (async () => {
+      try {
+        const changes = await api.changes(id, force);
+        set((s) => {
+          const cur = s.details[id] || emptyDetail();
+          return { details: { ...s.details, [id]: { ...cur, changes } } };
+        });
+      } catch { /* ignore */ }
+    })();
+    if (!force) changesInflight.set(id, request);
     try {
-      const changes = await api.changes(id, force);
-      set((s) => {
-        const cur = s.details[id] || emptyDetail();
-        return { details: { ...s.details, [id]: { ...cur, changes } } };
-      });
-    } catch { /* ignore */ }
+      await request;
+    } finally {
+      if (changesInflight.get(id) === request) changesInflight.delete(id);
+    }
   },
 
   patchDetail: (id, patch) => {

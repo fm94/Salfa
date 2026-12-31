@@ -63,9 +63,10 @@
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 16px 16px 12px;
+  gap: 8px;
+  padding: 12px 12px 10px 16px;
 }
+.brand__spacer { flex: 1; }
 .brand__mark {
   width: 28px; height: 28px; border-radius: 8px; flex: none;
   background: linear-gradient(140deg, #6d7dff, #a26bff);
@@ -74,7 +75,6 @@
 }
 .brand__mark svg { width: 18px; height: 18px; }
 .brand__name { font-weight: 650; font-size: 16px; letter-spacing: -0.02em; }
-.brand__ver { margin-left: auto; font-size: 11px; color: var(--text-3); font-family: var(--font-mono); }
 .brand__update {
   display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; border-radius: 999px; flex: none;

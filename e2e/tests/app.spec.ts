@@ -81,15 +81,24 @@ test('connects and shows the landing screen on a fresh install', async ({ page }
   await expect(page.getByTestId('landing')).toHaveCount(0);
 });
 
-test('task terminal: collapsible right-side shell opens in the task directory', async ({ page }) => {
+test('task terminal: bottom tabbed collapsible shell opens in the task directory', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E terminal');
-  // collapsed by default: a small rail on the right, the terminal pane is hidden
+  // collapsed by default: a small rail at the bottom, the terminal pane is hidden
   await expect(page.getByTestId('terminal-rail')).toBeVisible();
   await expect(page.getByTestId('terminal-pane')).toBeHidden();
   await page.getByTestId('terminal-open').click();
   await expect(page.getByTestId('terminal-pane')).toBeVisible();
-  const host = page.getByTestId('terminal-host');
+  // the terminal sits at the bottom and spans the full task workspace width
+  const geometry = await page.evaluate(() => {
+    const pane = document.querySelector('[data-testid="terminal-pane"]')!.getBoundingClientRect();
+    const content = document.querySelector('.tv__content')!.getBoundingClientRect();
+    const workspace = document.querySelector('.tv__workspace')!.getBoundingClientRect();
+    return { paneTop: pane.top, contentBottom: content.bottom, paneWidth: pane.width, workspaceWidth: workspace.width };
+  });
+  expect(geometry.paneTop).toBeGreaterThanOrEqual(geometry.contentBottom - 2);
+  expect(geometry.paneWidth).toBeGreaterThan(geometry.workspaceWidth * 0.9);
+  const host = page.locator('[data-testid="terminal-session"][data-active="1"] [data-testid="terminal-host"]');
   const screen = host.locator('.xterm-rows');
   await expect(screen).toBeVisible({ timeout: 10_000 });
   // the cursor lives inside the terminal (xterm's hidden textarea takes focus)
@@ -105,7 +114,7 @@ test('task terminal: collapsible right-side shell opens in the task directory', 
   await page.keyboard.press('Tab');
   await expect(host.locator('textarea')).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(screen).toContainText('line 01', { timeout: 10_000 });
+  await expect(screen).toContainText('line 20', { timeout: 10_000 });
   await page.keyboard.type('echo TERM_E2E_OK');
   await page.keyboard.press('Enter');
   await expect(screen).toContainText('TERM_E2E_OK', { timeout: 10_000 });
@@ -127,6 +136,30 @@ test('task terminal: collapsible right-side shell opens in the task directory', 
   await page.keyboard.type('echo RESTARTED_OK');
   await page.keyboard.press('Enter');
   await expect(host.locator('.xterm-rows')).toContainText('RESTARTED_OK', { timeout: 10_000 });
+
+  // multiple tabs: + opens a second independent shell, switching keeps both alive
+  await expect(page.getByTestId('terminal-tab')).toHaveCount(1);
+  await page.getByTestId('terminal-new-tab').click();
+  await expect(page.getByTestId('terminal-tab')).toHaveCount(2);
+  await expect(page.getByTestId('terminal-tab').nth(1)).toHaveAttribute('data-active', '1');
+  await expect(host.locator('.xterm-rows')).toBeVisible({ timeout: 10_000 });
+  await expect(host.locator('textarea')).toBeFocused({ timeout: 10_000 });
+  await page.keyboard.type('echo TAB_TWO_OK');
+  await page.keyboard.press('Enter');
+  await expect(host.locator('.xterm-rows')).toContainText('TAB_TWO_OK', { timeout: 10_000 });
+
+  await page.getByTestId('terminal-tab').nth(0).click();
+  await expect(page.getByTestId('terminal-tab').nth(0)).toHaveAttribute('data-active', '1');
+  await expect(host.locator('.xterm-rows')).toContainText('RESTARTED_OK');
+  await expect(host.locator('.xterm-rows')).not.toContainText('TAB_TWO_OK');
+
+  // closing a tab removes only that shell; closing the last tab collapses the panel
+  await page.getByTestId('terminal-tab').nth(1).locator('[data-testid="terminal-tab-close"]').click();
+  await expect(page.getByTestId('terminal-tab')).toHaveCount(1);
+  await expect(host.locator('.xterm-rows')).toContainText('RESTARTED_OK');
+  await page.getByTestId('terminal-tab').nth(0).locator('[data-testid="terminal-tab-close"]').click();
+  await expect(page.getByTestId('terminal-pane')).toBeHidden();
+  await expect(page.getByTestId('terminal-rail')).toBeVisible();
 });
 
 test('approval → file edit → hunk reject and accept', async ({ page }) => {
@@ -526,12 +559,61 @@ test('new task chat shows only the @ reference hint', async ({ page }) => {
 });
 
 
+test('task view: compact single-row header, composer pickers and sidebar New button', async ({ page }) => {
+  await boot(page);
+  // sidebar brand: the version is gone and New replaces it on the right of the brand row
+  await expect(page.locator('.brand__ver')).toHaveCount(0);
+  await expect(page.locator('.brand')).not.toContainText(/\bv\d+\.\d+/);
+  const brandLayout = await page.evaluate(() => {
+    const brand = document.querySelector('.brand')!.getBoundingClientRect();
+    const menu = document.querySelector('[data-testid="new-menu"]')!.getBoundingClientRect();
+    const name = document.querySelector('.brand__name')!.getBoundingClientRect();
+    return { gapRight: brand.right - menu.right, menuTop: menu.top, nameTop: name.top };
+  });
+  expect(brandLayout.gapRight).toBeLessThan(20);
+  expect(Math.abs(brandLayout.menuTop - brandLayout.nameTop)).toBeLessThan(12);
+  await page.getByTestId('new-menu').click();
+  await expect(page.getByTestId('new-menu-popover')).toBeVisible();
+  await expect(page.getByTestId('new-task')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('new-menu-popover')).toHaveCount(0);
+
+  await createTask(page, 'E2E compact header');
+  // header is a single line: title on the left; status, PRs, agent and context actions right
+  const headerText = await page.locator('.tv__head').innerText();
+  expect(headerText).not.toContain(REPO);
+  expect(headerText).not.toContain('.repo');
+  await expect(page.locator('.tv__meta')).toHaveCount(0);
+  await expect(page.getByTestId('task-agent-chip')).toHaveText('Default');
+  const headerLayout = await page.evaluate(() => {
+    const head = document.querySelector('.tv__head')!.getBoundingClientRect();
+    const title = document.querySelector('[data-testid="task-title"]')!.getBoundingClientRect();
+    const controls = document.querySelector('.tv__controls')!.getBoundingClientRect();
+    return { height: head.height, titleTop: title.top, controlsTop: controls.top, titleRight: title.right, controlsLeft: controls.left };
+  });
+  expect(headerLayout.height).toBeLessThan(64);
+  expect(Math.abs(headerLayout.titleTop - headerLayout.controlsTop)).toBeLessThan(12);
+  expect(headerLayout.titleRight).toBeLessThanOrEqual(headerLayout.controlsLeft + 2);
+
+  // model + effort moved from the header into the composer footer before send
+  await expect(page.locator('.tv__head').getByTestId('model-picker')).toHaveCount(0);
+  await expect(page.locator('.tv__head').getByTestId('effort-picker')).toHaveCount(0);
+  await expect(page.locator('.composer').getByTestId('model-picker')).toBeVisible();
+  await expect(page.locator('.composer').getByTestId('effort-picker')).toBeVisible();
+  await expect(page.locator('.composer__hint')).toHaveCount(0);
+  const composerBar = await page.locator('.composer__bar').innerText();
+  expect(composerBar).not.toContain('Enter to send');
+  expect(composerBar).not.toContain('Shift+Enter');
+});
+
 test('quick chat: no workspace, no tabs, just the system prompt', async ({ page }) => {
   await boot(page);
   await openQuickChat(page);
   await expect(page.getByTestId('task-view')).toBeVisible();
-  // the quick-chat header is clean: no meta chips (model + effort live in the right-hand controls)
+  // the quick-chat header is clean: no meta chips (model + effort live in the composer)
   await expect(page.locator('.tv__meta')).toHaveCount(0);
+  await expect(page.locator('.composer').getByTestId('model-picker')).toBeVisible();
+  await expect(page.locator('.composer').getByTestId('effort-picker')).toBeVisible();
   // …and no "No context · just the quick-chat prompt" hint under the composer
   await expect(page.getByText('No context · just the quick-chat prompt')).toHaveCount(0);
   // quick chats expose no Files / Changes / Review / Workflow tabs and no approval pill
@@ -580,7 +662,7 @@ test('quick chat header gives the title the remaining horizontal space (long tit
     return { titleClient: title.clientWidth, titleScroll: title.scrollWidth, block: block.clientWidth, controls: controls.clientWidth };
   });
   // the title block takes the leftover header width instead of hugging its text and being
-  // squeezed by the model/effort controls
+  // squeezed by the right-hand controls
   expect(sizes.block).toBeGreaterThan(sizes.controls);
   expect(sizes.block).toBeGreaterThan(300);
   expect(sizes.titleScroll).toBeLessThanOrEqual(sizes.titleClient + 1);
@@ -854,7 +936,8 @@ test('multi-root workspace: extra folder, root switcher and cross-root search', 
   await page.locator('.modal input[placeholder="Auto"]').fill('E2E multi-root');
   await page.getByTestId('create-task').click();
   await expect(page.getByTestId('task-title')).toHaveText('E2E multi-root');
-  await expect(page.locator('.tv__meta')).toContainText('+1');
+  await expect(page.locator('.tv__meta')).toHaveCount(0);
+  await expect(page.getByTestId('task-agent-chip')).toHaveText('Default');
 
   await page.getByTestId('tab-files').click();
   const rootSel = page.getByTestId('root-select');
@@ -1368,7 +1451,7 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   expect(config).toMatch(/web:\s*\n\s+enabled: true/);
 });
 
-test('task header: reasoning effort can be changed mid-chat and persists', async ({ page }) => {
+test('composer: reasoning effort can be changed mid-chat and persists', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E effort');
   const picker = page.getByTestId('effort-picker');

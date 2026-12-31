@@ -42,7 +42,6 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   const active = useStore((s) => s.active);
   const details = useStore((s) => s.details);
   const agents = useStore((s) => s.agents);
-  const meta = useStore((s) => s.meta);
   const updateStatus = useStore((s) => s.updateStatus);
   const openTask = useStore((s) => s.openTask);
   const openPage = useStore((s) => s.openPage);
@@ -73,7 +72,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
       <div className="brand">
         <SalfaMark size={28} />
         <span className="brand__name">Salfa</span>
-        <span className="brand__ver">v{meta?.version || '0.1.0'}</span>
+        <span className="brand__spacer" />
         {updateStatus?.can_update && (
           <button
             type="button" className="brand__update" data-testid="update-badge"
@@ -83,20 +82,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
             <Download size={11} />
           </button>
         )}
-      </div>
-
-      <button className="sidebar__close iconbtn" onClick={() => setSidebarOpen(false)} title="Close menu" aria-label="Close menu">
-        <X size={16} />
-      </button>
-      <div className="sidebar__top">
         <div className="sidebar__new" ref={newMenuRef}>
           <button
             type="button" className="newtask-btn" onClick={() => setNewMenuOpen((o) => !o)}
             aria-haspopup="menu" aria-expanded={newMenuOpen} data-testid="new-menu"
           >
-            <Plus size={16} strokeWidth={2.4} />
+            <Plus size={15} strokeWidth={2.4} />
             <span>New</span>
-            <ChevronDown size={14} className="newtask-btn__chev" />
+            <ChevronDown size={13} className="newtask-btn__chev" />
           </button>
           {newMenuOpen && (
             <div className="newmenu" role="menu" data-testid="new-menu-popover">
@@ -123,6 +116,12 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
             </div>
           )}
         </div>
+      </div>
+
+      <button className="sidebar__close iconbtn" onClick={() => setSidebarOpen(false)} title="Close menu" aria-label="Close menu">
+        <X size={16} />
+      </button>
+      <div className="sidebar__top">
         <div className="search">
           <Search size={13} />
           <input

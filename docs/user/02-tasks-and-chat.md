@@ -23,8 +23,9 @@ Runtime status and your own task lifecycle are both visible through the icon/col
 A small blue dot marks a task that finished while you were away; tasks with saved PR links
 show a small pull-request icon and count in the meta line.
 
-Above the list there is one **New** button with a dropdown: **New task** (opens the
-dialog below) and **New quick chat** (starts a quick chat immediately).
+Above the list — in the sidebar brand row, right of the **Salfa** name — there is one
+**New** button with a dropdown: **New task** (opens the dialog below) and **New quick chat**
+(starts a quick chat immediately).
 
 Every user prompt bubble has a small **copy icon** next to its timestamp; clicking it
 copies the prompt text (the attachments and reference blocks are not included).
@@ -101,8 +102,14 @@ can run in parallel.
 
 ## The task view
 
-The header shows the title (click to rename), the working directory and workspace folders,
-the agent, and the controls:
+The header is a single compact row: the title (click to rename) on the left; on the right the
+task state pill, the **PRs** button, the agent name, the approval pill, and the context
+actions. The working-directory path is not repeated in the header (the Files tab and New task
+dialog show the workspace folders).
+
+The composer below the chat holds the message tools: the paperclip attachment button and
+**Queue / Steer** toggle on the left; the **model picker** and **effort chip** on the right,
+just before Stop / Send.
 
 - **Model picker** — switch provider/model for *this task*. A new model starts a fresh
   prompt epoch (the next request re-sends the system prompt; caches warm up again). You can
@@ -131,7 +138,7 @@ the agent, and the controls:
 When you create pull requests while working on a task, attach their links so they stay with
 the task:
 
-1. Click **PRs** in the task header (next to the state pill and model picker).
+1. Click **PRs** in the task header (next to the state pill and agent name).
 2. Pick the repository/folder (the primary working directory or one of the workspace folders)
    and paste the PR URL (`https://…`). The title is inferred from the URL — GitHub
    `/pull/123`, GitLab `/merge_requests/123`, Gitea `/pulls/123`, Bitbucket
@@ -160,18 +167,25 @@ to the model.
 executed** and **Timeline** — so the goal and step diagram, the plan-versus-added breakdown
 and the event history stay separate. See [Workflows](06-workflows.md).
 
-**Terminal sidebar (regular tasks only):** on the right side of the task workspace there is a
-thin **Terminal** bar. Click it to open a real **xterm.js** terminal connected to a shell
-(PTY) that starts in the task's main working directory (the first workspace folder); the
-header shows the directory and shell. On Linux/macOS this is a POSIX pseudo-terminal; on
-Windows it uses a real **ConPTY** pseudo-console through `pywinpty`, so PowerShell shows its
-prompt, PSReadLine editing, colours and interactive programs instead of a frozen pipe. The
-cursor lives inside the terminal: type directly,
-use **Tab** completion, arrows, Ctrl+C, colours and interactive programs — the same as a
-native terminal. The panel is collapsible — the chevron hides it back to the small bar while
-the shell session stays alive, and reopening shows the same session, scrollback and cursor.
-It has **Clear**, **Restart** (fresh shell in the same folder) and refits automatically when
-the pane is resized. Quick chats have no terminal since they have no task directory.
+**Terminal panel (regular tasks only):** at the bottom of the task workspace there is a thin
+**Terminal** bar. Click it to open a full-width, resizable bottom terminal panel (drag its
+top edge to change the height). It is a real **xterm.js** terminal connected to a shell (PTY)
+that starts in the task's main working directory (the first workspace folder); the header
+shows the directory and shell. On Linux/macOS this is a POSIX pseudo-terminal; on Windows it
+uses a real **ConPTY** pseudo-console through `pywinpty`, so PowerShell shows its prompt,
+PSReadLine editing, colours and interactive programs instead of a frozen pipe. The cursor
+lives inside the terminal: type directly, use **Tab** completion, arrows, Ctrl+C, colours and
+interactive programs — the same as a native terminal.
+
+- **Tabs** — open as many shells as you need with **+**; each tab has its own independent
+  session, scrollback and cursor. Click a tab to switch (both sessions keep running), and close
+  a tab with its **✕** (closing the last tab collapses the panel).
+- **Collapsible** — the chevron hides the panel back to the bottom bar while every shell stays
+  alive; reopening restores the tabs, scrollback and cursor.
+- **Clear** and **Restart** act on the active tab; Restart starts a fresh shell in the same
+  folder.
+
+Quick chats have no terminal since they have no task directory.
 
 **Attachments & inline images:** every composer (quick chat and task) has a paperclip button
 next to Queue/Steer; clicking it opens a small menu with **Insert image** and **Insert file**

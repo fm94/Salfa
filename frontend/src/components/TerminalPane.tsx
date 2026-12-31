@@ -1,10 +1,10 @@
-/* Collapsible right-side terminal panel for regular tasks. A real xterm.js terminal is wired
-   to the backend PTY over an authenticated WebSocket: keystrokes (including Tab completion,
-   Ctrl+C, arrows and colours) go straight to the shell, and the cursor lives inside the
-   terminal. Collapsing keeps the xterm + shell alive; only the first open creates them. */
+/* Collapsible bottom terminal panel for regular tasks with multiple shell tabs. Each tab is a
+   real xterm.js terminal wired to its own backend PTY over an authenticated WebSocket:
+   keystrokes (Tab completion, Ctrl+C, arrows, colours) go straight to the shell. Collapsing
+   keeps every session alive; tabs stay loaded (inactive ones are hidden) until closed. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, Loader2, RotateCcw, Terminal as TerminalIcon, Trash2 } from 'lucide-react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { ChevronDown, Loader2, Plus, RotateCcw, Terminal as TerminalIcon, Trash2, X } from 'lucide-react';
 import type { Terminal as XTerm } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { getApiBase, getToken } from '../lib/api';
@@ -12,8 +12,15 @@ import { cls } from '../lib/format';
 import type { Task } from '../lib/types';
 
 const LS_OPEN = 'salfa.terminal.open';
+const LS_HEIGHT = 'salfa.terminal.height';
+const DEFAULT_HEIGHT = 260;
+const MIN_HEIGHT = 140;
 
 type TermStatus = 'idle' | 'connecting' | 'ready' | 'closed' | 'error';
+
+interface TerminalTab { id: string; label: string; nonce: number }
+interface TabMeta { status: TermStatus; cwd: string; shell: string }
+export interface TerminalSessionHandle { clear(): void; focus(): void; fit(): void }
 
 function readOpenPreference(): boolean {
   try {
@@ -21,6 +28,14 @@ function readOpenPreference(): boolean {
   } catch {
     return false;
   }
+}
+
+function readHeightPreference(): number {
+  try {
+    const raw = Number(localStorage.getItem(LS_HEIGHT) || '');
+    if (Number.isFinite(raw) && raw >= MIN_HEIGHT) return Math.min(raw, 900);
+  } catch { /* private mode */ }
+  return DEFAULT_HEIGHT;
 }
 
 function terminalWsUrl(taskId: string): string {
@@ -41,55 +56,63 @@ function cssVar(styles: CSSStyleDeclaration, name: string, fallback: string): st
   return styles.getPropertyValue(name).trim() || fallback;
 }
 
-export function TerminalPane({ task }: { task: Task }) {
-  const [open, setOpen] = useState(readOpenPreference);
-  const [started, setStarted] = useState(readOpenPreference);
-  const [status, setStatus] = useState<TermStatus>('idle');
+/* --------------------------------------------------------------------- one shell tab */
+
+interface SessionProps {
+  task: Task;
+  tabId: string;
+  nonce: number;
+  active: boolean;
+  onMeta: (tabId: string, meta: TabMeta) => void;
+  onRestart: (tabId: string) => void;
+}
+
+const TerminalSession = forwardRef<TerminalSessionHandle, SessionProps>(function TerminalSession(
+  { task, tabId, nonce, active, onMeta, onRestart }, ref,
+) {
+  const [status, setStatus] = useState<TermStatus>('connecting');
   const [cwd, setCwd] = useState(task.workdir);
   const [shellName, setShellName] = useState('');
-  const [nonce, setNonce] = useState(0);
   const sockRef = useRef<WebSocket | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const openRef = useRef(open);
   const pendingRef = useRef('');
-  openRef.current = open;
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
-  const setPanelOpen = useCallback((next: boolean) => {
-    setOpen(next);
-    try { localStorage.setItem(LS_OPEN, next ? '1' : '0'); } catch { /* private mode */ }
-    if (next) {
-      setStarted(true);
-      requestAnimationFrame(() => {
-        try { fitRef.current?.fit(); } catch { /* not laid out yet */ }
-        const t = termRef.current;
-        const s = sockRef.current;
-        if (t && s && s.readyState === WebSocket.OPEN) {
-          s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
-        }
-        t?.focus();
-      });
-    } else {
-      termRef.current?.blur();
+  const fitNow = useCallback(() => {
+    if (!activeRef.current) return;
+    const host = hostRef.current;
+    const t = termRef.current;
+    if (!host || !t || !host.isConnected || host.clientWidth === 0 || host.clientHeight === 0) return;
+    try { fitRef.current?.fit(); } catch { /* hidden / zero-size */ }
+    const s = sockRef.current;
+    if (s && s.readyState === WebSocket.OPEN) {
+      s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
     }
   }, []);
 
-  // Reset the session whenever the selected task changes (TaskView may be reused).
-  useEffect(() => {
-    setStatus('idle');
-    setCwd(task.workdir);
-    setShellName('');
-    pendingRef.current = '';
-    setNonce(0);
-    setStarted(openRef.current);
-  }, [task.id, task.workdir]);
+  useImperativeHandle(ref, () => ({
+    clear: () => {
+      const t = termRef.current;
+      if (!t) return;
+      t.clear();
+      if (activeRef.current) t.focus();
+    },
+    focus: () => {
+      if (activeRef.current) termRef.current?.focus();
+    },
+    fit: fitNow,
+  }), [fitNow]);
 
-  // Create the xterm instance only after the panel has been opened once. xterm.js + its CSS are
-  // loaded on demand so opening a task never downloads the terminal bundle up front. Collapsing
-  // only hides the pane (display: none), so the terminal buffer and scrollback survive.
   useEffect(() => {
-    if (!started) return;
+    onMeta(tabId, { status, cwd, shell: shellName });
+  }, [tabId, status, cwd, shellName, onMeta]);
+
+  // Create the xterm instance once this tab mounts (xterm + CSS are dynamically imported so a
+  // task without a terminal never downloads them). Restart bumps `nonce` and recreates both.
+  useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     let cancelled = false;
@@ -131,15 +154,6 @@ export function TerminalPane({ task }: { task: Task }) {
         pendingRef.current = '';
       }
 
-      const fitNow = () => {
-        if (!openRef.current || !host.isConnected) return;
-        try { fit.fit(); } catch { /* hidden / zero-size */ }
-        const s = sockRef.current;
-        if (s && s.readyState === WebSocket.OPEN) {
-          s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
-        }
-      };
-
       const dataSub = t.onData((data) => {
         const s = sockRef.current;
         if (s && s.readyState === WebSocket.OPEN) {
@@ -148,13 +162,13 @@ export function TerminalPane({ task }: { task: Task }) {
       });
 
       const ro = new ResizeObserver(() => {
-        if (openRef.current) requestAnimationFrame(fitNow);
+        if (activeRef.current) requestAnimationFrame(fitNow);
       });
       ro.observe(host);
 
       const raf = requestAnimationFrame(() => {
         fitNow();
-        t.focus();
+        if (activeRef.current) t.focus();
       });
 
       disposeSubs = () => {
@@ -177,14 +191,18 @@ export function TerminalPane({ task }: { task: Task }) {
         }
       }
     };
-  }, [started, task.id, nonce]);
+  }, [task.id, nonce, fitNow]);
 
   // Authenticated PTY WebSocket: raw bytes in, raw escape sequences out to xterm.
   useEffect(() => {
-    if (!started || !task.workdir) return;
+    if (!task.workdir) {
+      setStatus('error');
+      return;
+    }
     setStatus('connecting');
     setCwd(task.workdir);
     setShellName('');
+    pendingRef.current = '';
     let sock: WebSocket;
     try {
       sock = new WebSocket(terminalWsUrl(task.id), ['salfa', getToken()]);
@@ -216,8 +234,8 @@ export function TerminalPane({ task }: { task: Task }) {
           if (msg.cwd) setCwd(msg.cwd);
           if (msg.shell) setShellName(msg.shell);
           requestAnimationFrame(() => {
-            if (!openRef.current) return;
-            try { fitRef.current?.fit(); } catch { /* hidden */ }
+            if (!activeRef.current) return;
+            fitNow();
             resize();
             termRef.current?.focus();
           });
@@ -251,42 +269,143 @@ export function TerminalPane({ task }: { task: Task }) {
       try { sock.send(JSON.stringify({ type: 'close' })); } catch { /* noop */ }
       try { sock.close(); } catch { /* noop */ }
     };
-  }, [started, task.id, task.workdir, nonce]);
+  }, [task.id, task.workdir, nonce, fitNow]);
 
-  // Refit + refocus when reopening a collapsed pane.
+  // Refit + refocus when this tab becomes active (tab switch or reopening a collapsed pane).
   useEffect(() => {
-    if (!open || !started) return;
+    if (!active) {
+      termRef.current?.blur();
+      return;
+    }
     const raf = requestAnimationFrame(() => {
-      if (!openRef.current) return;
-      try { fitRef.current?.fit(); } catch { /* hidden */ }
-      const t = termRef.current;
-      if (t) {
-        const s = sockRef.current;
-        if (s && s.readyState === WebSocket.OPEN) {
-          s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
-        }
-        t.focus();
-      }
+      if (!activeRef.current) return;
+      fitNow();
+      termRef.current?.focus();
     });
     return () => cancelAnimationFrame(raf);
-  }, [open, started]);
+  }, [active, fitNow]);
 
-  const clear = () => {
-    const term = termRef.current;
-    if (!term) return;
-    term.clear();
-    term.focus();
-  };
+  return (
+    <div className={cls('terminal-session', !active && 'is-hidden')} data-testid="terminal-session" data-active={active ? '1' : '0'}>
+      <div
+        ref={hostRef} className="terminal-pane__host" data-testid="terminal-host"
+        onClick={() => { if (activeRef.current) termRef.current?.focus(); }}
+      />
+      {active && status === 'connecting' && (
+        <div className="terminal-pane__overlay" data-testid="terminal-status">
+          <Loader2 size={12} className="spin" /> Starting shell in {task.workdir}…
+        </div>
+      )}
+      {active && status === 'error' && (
+        <div className="terminal-pane__overlay is-err" data-testid="terminal-status">
+          Could not connect to the terminal. <button type="button" className="linkbtn" onClick={() => onRestart(tabId)}>Retry</button>
+        </div>
+      )}
+      {active && status === 'closed' && (
+        <div className="terminal-pane__overlay" data-testid="terminal-status">
+          Session ended. <button type="button" className="linkbtn" onClick={() => onRestart(tabId)}>Restart</button>
+        </div>
+      )}
+    </div>
+  );
+});
 
-  const restart = () => {
-    pendingRef.current = '';
-    setStatus('connecting');
-    try { termRef.current?.clear(); } catch { /* noop */ }
-    setNonce((n) => n + 1);
-    setStarted(true);
+/* --------------------------------------------------------------------- tabbed panel */
+
+export function TerminalPane({ task }: { task: Task }) {
+  const [open, setOpen] = useState(readOpenPreference);
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => (open ? [{ id: 'term-1', label: 'Terminal 1', nonce: 0 }] : []));
+  const [activeId, setActiveId] = useState<string>(() => (open ? 'term-1' : ''));
+  const nextNumRef = useRef(open ? 2 : 1);
+  const [meta, setMeta] = useState<Record<string, TabMeta>>({});
+  const [height, setHeight] = useState(readHeightPreference);
+  const sessionRefs = useRef<Record<string, TerminalSessionHandle | null>>({});
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+
+  useEffect(() => {
+    try { localStorage.setItem(LS_HEIGHT, String(height)); } catch { /* private mode */ }
+  }, [height]);
+
+  const addTab = useCallback(() => {
+    const n = nextNumRef.current++;
+    const tab: TerminalTab = { id: `term-${n}`, label: `Terminal ${n}`, nonce: 0 };
+    setTabs((prev) => [...prev, tab]);
+    setActiveId(tab.id);
     setOpen(true);
     try { localStorage.setItem(LS_OPEN, '1'); } catch { /* private mode */ }
+    return tab;
+  }, []);
+
+  const setPanelOpen = useCallback((next: boolean) => {
+    setOpen(next);
+    try { localStorage.setItem(LS_OPEN, next ? '1' : '0'); } catch { /* private mode */ }
+  }, []);
+
+  // Opening a collapsed panel creates the first tab if none exist yet.
+  useEffect(() => {
+    if (open && tabs.length === 0) addTab();
+  }, [open, tabs.length, addTab]);
+
+  const closeTab = (id: string) => {
+    const idx = tabs.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    const next = tabs.filter((t) => t.id !== id);
+    setTabs(next);
+    setMeta((prev) => {
+      if (!(id in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+    delete sessionRefs.current[id];
+    if (activeId === id) {
+      const fallback = next[idx] || next[idx - 1] || null;
+      if (fallback) {
+        setActiveId(fallback.id);
+      } else {
+        setActiveId('');
+        setPanelOpen(false);
+      }
+    }
   };
+
+  const restartTab = useCallback((id: string) => {
+    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, nonce: t.nonce + 1 } : t)));
+  }, []);
+
+  const handleMeta = useCallback((id: string, next: TabMeta) => {
+    setMeta((prev) => {
+      const cur = prev[id];
+      if (cur && cur.status === next.status && cur.cwd === next.cwd && cur.shell === next.shell) return prev;
+      return { ...prev, [id]: next };
+    });
+  }, []);
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = height;
+    const onMove = (ev: PointerEvent) => {
+      const max = Math.max(MIN_HEIGHT, Math.round(window.innerHeight * 0.75));
+      const next = Math.min(max, Math.max(MIN_HEIGHT, startH + startY - ev.clientY));
+      setHeight(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const activeTab = tabs.find((t) => t.id === activeId) || tabs[0];
+  const activeMeta = activeTab ? meta[activeTab.id] : undefined;
+  const activeCwd = activeMeta?.cwd || task.workdir;
+  const activeShell = activeMeta?.shell || '';
 
   const rail = (
     <aside className="terminal-rail" data-testid="terminal-rail">
@@ -296,8 +415,9 @@ export function TerminalPane({ task }: { task: Task }) {
         title={`Open terminal in ${task.workdir}`}
         data-testid="terminal-open"
       >
-        <TerminalIcon size={15} />
+        <TerminalIcon size={14} />
         <span>Terminal</span>
+        {tabs.length > 0 && <b className="terminal-rail__count">{tabs.length}</b>}
       </button>
     </aside>
   );
@@ -305,47 +425,95 @@ export function TerminalPane({ task }: { task: Task }) {
   return (
     <>
       {!open && rail}
-      <aside className={cls('terminal-pane', !open && 'terminal-pane--hidden')} data-testid="terminal-pane" aria-hidden={!open}>
+      <aside
+        className={cls('terminal-pane', !open && 'terminal-pane--hidden')}
+        data-testid="terminal-pane" aria-hidden={!open}
+        style={{ height }}
+      >
+        <div className="terminal-pane__resize" onPointerDown={startResize} title="Drag to resize terminal" data-testid="terminal-resize" />
         <header className="terminal-pane__head">
-          <div className="terminal-pane__title" title={cwd || task.workdir}>
-            <TerminalIcon size={14} />
-            <b>Terminal</b>
-            <span className="terminal-pane__cwd mono truncate">{shortDir(cwd || task.workdir)}</span>
-            {shellName && <span className="terminal-pane__shell mono">{shellName}</span>}
+          <div className="terminal-tabs" role="tablist">
+            {tabs.map((tab) => {
+              const selected = open && tab.id === activeId;
+              const tabMeta = meta[tab.id];
+              return (
+                <div
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={selected}
+                  className={cls('terminal-tab', selected && 'is-active')}
+                  title={`${tab.label} — ${tabMeta?.cwd || task.workdir}${tabMeta?.shell ? ` (${tabMeta.shell})` : ''}`}
+                  onClick={() => { setActiveId(tab.id); sessionRefs.current[tab.id]?.focus(); }}
+                  data-testid="terminal-tab" data-tab-id={tab.id} data-active={selected ? '1' : '0'}
+                >
+                  <TerminalIcon size={12} />
+                  <span className="terminal-tab__label">{tab.label}</span>
+                  {tabMeta?.status === 'closed' && <span className="terminal-tab__state" title="Session ended" />}
+                  <button
+                    type="button" className="terminal-tab__close"
+                    title={`Close ${tab.label}`} aria-label={`Close ${tab.label}`}
+                    onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
+                    data-testid="terminal-tab-close"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              );
+            })}
+            <button
+              type="button" className="iconbtn terminal-newtab"
+              title="New terminal" aria-label="New terminal"
+              onClick={() => addTab()}
+              data-testid="terminal-new-tab"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+          <div className="terminal-pane__meta" title={activeCwd}>
+            <span className="terminal-pane__cwd mono truncate">{shortDir(activeCwd)}</span>
+            {activeShell && <span className="terminal-pane__shell mono">{activeShell}</span>}
           </div>
           <div className="terminal-pane__actions">
-            <button type="button" className="iconbtn" title="Clear terminal output" onClick={clear} data-testid="terminal-clear">
+            <button
+              type="button" className="iconbtn" title="Clear terminal output"
+              onClick={() => { if (activeTab) sessionRefs.current[activeTab.id]?.clear(); }}
+              data-testid="terminal-clear"
+            >
               <Trash2 size={13} />
             </button>
-            <button type="button" className="iconbtn" title="Restart shell" onClick={restart} data-testid="terminal-restart">
+            <button
+              type="button" className="iconbtn" title="Restart shell"
+              onClick={() => { if (activeTab) restartTab(activeTab.id); }}
+              data-testid="terminal-restart"
+            >
               <RotateCcw size={13} />
             </button>
-            <button type="button" className="iconbtn" title="Collapse terminal" onClick={() => setPanelOpen(false)} data-testid="terminal-collapse">
-              <ChevronRight size={15} />
+            <button
+              type="button" className="iconbtn" title="Collapse terminal"
+              onClick={() => setPanelOpen(false)}
+              data-testid="terminal-collapse"
+            >
+              <ChevronDown size={15} />
             </button>
           </div>
         </header>
 
         <div className="terminal-pane__body">
-          <div
-            ref={hostRef} className="terminal-pane__host" data-testid="terminal-host"
-            onClick={() => termRef.current?.focus()}
-          />
-          {status === 'connecting' && (
-            <div className="terminal-pane__overlay" data-testid="terminal-status">
-              <Loader2 size={12} className="spin" /> Starting shell in {task.workdir}…
-            </div>
-          )}
-          {status === 'error' && (
-            <div className="terminal-pane__overlay is-err" data-testid="terminal-status">
-              Could not connect to the terminal. <button type="button" className="linkbtn" onClick={restart}>Retry</button>
-            </div>
-          )}
-          {status === 'closed' && (
-            <div className="terminal-pane__overlay" data-testid="terminal-status">
-              Session ended. <button type="button" className="linkbtn" onClick={restart}>Restart</button>
-            </div>
-          )}
+          {tabs.map((tab) => (
+            <TerminalSession
+              key={tab.id}
+              ref={(handle) => {
+                if (handle) sessionRefs.current[tab.id] = handle;
+                else delete sessionRefs.current[tab.id];
+              }}
+              task={task}
+              tabId={tab.id}
+              nonce={tab.nonce}
+              active={open && tab.id === activeId}
+              onMeta={handleMeta}
+              onRestart={restartTab}
+            />
+          ))}
         </div>
       </aside>
     </>

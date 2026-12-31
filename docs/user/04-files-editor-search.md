@@ -21,6 +21,12 @@ tree so you can switch between the main directory and each extra folder.
 - Hidden/noisy folders (`.git`, `node_modules`, `dist`, `build`, `.venv`, caches, …) are
   skipped by the tree, search and quick open.
 - Use the refresh button to re-read the tree (it also auto-refreshes when tools change files).
+- **Instant reloads** — directory listings come back without waiting for the task's changed-file
+  diff (change markers refresh in the background), and the last tree plus recently opened
+  files are kept in memory for the session, so switching Chat ↔ Files or returning to a
+  folder paints immediately and then revalidates in the background. Deep/large folders open
+  with a single `scandir` pass instead of extra per-entry stats; the refresh button discards
+  the cached tree and files.
 - **Right-click a file** for a context menu: **Rename…** (inline dialog, keeps the folder),
   **Duplicate** (creates a unique `<name> copy` sibling), **Copy path** (absolute path),
   **Copy contents** (text files) and **Delete** (asks for confirmation, removes the file from
