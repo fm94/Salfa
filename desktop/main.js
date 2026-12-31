@@ -56,7 +56,7 @@ function openExternalSafely(target) {
   try {
     const u = new URL(target);
     if (u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:') {
-      shell.openExternal(u.toString());
+      void shell.openExternal(u.toString()).catch(() => {});
     }
   } catch {
     /* malformed or non-URL target: ignore */
@@ -118,6 +118,8 @@ function startServer(port) {
   const args = ['serve', '--host', '127.0.0.1', '--port', String(port), '--no-open'];
   serverLogPath = path.join(logsDir(), 'server.log');
   const log = fs.createWriteStream(serverLogPath, { flags: 'a', mode: 0o600 });
+  // A log-stream error (disk full, permissions) must never crash the main process.
+  log.on('error', () => {});
   try { fs.chmodSync(serverLogPath, 0o600); } catch { /* best effort on Windows */ }
   log.write(`\n--- ${new Date().toISOString()} ${bin} ${args.join(' ')} ---\n`);
   const child = spawn(bin, args, {
@@ -252,7 +254,8 @@ function buildMenu() {
         { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'togglefullscreen' },
-        { role: 'toggleDevTools' },
+        // Developer tools stay available from source checkouts/dev builds only.
+        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' }]),
       ],
     },
     { role: 'windowMenu' },
@@ -261,8 +264,8 @@ function buildMenu() {
       submenu: [
         { label: `Salfa ${app.getVersion()}`, enabled: false },
         { type: 'separator' },
-        { label: 'Open logs folder', click: () => { shell.openPath(logsDir()); } },
-        { label: 'Open release page', click: () => { shell.openExternal('https://github.com/fm94/Salfa/releases'); } },
+        { label: 'Open logs folder', click: () => { void shell.openPath(logsDir()).catch(() => {}); } },
+        { label: 'Open release page', click: () => { void shell.openExternal('https://github.com/fm94/Salfa/releases').catch(() => {}); } },
       ],
     },
   ];
@@ -323,23 +326,29 @@ function registerUpdateIpc() {
   });
 }
 
+// Only the bundled UI may drive window chrome; reject IPC from any other frame/origin.
+function senderWindow(event) {
+  if (!isAppUrl(event.sender.getURL())) return null;
+  return BrowserWindow.fromWebContents(event.sender);
+}
+
 function registerWindowIpc() {
   ipcMain.on('window:minimize', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = senderWindow(event);
     if (win) win.minimize();
   });
   ipcMain.on('window:toggle-maximize', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = senderWindow(event);
     if (!win) return;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   });
   ipcMain.on('window:close', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = senderWindow(event);
     if (win) win.close();
   });
   ipcMain.handle('window:is-maximized', (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = senderWindow(event);
     return !!(win && win.isMaximized());
   });
 }

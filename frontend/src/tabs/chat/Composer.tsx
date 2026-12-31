@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, Image as ImageIcon, ListPlus, Loader2, Paperclip, Play, Square, X } from 'lucide-react';
 import { api } from '../../lib/api';
-import { cls, parseErrorText } from '../../lib/format';
+import { cls, formatBytes, parseErrorText } from '../../lib/format';
 import { useStore, type DetailState } from '../../lib/store';
 import type { Attachment, SendMode, SymbolInfo, Task } from '../../lib/types';
 import { EffortPicker } from '../../components/EffortPicker';
@@ -419,7 +419,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
                 <span className="comp-att__meta">
                   <span className="comp-att__name truncate" title={p.name}>{p.name}</span>
                   <span className="comp-att__sub">
-                    {p.error ? p.error : p.uploading ? 'Uploading…' : formatBytesLocal(p.size)}
+                    {p.error ? p.error : p.uploading ? 'Uploading…' : formatBytes(p.size)}
                   </span>
                 </span>
                 {p.uploading && <Loader2 size={13} className="spin comp-att__spin" data-testid="composer-uploading" />}
@@ -602,10 +602,4 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
 
 function somethingOpen(m: MentionState): boolean {
   return m.loading || m.error !== '' || m.files.length > 0 || m.symbols.length > 0 || m.mode === 'symbol';
-}
-
-function formatBytesLocal(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }

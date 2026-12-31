@@ -8,6 +8,13 @@ export function fmtTokens(n: number | null | undefined): string {
   return String(v);
 }
 
+export function formatBytes(size: number | null | undefined): string {
+  const n = Number(size) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function fmtNumber(n: number | null | undefined): string {
   return Number(n || 0).toLocaleString('en-US');
 }

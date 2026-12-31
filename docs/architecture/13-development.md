@@ -35,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 307 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 310 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -122,7 +122,7 @@ cd backend && .venv/bin/python -m salfa serve --port 8788 --no-open --log-level 
 # frontend hot reload against the running backend (vite proxies /api and /ws → 127.0.0.1:8788)
 cd frontend && npm run dev            # http://127.0.0.1:5173
 npm run build                         # production build into frontend/dist (served by the backend)
-npx tsc --noEmit --noUnusedLocals --noUnusedParameters   # type check (CI-level strictness)
+npx tsc --noEmit                                  # type check (strict + noUnusedLocals/noUnusedParameters in tsconfig)
 ```
 
 The backend serves `frontend/dist`; after `npm run build` a plain browser reload picks up the

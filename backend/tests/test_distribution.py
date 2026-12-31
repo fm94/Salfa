@@ -175,12 +175,27 @@ def test_desktop_shell_is_frameless_and_ships_updater():
     assert "update:install" in main and "update:install" in preload
     assert "onUpdateProgress" in preload and "prepareUpdate" in updater
     assert "--force-run" in updater and "Start-Process" not in updater and ".ps1" not in updater
+    # Desktop hardening: window IPC validates the sender origin, DevTools are dev-only, and a
+    # failing log stream cannot crash the main process.
+    assert "isAppUrl(event.sender.getURL())" in main
+    assert "app.isPackaged ? [] : [{ role: 'toggleDevTools' }]" in main
+    assert "log.on('error'" in main
     # One download per platform: installer, AppImage, dmg (no deb/zip/standalone CLI assets).
     build = package["build"]
     assert [t["target"] for t in build["win"]["target"]] == ["nsis"]
     assert [t["target"] for t in build["mac"]["target"]] == ["dmg"]
     assert [t["target"] for t in build["linux"]["target"]] == ["AppImage"]
     assert "updater.js" in build["files"]
+
+
+def test_frontend_has_error_boundary_and_enforces_unused_checks():
+    root = Path(__file__).resolve().parents[2]
+    main = (root / "frontend" / "src" / "main.tsx").read_text(encoding="utf-8")
+    boundary = (root / "frontend" / "src" / "components" / "ErrorBoundary.tsx").read_text(encoding="utf-8")
+    tsconfig = json.loads((root / "frontend" / "tsconfig.json").read_text(encoding="utf-8"))["compilerOptions"]
+    assert "<ErrorBoundary><App /></ErrorBoundary>" in main
+    assert "getDerivedStateFromError" in boundary and "crash-screen" in boundary
+    assert tsconfig["noUnusedLocals"] is True and tsconfig["noUnusedParameters"] is True
 
 
 def test_update_from_source_still_reports_no_repo(monkeypatch):

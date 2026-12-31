@@ -37,7 +37,9 @@ interface TreeSnapshot {
 const TREE_CACHE = new Map<string, TreeSnapshot>();
 const FILE_CACHE = new Map<string, FileData>();
 const TREE_CACHE_MAX = 8;
-const FILE_CACHE_MAX = 48;
+const FILE_CACHE_MAX = 32;
+const FILE_CACHE_TOTAL_CHARS = 8_000_000;
+let fileCacheChars = 0;
 const treeCacheKey = (taskId: string, root: string) => `${taskId}\u0000${root}`;
 const fileCacheKey = (taskId: string, root: string, path: string) => `${taskId}\u0000${root}\u0000${path}`;
 function cacheSet<T>(cache: Map<string, T>, key: string, value: T, max: number) {
@@ -49,10 +51,32 @@ function cacheSet<T>(cache: Map<string, T>, key: string, value: T, max: number) 
     cache.delete(oldest);
   }
 }
+function fileCacheSet(key: string, value: FileData) {
+  const prev = FILE_CACHE.get(key);
+  if (prev) {
+    fileCacheChars -= prev.content.length;
+    FILE_CACHE.delete(key);
+  }
+  FILE_CACHE.set(key, value);
+  fileCacheChars += value.content.length;
+  while (FILE_CACHE.size > FILE_CACHE_MAX || (fileCacheChars > FILE_CACHE_TOTAL_CHARS && FILE_CACHE.size > 1)) {
+    const oldest = FILE_CACHE.keys().next().value;
+    if (oldest === undefined || oldest === key) break;
+    const evicted = FILE_CACHE.get(oldest);
+    if (evicted) fileCacheChars -= evicted.content.length;
+    FILE_CACHE.delete(oldest);
+  }
+}
+function fileCacheDelete(key: string) {
+  const prev = FILE_CACHE.get(key);
+  if (!prev) return;
+  fileCacheChars -= prev.content.length;
+  FILE_CACHE.delete(key);
+}
 function clearTaskFileCache(taskId: string) {
   const prefix = `${taskId}\u0000`;
   for (const key of Array.from(FILE_CACHE.keys())) {
-    if (key.startsWith(prefix)) FILE_CACHE.delete(key);
+    if (key.startsWith(prefix)) fileCacheDelete(key);
   }
 }
 
@@ -303,7 +327,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     api.file(task.id, filePath, activeRoot)
       .then((res) => {
         if (cancelled) return;
-        cacheSet(FILE_CACHE, cacheKey, res, FILE_CACHE_MAX);
+        fileCacheSet(cacheKey, res);
         setFile(res);
         const cur = draftsRef.current[k];
         if (cur !== undefined) {
@@ -539,7 +563,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
   };
 
   const reloadFromDisk = () => {
-    if (filePath) FILE_CACHE.delete(fileCacheKey(task.id, activeRoot, filePath));
+    if (filePath) fileCacheDelete(fileCacheKey(task.id, activeRoot, filePath));
     setDrafts((d) => without(d, activeKey));
     setDiskChanged((d) => without(d, activeKey));
     setReloadTick((t) => t + 1);
@@ -579,7 +603,7 @@ export function FilesTab({ task, detail, intent }: { task: Task; detail: DetailS
     try {
       const res = await api.writeFile(task.id, filePath, content, activeRoot);
       const updated = file ? { ...file, content, size: res.size } : file;
-      cacheSet(FILE_CACHE, fileCacheKey(task.id, activeRoot, filePath), updated as FileData, FILE_CACHE_MAX);
+      fileCacheSet(fileCacheKey(task.id, activeRoot, filePath), updated as FileData);
       setFile((prev) => (prev ? { ...prev, content, size: res.size } : prev));
       setDrafts((d) => without(d, k));
       setDiskChanged((d) => without(d, k));

@@ -2,8 +2,8 @@
 
 import { Download, FileText, ImageOff } from 'lucide-react';
 import type { Attachment } from '../lib/types';
-import { downloadAttachment, formatBytes, openAttachment, useAttachmentUrl } from '../lib/attachments';
-import { cls } from '../lib/format';
+import { formatBytes, cls } from '../lib/format';
+import { downloadAttachment, openAttachment, useAttachmentUrl } from '../lib/attachments';
 
 function AttachmentImage({
   attachment, className, testId = 'attachment-image', alt,

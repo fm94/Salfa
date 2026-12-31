@@ -470,6 +470,23 @@
 .boot__inner { display: flex; flex-direction: column; align-items: center; gap: 14px; color: var(--text-3); font-size: 13px; }
 .boot__inner .brand__mark { width: 44px; height: 44px; border-radius: 13px; animation: pulse-soft 1.8s ease-in-out infinite; }
 
+/* ----------------------------------------------------------- crash screen */
+
+.crash { height: 100%; display: grid; place-items: center; padding: 24px; background: var(--bg); overflow: auto; }
+.crash__card {
+  width: min(560px, 100%); padding: 24px; border-radius: var(--r-md);
+  background: var(--panel); border: 1px solid var(--border-strong); box-shadow: var(--shadow-modal);
+}
+.crash__title { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.02em; }
+.crash__hint { margin-top: 8px; color: var(--text-2); font-size: 13px; line-height: 1.55; }
+.crash__actions { margin-top: 18px; }
+.crash__details { margin-top: 16px; color: var(--text-2); font-size: 12px; }
+.crash__details summary { cursor: pointer; }
+.crash__details pre {
+  margin-top: 8px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--panel-2);
+  border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px;
+}
+
 /* ----------------------------------------------------------- landing screen */
 
 .landing { flex: 1; display: flex; overflow-y: auto; position: relative; text-align: center; min-height: 0; }
