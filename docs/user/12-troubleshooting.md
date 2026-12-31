@@ -85,7 +85,12 @@ database, config, frontend build, token and reports readable answers.
   (`0600`) so a desktop update/restart on a new local port no longer loses them; other
   settings live in `~/.salfa/config.yaml` and tasks/memory in `~/.salfa/state.db` as before.
   After a self-update the backend restarts itself on the same port; the page waits and
-  reloads automatically.
+  reloads automatically, and the Update card shows a small progress bar instead of a
+  confirmation dialog. On Windows the replacement process now starts with a clean
+  PyInstaller environment and waits for the old port to close, so the restart no longer
+  times out (`<home>/logs/restart.log` records each attempt). If the desktop window still has
+  an OS title bar/frame, the installed Electron shell is older than the backend: install the
+  current desktop package once — Settings → Update only replaces the bundled backend binary.
 
 ## Providers and models
 

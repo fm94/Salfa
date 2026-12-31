@@ -34,7 +34,7 @@ frontend/src/
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
 │   ├── Sidebar.tsx       brand, single **New** dropdown (`new-menu` → `new-task` / `new-quick-chat`), grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + PR badge (no agent/model/status text), pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats / Tasks list, New task / Quick chat buttons, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
-│   ├── DesktopTitleBar.tsx custom frameless window chrome for Electron: drag region, centered title, macOS inset traffic lights (no extra buttons) or Windows/Linux minimize / maximize / close buttons (`window-minimize`, `window-maximize`, `window-close`) via `window.salfaDesktop` preload bridge; renders nothing in a browser
+│   ├── DesktopTitleBar.tsx custom frameless window chrome for Electron: drag region, centered title and our own minimize / maximize / close buttons on every platform (`window-minimize`, `window-maximize`, `window-close`) via `window.salfaDesktop` preload bridge; renders nothing in a browser
 │   ├── ServerSwitcher.tsx sidebar server chip + popover menu; chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
 │   ├── AttachmentView.tsx inline `AttachmentImage`, `UserAttachments` (image thumbnails + file download chips), `GeneratedImages` (assistant/tool inline screenshots)
 │   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders
@@ -52,7 +52,9 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      header (title edit, meta chips agent + workspace folders for tasks only, model + effort + approval pills, state pill, PR dialog button (tasks only), reload/compact/learn (tasks only), stop/resume), `.tv__workspace` row with `.tv__content` (tab bar — regular tasks: Chat/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the tab body) and `TerminalPane` on the right for regular tasks only, shortcuts (task-only), children
+│   ├── TaskView.tsx      header (title edit, meta chips agent + workspace folders for tasks only, model + effort + approval pills, state pill, PR dialog button (tasks only), reload/compact/learn (tasks only), stop/resume), `.tv__workspace` row with `.tv__content` (tab bar — regular tasks: Chat/Notes/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the tab body) and `TerminalPane` on the right for regular tasks only, shortcuts (task-only), children
+│   ├── NotesTab.tsx      lazy-loaded per-task note list (`notes-tab`): composer (`notes-input`, Ctrl/Cmd+Enter, `notes-add`), cards (`note-item`, `note-text`, `note-edit` → inline `note-edit-input`/`note-save`/`note-cancel`, `note-delete`), empty state (`notes-empty`); notes live on `task.notes` and are never sent to the model
+│   ├── Pull-request dialog in TaskView: repository selector + PR URL only (`pr-url`) — the title is inferred from `/pull/<number>` (`#123`), no label field; `api.addPr({root, url})`
 │   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). ActiveTurnThinking subscribes to the live stream only for the active turn and renders its in-progress round inside the same section (single "Thinking" header; round count grows on completion); LiveSlot renders the streaming answer text (LiveText, `live-message`/`live-text`) plus `LiveRevealStart` for the smooth reveal handoff, and in Answers-only mode a `thinking-line`. User bubbles strip `<attachments>`/refs/workflow blocks, render `UserAttachments` and carry a copy button (`copy-user-message`, clipboard helper with fallback) that copies the cleaned prompt; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`); internal nudges hidden, error banner, empty state (quick / task)
 │   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining; tasks only) + paperclip menu (`composer-attach` → `composer-attach-menu` with **Insert image** / **Insert file**; hidden `composer-file-input` whose accept is set per choice) with paste/drop, upload progress/errors, draft chips (`composer-attachment*`), attachment-only sends
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
@@ -121,8 +123,8 @@ dynamic imports per language. The landing/home view therefore loads only the she
 (~300 KB raw / ~95 KB gzip) instead of the full app, and opening Files fetches only the
 grammar chunk for the active file. Tab chunks are warmed ahead of time: hovering/focusing a
 tab button preloads its chunk (`preloadTab`), and once a task is open `TaskView` idle-preloads
-Changes/Review/Workflow (700 ms) and Files (2.2 s), so switching tabs pays no dynamic-import
-latency on Windows.
+Notes/Changes/Review/Workflow (700 ms) and Files (2.2 s), so switching tabs pays no
+dynamic-import latency on Windows.
 
 ### Server payload shape
 
@@ -348,11 +350,13 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
   state pill (and model/effort pickers) but have no approval pill because they only offer
   read-only web tools.
   The PR dialog (`pr-dialog`) lists saved links (`pr-item`), adds one with
-  `pr-root` / `pr-url` / `pr-title` / `pr-submit` and removes with `pr-remove`.
-- Tab bar (`tab-chat`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`, and
-  `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Files/Changes/
+  `pr-root` / `pr-url` / `pr-submit` (title inferred from the URL, e.g. `#42`; no label field)
+  and removes with `pr-remove`.
+- Tab bar (`tab-chat`, `tab-notes`, `tab-files`, `tab-changes`, `tab-review`, `tab-workflow`,
+  and `tab-debug` while `settings.debug.enabled`): regular tasks get Chat + Notes/Files/Changes/
   Review/Workflow (+ Debug while capture is on); **quick chats have no tab bar** normally
-  and show **Chat + Debug** while capture is enabled. Tab buttons call
+  and show **Chat + Debug** while capture is enabled. The Notes tab (`notes-badge` when notes
+  exist) renders the lazy `NotesTab` list. Tab buttons call
   `preloadTab` on pointer-enter/focus. `effTab` (derived): quick chats force `chat`
   unless the debug tab is selected and capture is on; regular tasks fall back to `chat` when
   the debug tab is open while capture is off. Runtime status badges: number of changed files
@@ -492,8 +496,9 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   running/waiting/error status dots), the relative time and a PR count badge
   (`task-pr-count`); the meta line no longer shows the agent, model or status text.
 - **PR dialog** (`TaskView.tsx` `pr-dialog`): lists `task.prs` (`pr-item`, `pr-link`,
-  `pr-remove`), form `pr-root` / `pr-url` / `pr-title` / `pr-submit` / `pr-error` calling
-  `addPr` / `removePr`; header button `pr-button` with `pr-count`.
+  `pr-remove`), form `pr-root` / `pr-url` / `pr-submit` / `pr-error` calling
+  `addPr({root, url})` / `removePr` — no label field, the title is inferred from the URL
+  (`/pull/42` → `#42`); header button `pr-button` with `pr-count`.
 - **StatsSection** (`pages/settings/StatsSection.tsx`): Settings → Statistics page
   (`settings-nav-stats`), fetches `GET /api/stats?days=…`; KPI cards (`stat-total-tokens`,
   `stat-cache-hit`, `stat-cost`, …), stacked daily bar chart (`stats-chart`), period buttons
@@ -512,6 +517,13 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   `save-debug-settings`) cards — `Approvals`, `Context & learning`,
   `Appearance` (now opening with the **Chat transcript** card: `chat-detail-*` segmented +
   `chat-detail-current`), `Backend`, `Update`, `About`); there is no Chats section;
+  **Backend** shows only the Servers card (Add backend button → modal `server-add-*` with
+  Escape/backdrop close and no draft retention; Modify button `server-edit` reuses the same
+  modal prefilled and `store.updateServer` reconnects when it is the default); the bind-address
+  and "This connection" cards were removed. **Models & auxiliary** has only the routing card.
+  **About** shows the version title plus the four `kv` facts (no description, no
+  "What makes it fast" card). **Update** applies directly (no confirmation modal) and shows
+  `update-progress` (`data-phase`: applying/restarting/done/error) with `update-state`;
   `settings/StatsSection.tsx` renders the Statistics section; providers live in
   `settings/ProvidersSettings.tsx` (cards, modal editor, preset grid → prefill including
   preset `extra_headers` / `extra_body`, **Test**, **Discover models** with a filterable
@@ -572,7 +584,7 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
 - Component file names PascalCase, hooks `useX.ts`, helpers in `lib/`.
 
 - **Documentation pages** — simple `PageHeader` + cards, no routing library (App state selects pages). Settings is split into sectioned sub-navigation; the Update section lives in `pages/settings/UpdateSection.tsx` and switches between git checkout and GitHub Releases views based on `status.mode`.
-- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. **Frameless native chrome:** macOS uses `titleBarStyle: 'hiddenInset'` with inset traffic lights; Windows/Linux use `frame: false` and the web UI's `DesktopTitleBar` draws the minimize / maximize / close buttons. `desktop/preload.js` (sandboxed, contextIsolation) exposes `window.salfaDesktop` (`isDesktop`, `platform`, `isMac`, `minimize`, `toggleMaximize`, `close`, `isMaximized`, `onMaximizedChange`) over IPC channels `window:minimize`, `window:toggle-maximize`, `window:close`, `window:is-maximized` and `window:maximized-changed`; `desktop/package.json` `build.files` ships `main.js`, `preload.js` and `package.json`. `App` wraps the shell in `.shellwrap` with `<DesktopTitleBar />` (renders nothing in a browser — zero impact on the web UI). The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears. Navigation and `window.open` are guarded by exact URL-origin comparison (`will-navigate`, `will-redirect`, `setWindowOpenHandler`); only `http:`/`https:`/`mailto:` targets reach `shell.openExternal`, `webviewTag`/insecure content are off, and non-clipboard permissions are denied. Logs (`<userData>/logs/server.log`) are `0600` in a `0700` folder and the backend hides the token banner when `SALFA_DESKTOP=1`. Quitting kills the backend process tree.
+- **Desktop shell (`desktop/`)** — the same SPA loads inside an Electron `BrowserWindow`: `desktop/main.js` spawns the bundled `salfa` binary on a free `127.0.0.1` port, waits for `/api/health`, and opens `http://127.0.0.1:<port>/`. **Frameless chrome on every platform:** `frame: false` (macOS included — no `hiddenInset` traffic lights), and the web UI's `DesktopTitleBar` draws the title strip plus its own minimize / maximize / close buttons. `desktop/preload.js` (sandboxed, contextIsolation) exposes `window.salfaDesktop` (`isDesktop`, `platform`, `isMac`, `minimize`, `toggleMaximize`, `close`, `isMaximized`, `onMaximizedChange`) over IPC channels `window:minimize`, `window:toggle-maximize`, `window:close`, `window:is-maximized` and `window:maximized-changed`; `desktop/package.json` `build.files` ships `main.js`, `preload.js` and `package.json`. `App` wraps the shell in `.shellwrap` with `<DesktopTitleBar />` (renders nothing in a browser — zero impact on the web UI). The server injects the local token into `index.html` (`window.__SALFA_TOKEN__`), so no login screen appears. Navigation and `window.open` are guarded by exact URL-origin comparison (`will-navigate`, `will-redirect`, `setWindowOpenHandler`); only `http:`/`https:`/`mailto:` targets reach `shell.openExternal`, `webviewTag`/insecure content are off, and non-clipboard permissions are denied. Logs (`<userData>/logs/server.log`) are `0600` in a `0700` folder and the backend hides the token banner when `SALFA_DESKTOP=1`. Quitting kills the backend process tree. **Shell vs backend updates:** `Settings → Update` replaces only the bundled backend binary (self-update); changes to the Electron shell (`main.js`/`preload.js`, window chrome, preload IPC) require installing the new desktop installer once.
 
 ### Changes tab (`tabs/ChangesTab.tsx`)
 

@@ -28,7 +28,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Image, file & screenshot support in chat** — the composer paperclip opens *Insert image* / *Insert file* (paste/drop also work) in quick chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript. User prompt bubbles have a copy icon, and files in the Files tab have a right-click menu (rename, duplicate, copy path/contents, delete).
 - **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
 - **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
-- **Native desktop app** — Electron shell with a frameless window: macOS keeps the inset traffic lights, Windows/Linux draw custom minimize/maximize/close chrome in the web UI; the bundled binary starts its own local backend and the SPA loads with the local token injected.
+- **Native desktop app** — Electron shell with a frameless window on every platform; the app draws its own minimize/maximize/close chrome and the bundled binary starts its own local backend with the SPA loading the injected local token.
 - **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
@@ -96,10 +96,10 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 286 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 289 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 53 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 55 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/

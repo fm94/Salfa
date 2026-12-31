@@ -249,13 +249,25 @@ succeeded and `restart` is allowed (`update.restart` and the request flag) it sc
 `spawn_restart`: a detached process (`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP` on Windows,
 `start_new_session=True` on POSIX) running either the frozen binary directly or
 `[sys.executable, "-m", "salfa", "serve", "--host", host, "--port", port, "--home", home,
-"--no-open"]`, with `SALFA_RESTART_DELAY=2.0` and stdout/stderr appended to
-`<home>/logs/restart.log`. `cli.main()` sleeps for `SALFA_RESTART_DELAY` seconds before doing
-anything, so the fresh process (binary included — no Python launcher) waits for the old server
-to exit. The API then runs `_finish_update_restart(rt)`: after 0.8 s (response flushed) it
-awaits `rt.shutdown()` and exits with `os._exit(0)`. Host/port are the ones the server was
-started with (`rt.serve_host_port`, remembered in `cmd_serve`). The GUI polls `/api/health`
-and reloads automatically; the response carries `restarting: true` and a `restart_note`.
+"--no-open"]`, with stdout/stderr appended to `<home>/logs/restart.log` (plus a timestamped
+`--- restart … ---` marker per attempt).
+
+**Clean environment for the replacement:** `clean_restart_env()` strips PyInstaller's
+one-file runtime variables (`_PYI_*`, `_MEIPASS2`, `PYINSTALLER_RESET_ENVIRONMENT`) and removes
+entries pointing at the old extraction directory from `PATH`, `LD_LIBRARY_PATH`,
+`DYLD_LIBRARY_PATH` and `DYLD_FRAMEWORK_PATH`. Inheriting those made a respawned binary reuse
+the old process's temporary extraction directory — which the exiting bootloader deletes —
+so the replacement died on Windows (leaving the UI waiting forever) and could load stale
+libraries on POSIX. The child also inherits `SALFA_RESTART_DELAY=2.0`,
+`SALFA_RESTART_WAIT_HOST=<host>` and `SALFA_RESTART_WAIT_PORT=<port>`; `cli.main()` sleeps for
+the delay, then `_wait_for_port_release()` probes the port until the old server stops accepting
+connections (bounded to 25 s; handles slow shutdowns and Windows socket quirks) before uvicorn
+binds. The API then runs `_finish_update_restart(rt)`: after 0.8 s (response flushed) it awaits
+`rt.shutdown()` with a 5 s timeout and exits with `os._exit(0)`. Host/port are the ones the
+server was started with (`rt.serve_host_port`, remembered in `cmd_serve`). The GUI polls
+`/api/health` and reloads automatically; the response carries `restarting: true` and a
+`restart_note`. The Update UI starts the update immediately (no confirmation modal) and shows
+a compact progress bar (`Updating…` → `Restarting…` → done/error).
 
 **Desktop app (`SALFA_DESKTOP=1`)**: the same in-place restart is used. The old Electron shell
 treats a clean child exit (code 0) silently, so the window stays open while the new server
@@ -265,7 +277,9 @@ ancestry (skipping PyInstaller's same-binary bootloader) to find the Electron ma
 The replacement server gets `SALFA_DESKTOP=1` and `SALFA_WATCH_PARENT_PID`; the parent
 watchdog started in `Runtime.startup()` (`update.start_parent_watchdog`) polls every 2 s and
 exits the replacement when Electron is gone, so quitting the desktop app never leaves an
-orphan backend behind.
+orphan backend behind. Self-update only replaces the bundled backend binary; changes to the
+Electron shell itself (`desktop/main.js`, `desktop/preload.js`) ship with a new desktop
+installer.
 
 Tests (`test_update.py`) build scratch git repositories (`origin` bare + clones) and run
 `check_status`/`apply_update` with `run_install=False/run_build=False` or trivial custom

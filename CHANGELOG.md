@@ -7,6 +7,35 @@ for prereleases. The version has a single source of truth — `__version__` in
 `backend/salfa/__init__.py` — bumped with `python3 scripts/bump_version.py` (see
 [RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **Notes tab** — per-task list of free-form notes (`tasks.notes`): add with **Add note** or
+  `Ctrl/Cmd+Enter`, edit inline, delete, count badge on the tab; notes are stored with the
+  task (`POST/PATCH/DELETE /api/tasks/{tid}/notes…`) and are never sent to the model.
+- **PR titles inferred from URLs** — the PR dialog no longer asks for a label; `/pull/123`
+  links are titled `#123` (also `/merge_requests/123`), and the backend ignores any label sent
+  by older clients.
+- **Self-update restart fixes** — respawned servers get a clean environment (PyInstaller
+  `_PYI_*`/`_MEIPASS2` runtime variables and old extraction paths stripped; this was killing
+  the replacement on Windows so the UI timed out) and wait for the old port to stop listening
+  before binding; shutdown before exit is bounded to 5 s. The Update card applies directly
+  without a confirmation dialog and shows a compact progress bar (`Updating…` → `Restarting…`
+  → done/error).
+- **Frameless desktop chrome on every platform** — `frame: false` for macOS as well as
+  Windows/Linux; the app draws its own minimize / maximize / close buttons everywhere (no OS
+  title bar, icon or frame).
+
+### Changed
+
+- **Settings cleanup** — About shows only the version card (four facts; removed the tagline
+  and the *What makes it fast* block); Models & auxiliary dropped the
+  *Why route auxiliary work separately?* card; Backend keeps only the Servers card — **Add
+  backend** opens a modal (Escape closes without saving), existing servers can be **Modify**ed
+  (prefilled modal, reconnects when default); removed the bind-address and *This connection* /
+  *Disconnect* cards.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added

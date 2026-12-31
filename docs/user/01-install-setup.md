@@ -32,10 +32,10 @@ Download the installer for your platform from the
 | Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; the AppImage is portable: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
 
 The app starts the bundled backend on a free local port, opens the Salfa UI in its own window
-(taskbar / dock entry) and stops the backend when you close it. The window is frameless like a
-native app: macOS keeps the inset traffic lights, Windows and Linux draw their own
-minimize / maximize / close buttons in the app's title bar. Fewer moving parts than the CLI,
-same data: tasks, settings and memory live in `~/.salfa`.
+(taskbar / dock entry) and stops the backend when you close it. The window is frameless on
+every platform: there is no OS title bar or frame, and the app draws its own miniaturize /
+maximize / close buttons. Fewer moving parts than the CLI, same data: tasks, settings and
+memory live in `~/.salfa`.
 
 ### Option A — standalone CLI binary (recommended for servers / terminals)
 
@@ -170,7 +170,7 @@ browser remembers it. On localhost the token is injected automatically.
 The GUI can keep several Salfa backends side by side. The local server (the one serving the
 GUI — on the desktop app and localhost it signs in automatically) is always present.
 
-1. Open **Settings → Backend → Add a server**, enter a name, the remote URL
+1. Open **Settings → Backend → Add backend**, enter a name, the remote URL
    (`salfa serve --host 0.0.0.0`, e.g. `http://192.168.1.20:8788`) and its token
    (`cat ~/.salfa/token` on that machine). *Add & connect* verifies the connection and adds
    it to the list with an online dot and its version — the default stays what it was.
@@ -265,8 +265,10 @@ is via `SALFA_HOME`, and the injected `salfa` shim in `~/.salfa/bin` is added to
 tag and an update button.
 
 **Desktop app:** Settings → Update downloads the new release binary, verifies
-`SHA256SUMS.txt` and replaces the binary inside the app; restart the Salfa app to use it
-(the window is not killed while you work). Re-running the installer works too.
+`SHA256SUMS.txt` and replaces the bundled backend; it then restarts automatically on the same
+port and the window reloads. A compact progress bar shows *Updating…* → *Restarting…* → done.
+Re-running the installer updates the Electron shell itself too (needed for window-chrome
+changes) and keeps your data.
 
 **Standalone binary:** Settings → Update downloads `salfa-<platform>-<arch>`, verifies the
 checksum, replaces the running executable in place (Windows keeps the old file as `*.old-*`

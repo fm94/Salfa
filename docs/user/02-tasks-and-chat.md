@@ -91,8 +91,9 @@ When you create pull requests while working on a task, attach their links so the
 the task:
 
 1. Click **PRs** in the task header (next to the state pill and model picker).
-2. Pick the repository/folder (the primary working directory or one of the workspace folders),
-   paste the PR URL (`https://…`) and optionally a label such as “Add statistics page”.
+2. Pick the repository/folder (the primary working directory or one of the workspace folders)
+   and paste the PR URL (`https://…`). The title is inferred from the URL — a `/pull/123`
+   link is shown as **#123**; there is no label field.
 3. **Add PR link** — the link appears in the list with its folder badge and an external-link
    button; the button count and the sidebar PR indicator update immediately.
 
@@ -101,11 +102,16 @@ remove any with the trash button. Links are stored on the task (`tasks.prs`) and
 reloads, restarts and updates. Only `http(s)` URLs are accepted; quick chats have no PR
 button (use a task for PR tracking).
 
-Below the header are tabs: **Chat**, **Files**, **Changes**, **Review**, **Workflow**, and —
-while debug capture is enabled in Settings — **Debug** (see
+Below the header are tabs: **Chat**, **Notes**, **Files**, **Changes**, **Review**,
+**Workflow**, and — while debug capture is enabled in Settings — **Debug** (see
 [Debugging](13-debugging.md)). Quick chats have no tabs at all, except **Chat** + **Debug**
-while debug capture is on; Files, Changes, Review and Workflow are task-only. The selected
-tab (and the open file / search state) is remembered per task for the session.
+while debug capture is on; Notes, Files, Changes, Review and Workflow are task-only. The
+selected tab (and the open file / search state) is remembered per task for the session.
+
+**Notes** is a simple per-task list: type a note and press **Add note** (or `Ctrl/Cmd+Enter`),
+edit any note inline, or delete it with the trash button. Notes are saved on the task
+(`tasks.notes`), survive reloads/restarts, show a count badge on the tab, and are never sent
+to the model.
 
 **Workflow** has three tabs under the task's tab bar — **Execution plan**, **Planned vs
 executed** and **Timeline** — so the goal and step diagram, the plan-versus-added breakdown

@@ -15,9 +15,9 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Approvals | Modes and allow rules |
 | Context & learning | Context injection, standards, memory, skills, learning |
 | Appearance | Theme, accent, density, status bar |
-| Backend | Host, port, connection info |
+| Backend | Backends & connections |
 | Update | Pull, rebuild, restart |
-| About | Version & paths |
+| About | Version, home, platform, tools & providers |
 
 ## General — defaults for new tasks
 
@@ -228,42 +228,43 @@ compaction summary and error/retry cards are visible in every mode.
 ## Backend
 
 - **Servers** card — every backend this GUI knows. The **local** server (the one serving this
-  page) is always in the list; add remote servers with a name (optional), URL (e.g.
-  `http://192.168.1.20:8788`) and access token (`~/.salfa/token` on the server host).
-  **Add & connect** verifies the URL + token immediately and adds the server to the list;
-  each row shows an online/offline dot, the server version, a *local*/*default* badge,
-  *Use as default* for the other servers and *Remove* (remote servers only). *Check
-  connections* re-pings every server. Profiles (including remote tokens) are saved in
+  page) is always in the list; **Add backend** opens a modal for a remote server with a name
+  (optional), URL (e.g. `http://192.168.1.20:8788`) and access token (`~/.salfa/token` on the
+  server host). *Add & connect* verifies the URL + token immediately and adds the server to
+  the list; **Escape** closes the modal without changing anything. Each row shows an
+  online/offline dot, the server version, a *local*/*default* badge, *Use as default* for the
+  other servers, **Modify** for remote servers (opens the same modal prefilled to edit its
+  name/URL/token and reconnect) and *Remove* (remote servers only). *Check connections*
+  re-pings every server. Profiles (including remote tokens) are saved in
   `~/.salfa/servers.json` on the default backend (`0600`) and mirrored in localStorage, so
   desktop restarts/updates (which change the local port) keep the list and the active server.
   The default server is switched from the sidebar's `Live · <server>` chip. When creating a task you can pick any
   server — agents, providers/models, folders and *Browse* come from it. **Quick chats always
   use the local server** (starting one while a remote server is default creates it locally
   and switches back).
-- **Host / Port** (`server.host`, `server.port`, defaults `127.0.0.1:8788`) — where `salfa
-  serve` listens when started without `--host/--port` (a setting of the default server). Use
-  `0.0.0.0` to reach it from other devices (clients sign in with the token). The server is
-  plain HTTP: bind it to a trusted network only or put a TLS reverse proxy in front of it;
-  anyone with the token can read files and run commands on the host. Takes effect on
-  the next server start.
-- **This connection** card — connection status, default server name (local/remote), backend
-  URL, Salfa home, platform, token file and the *Disconnect / connect to another backend*
-  button.
+- `server.host` / `server.port` (defaults `127.0.0.1:8788`) are config-file keys for the
+  default host/port of `salfa serve` when started without `--host/--port` flags. Use `0.0.0.0`
+  to reach the backend from other devices (clients sign in with the token); plain HTTP belongs
+  on a trusted network or behind a TLS reverse proxy.
 
 ## Update
 
 - **Update Salfa** — always connected to the repository. Git checkouts show the current commit,
   branch, commits behind the remote and dirty state (which blocks the update); standalone
-  binaries and pip wheel installs show the connected GitHub repository, current version, the
-  latest release tag, the platform asset (`salfa-windows-x86_64.exe`, …) and the release
-  notes. Opening the section always refreshes the status; *Check for updates* refreshes from
-  GitHub again. With **Check for updates automatically** on (default), the backend also
-  checks about once a day in the background (result cached in `<home>/cache/update_status.json`,
-  shown as a download badge next to the version in the sidebar and a one-time toast). *Update*
-  downloads the release asset, verifies its SHA-256 and replaces the binary / runs
-  `pip install --upgrade`, then restarts the backend on the same port (desktop app included:
-  the window reconnects and reloads with the new version). The step-by-step result table lists
-  download, checksum verification, replacement and restart.
+  binaries and pip wheel installs show the connected GitHub repository, current version and
+  the latest release tag. Opening the section always refreshes the status; *Check for updates*
+  refreshes from GitHub again. With **Check for updates automatically** on (default), the
+  backend also checks about once a day in the background (result cached in
+  `<home>/cache/update_status.json`, shown as a download badge next to the version in the
+  sidebar and a one-time toast). **Update / Update & restart** starts immediately (no
+  confirmation window) and shows a compact progress bar: *Updating…* → *Restarting…* → done
+  (or the error message). It downloads the release asset, verifies its SHA-256 and replaces
+  the binary / runs `pip install --upgrade`, then restarts the backend on the same port
+  (desktop app included: the window reconnects and reloads with the new version).
+- **Desktop shell updates:** Settings → Update replaces the bundled backend binary and the
+  web UI it serves. Changes to the Electron shell itself (for example the frameless window
+  chrome) ship with a new desktop installer — run it once to update the installed shell;
+  your data in `~/.salfa` is untouched.
 - **Update settings** — `update.enabled`, `update.repository` (GitHub `<owner>/<repo>` for
   release-based updates, default `fm94/Salfa`), `update.auto_check` (daily background check),
   and for git checkouts `update.repo_dir`
@@ -275,8 +276,8 @@ compaction summary and error/retry cards are visible in every mode.
 
 ## About
 
-Version, home directory, paths (config, DB, memory, skills) and links — handy for
-troubleshooting and backups.
+The card shows the Salfa version, Salfa home, backend platform, number of built-in tools and
+number of configured providers.
 
 ## Settings via API / config file
 
