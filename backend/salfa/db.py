@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   extra_dirs TEXT,
   lifecycle TEXT NOT NULL DEFAULT 'active',
   prs TEXT,
+  notes TEXT,
   workflow TEXT,
   provider_id TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
@@ -174,7 +175,7 @@ CREATE TABLE IF NOT EXISTS debug_log (
 CREATE INDEX IF NOT EXISTS idx_debug_log_task ON debug_log(task_id, created_at);
 """
 
-_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow", "prs")
+_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow", "prs", "notes")
 _MESSAGE_JSON_FIELDS = ("tool_calls", "meta", "usage")
 # Everything the UI needs to list/render tasks, minus the large server-only columns
 # (system_prompt, tools_hash, baseline): listing N tasks no longer deserialises/transfers
@@ -217,6 +218,7 @@ class Database:
                 "extra_dirs": "ALTER TABLE tasks ADD COLUMN extra_dirs TEXT",
                 "lifecycle": "ALTER TABLE tasks ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'active'",
                 "prs": "ALTER TABLE tasks ADD COLUMN prs TEXT",
+                "notes": "ALTER TABLE tasks ADD COLUMN notes TEXT",
                 "workflow": "ALTER TABLE tasks ADD COLUMN workflow TEXT",
             }
             for col, ddl in migrations.items():
@@ -258,6 +260,7 @@ class Database:
             "extra_dirs": dumps(fields.pop("extra_dirs", None) or []),
             "lifecycle": fields.pop("lifecycle", "active"),
             "prs": dumps(fields.pop("prs", None) or []),
+            "notes": dumps(fields.pop("notes", None) or []),
             "workflow": dumps(fields.pop("workflow", None)),
             "provider_id": fields.pop("provider_id", ""),
             "model": fields.pop("model", ""),

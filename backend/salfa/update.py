@@ -670,6 +670,51 @@ def apply_update(
 # restart
 # ---------------------------------------------------------------------------
 
+def clean_restart_env(base: dict[str, str] | None = None, meipass: str | None = None) -> dict[str, str]:
+    """Environment for a freshly spawned server process.
+
+    A PyInstaller one-file child inherits the bootloader's internal variables (``_PYI_*``,
+    ``_PYI_APPLICATION_HOME_DIR``, ``_MEIPASS2``, ``PYINSTALLER_RESET_ENVIRONMENT``) and
+    library paths pointing into the old extraction directory. Passing those to a replacement
+    binary makes it reuse the old process's temporary directory, which the old bootloader
+    deletes as it exits — the replacement then dies on Windows (and may load stale libraries
+    on POSIX), leaving the page waiting for a backend that never comes back. Strip all of it
+    so the new process starts like a clean launch.
+    """
+    env = dict(os.environ if base is None else base)
+    for key in list(env):
+        if key.startswith("_PYI_") or key in ("_MEIPASS2", "PYINSTALLER_RESET_ENVIRONMENT"):
+            env.pop(key, None)
+    mp = meipass if meipass is not None else getattr(sys, "_MEIPASS", None)
+    if mp:
+        try:
+            norm_mp = os.path.normcase(os.path.abspath(str(mp)))
+        except OSError:
+            norm_mp = ""
+        if norm_mp:
+            path_keys = ("PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH")
+            for key in path_keys:
+                raw = env.get(key)
+                if not raw:
+                    continue
+                kept: list[str] = []
+                for part in raw.split(os.pathsep):
+                    if not part:
+                        continue
+                    try:
+                        norm = os.path.normcase(os.path.abspath(part))
+                    except OSError:
+                        norm = part
+                    if norm == norm_mp or norm.startswith(norm_mp + os.sep):
+                        continue
+                    kept.append(part)
+                if kept:
+                    env[key] = os.pathsep.join(kept)
+                else:
+                    env.pop(key, None)
+    return env
+
+
 def _detached_popen(argv: list[str], *, env: dict[str, str], log_path: Path, cwd: Path) -> None:
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
@@ -705,11 +750,26 @@ def spawn_restart(
         launch = [sys.executable, *serve_args]
     else:
         launch = [sys.executable, "-m", "salfa", *serve_args]
-    env = {**os.environ, "SALFA_NO_OPEN": "1", "SALFA_RESTART_DELAY": "2.0"}
+    env = clean_restart_env()
+    env.update({
+        "SALFA_NO_OPEN": "1",
+        "SALFA_RESTART_DELAY": "2.0",
+        "SALFA_RESTART_WAIT_HOST": str(host),
+        "SALFA_RESTART_WAIT_PORT": str(int(port)),
+    })
     if desktop:
         env["SALFA_DESKTOP"] = "1"
         if watch_parent_pid:
             env["SALFA_WATCH_PARENT_PID"] = str(int(watch_parent_pid))
+    # Append a marker so a failed replacement is easy to diagnose in restart.log (the new
+    # process's own stdout/stderr follow it).
+    try:
+        with open(log_dir / "restart.log", "ab") as log:
+            log.write(
+                f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} restart {launch[0]} --port {int(port)} ---\n".encode("utf-8")
+            )
+    except OSError:
+        pass
     _detached_popen(launch, env=env, log_path=log_dir / "restart.log", cwd=Path(home))
 
 
@@ -903,6 +963,7 @@ __all__ = [
     "apply_update",
     "check_release_status",
     "check_status",
+    "clean_restart_env",
     "desktop_parent_pid",
     "fetch_latest_release",
     "locate_repo",

@@ -1262,15 +1262,17 @@ class Runtime:
 
     @staticmethod
     def _pr_default_title(url: str) -> str:
+        """Short PR title inferred from the URL: `#123` for /pull/123 (or /merge_requests/123)."""
         parsed = urlparse(url)
         parts = [p for p in parsed.path.split("/") if p]
-        if parsed.hostname and "github.com" in parsed.hostname and len(parts) >= 2 and "pull" in parts:
-            idx = parts.index("pull")
-            if idx + 1 < len(parts) and idx >= 2:
-                return f"{parts[idx - 2]}/{parts[idx - 1]} #{parts[idx + 1]}"
+        for marker in ("pull", "pulls", "merge_requests"):
+            if marker in parts:
+                idx = parts.index(marker)
+                if idx + 1 < len(parts) and parts[idx + 1].isdigit():
+                    return f"#{parts[idx + 1]}"
         return (parsed.hostname or "PR") + " PR"
 
-    def add_pr(self, task_id: str, *, root: str = "", url: str = "", title: str = "") -> dict[str, Any]:
+    def add_pr(self, task_id: str, *, root: str = "", url: str = "") -> dict[str, Any]:
         task = self.db.get_task(task_id)
         if task is None:
             raise ValueError("task not found")
@@ -1286,9 +1288,6 @@ class Runtime:
         if match is None:
             raise ValueError(f"unknown workspace folder: {root_name}")
         clean_url = self._validate_pr_url(url)
-        title_clean = " ".join(str(title or "").split())[:160]
-        if not title_clean:
-            title_clean = self._pr_default_title(clean_url)
         prs = list(task.get("prs") or [])
         if any(str(p.get("url")) == clean_url and str(p.get("root")) == match["name"] for p in prs if isinstance(p, dict)):
             raise ValueError("this PR link is already saved for that folder")
@@ -1299,7 +1298,7 @@ class Runtime:
             "root": str(match["name"]),
             "repo": str(match["name"]),
             "url": clean_url,
-            "title": title_clean,
+            "title": self._pr_default_title(clean_url),
             "created_at": now(),
         }
         updated = self.db.update_task(task_id, prs=[*prs, pr])
@@ -1316,6 +1315,69 @@ class Runtime:
         if len(prs) == len(task.get("prs") or []):
             raise ValueError("PR link not found")
         updated = self.db.update_task(task_id, prs=prs)
+        if updated is None:
+            raise ValueError("task not found")
+        self.emit(task_id, "task.updated", {"task": updated})
+        return updated
+
+    # --- notes (the task Notes tab; never injected into the model prompt) --------
+
+    MAX_NOTES = 500
+    MAX_NOTE_CHARS = 20_000
+
+    @staticmethod
+    def _cleaned_note_text(raw: Any) -> str:
+        text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not text:
+            raise ValueError("note text is required")
+        if len(text) > Runtime.MAX_NOTE_CHARS:
+            raise ValueError(f"note is too long (max {Runtime.MAX_NOTE_CHARS} characters)")
+        return text
+
+    def add_note(self, task_id: str, *, text: str = "") -> dict[str, Any]:
+        task = self.db.get_task(task_id)
+        if task is None:
+            raise ValueError("task not found")
+        clean = self._cleaned_note_text(text)
+        notes = [n for n in (task.get("notes") or []) if isinstance(n, dict)]
+        if len(notes) >= self.MAX_NOTES:
+            raise ValueError(f"too many notes on this task (max {self.MAX_NOTES})")
+        ts = now()
+        note = {"id": new_id("note"), "text": clean, "created_at": ts, "updated_at": ts}
+        updated = self.db.update_task(task_id, notes=[*notes, note])
+        if updated is None:
+            raise ValueError("task not found")
+        self.emit(task_id, "task.updated", {"task": updated})
+        return updated
+
+    def update_note(self, task_id: str, note_id: str, *, text: str = "") -> dict[str, Any]:
+        task = self.db.get_task(task_id)
+        if task is None:
+            raise ValueError("task not found")
+        clean = self._cleaned_note_text(text)
+        notes = [n for n in (task.get("notes") or []) if isinstance(n, dict)]
+        if not any(str(n.get("id")) == str(note_id) for n in notes):
+            raise ValueError("note not found")
+        ts = now()
+        notes = [
+            {**n, "text": clean, "updated_at": ts} if str(n.get("id")) == str(note_id) else n
+            for n in notes
+        ]
+        updated = self.db.update_task(task_id, notes=notes)
+        if updated is None:
+            raise ValueError("task not found")
+        self.emit(task_id, "task.updated", {"task": updated})
+        return updated
+
+    def delete_note(self, task_id: str, note_id: str) -> dict[str, Any]:
+        task = self.db.get_task(task_id)
+        if task is None:
+            raise ValueError("task not found")
+        notes = [n for n in (task.get("notes") or []) if isinstance(n, dict)]
+        kept = [n for n in notes if str(n.get("id")) != str(note_id)]
+        if len(kept) == len(notes):
+            raise ValueError("note not found")
+        updated = self.db.update_task(task_id, notes=kept)
         if updated is None:
             raise ValueError("task not found")
         self.emit(task_id, "task.updated", {"task": updated})

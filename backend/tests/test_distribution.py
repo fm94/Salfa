@@ -84,11 +84,46 @@ def test_cli_restart_delay_waits_and_clears_env(monkeypatch):
     sleeps: list[float] = []
     monkeypatch.setenv("SALFA_RESTART_DELAY", "1.5")
     monkeypatch.setattr(cli.time, "sleep", lambda s: sleeps.append(s))
+    waits: list[tuple[str, int]] = []
+    monkeypatch.setattr(cli, "_wait_for_port_release", lambda host, port: waits.append((host, port)))
+    monkeypatch.setenv("SALFA_RESTART_WAIT_HOST", "127.0.0.1")
+    monkeypatch.setenv("SALFA_RESTART_WAIT_PORT", "8788")
     cli._apply_restart_delay()
-    assert sleeps == [1.5] and "SALFA_RESTART_DELAY" not in os.environ
+    assert sleeps == [1.5] and waits == [("127.0.0.1", 8788)]
+    assert "SALFA_RESTART_DELAY" not in os.environ
+    assert "SALFA_RESTART_WAIT_HOST" not in os.environ and "SALFA_RESTART_WAIT_PORT" not in os.environ
     monkeypatch.setenv("SALFA_RESTART_DELAY", "bogus")
     cli._apply_restart_delay()  # never raises on a bad value
-    assert len(sleeps) == 1
+    assert len(sleeps) == 1 and len(waits) == 1
+
+
+def test_cli_wait_for_port_release_polls_until_connection_refused(monkeypatch):
+    calls: list[tuple[str, int]] = []
+    sleeps: list[float] = []
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_connect(addr, timeout=None):
+        calls.append(addr)
+        if len(calls) < 3:
+            return Conn()
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(cli.socket, "create_connection", fake_connect)
+    monkeypatch.setattr(cli.time, "sleep", lambda s: sleeps.append(s))
+    cli._wait_for_port_release("0.0.0.0", 8788)
+    assert calls == [("127.0.0.1", 8788)] * 3 and len(sleeps) == 2
+    # a closed port returns immediately (no sleeps)
+    calls.clear()
+    sleeps.clear()
+    monkeypatch.setattr(cli.socket, "create_connection", lambda addr, timeout=None: (_ for _ in ()).throw(OSError()))
+    cli._wait_for_port_release("127.0.0.1", 8788)
+    assert sleeps == []
 
 
 def test_cli_reconfigures_stdio_for_utf8():

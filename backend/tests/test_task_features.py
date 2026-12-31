@@ -63,7 +63,7 @@ async def test_task_lifecycle_and_pr_links_api(home: Path, repo: Path, tmp_path:
         assert r.status_code == 200, r.text
         task = r.json()["task"]
         tid = task["id"]
-        assert task["lifecycle"] == "active" and task["prs"] == []
+        assert task["lifecycle"] == "active" and task["prs"] == [] and task["notes"] == []
 
         # lifecycle transitions
         for life in ("done", "abandoned", "active"):
@@ -92,11 +92,12 @@ async def test_task_lifecycle_and_pr_links_api(home: Path, repo: Path, tmp_path:
         prs = r.json()["task"]["prs"]
         assert len(prs) == 1
         assert prs[0]["root"] == "repo" and prs[0]["url"] == "https://github.com/acme/repo/pull/42"
-        assert prs[0]["title"] == "acme/repo #42"
+        assert prs[0]["title"] == "#42"
+        # the title always comes from the URL — a client-sent label is ignored
         r = await c.post(f"/api/tasks/{tid}/prs", headers=H, json={"root": "other-repo", "url": "https://github.com/acme/other/pull/7", "title": "Add greet"})
         assert r.status_code == 200, r.text
         prs = r.json()["task"]["prs"]
-        assert len(prs) == 2 and prs[1]["title"] == "Add greet" and prs[1]["root"] == "other-repo"
+        assert len(prs) == 2 and prs[1]["title"] == "#7" and prs[1]["root"] == "other-repo"
         # duplicate for same root rejected; same URL on a different root allowed
         r = await c.post(f"/api/tasks/{tid}/prs", headers=H, json={"root": "repo", "url": "https://github.com/acme/repo/pull/42"})
         assert r.status_code == 400
@@ -117,6 +118,56 @@ async def test_task_lifecycle_and_pr_links_api(home: Path, repo: Path, tmp_path:
         qid = r.json()["task"]["id"]
         r = await c.post(f"/api/tasks/{qid}/prs", headers=H, json={"root": "", "url": "https://github.com/acme/repo/pull/1"})
         assert r.status_code == 400
+
+
+async def test_task_notes_api(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    async with make_client(rt) as c:
+        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "title": "Notes"})
+        assert r.status_code == 200, r.text
+        tid = r.json()["task"]["id"]
+        assert r.json()["task"]["notes"] == []
+
+        # add two notes
+        r = await c.post(f"/api/tasks/{tid}/notes", headers=H, json={"text": "  First note\nline two  "})
+        assert r.status_code == 200, r.text
+        notes = r.json()["task"]["notes"]
+        assert len(notes) == 1 and notes[0]["text"] == "First note\nline two"
+        note_id = notes[0]["id"]
+        assert notes[0]["created_at"] and notes[0]["updated_at"] and note_id.startswith("note_")
+        r = await c.post(f"/api/tasks/{tid}/notes", headers=H, json={"text": "Second note"})
+        assert r.status_code == 200 and len(r.json()["task"]["notes"]) == 2
+
+        # empty / too long rejected
+        r = await c.post(f"/api/tasks/{tid}/notes", headers=H, json={"text": "   "})
+        assert r.status_code == 400
+        r = await c.post(f"/api/tasks/{tid}/notes", headers=H, json={"text": "x" * 20_001})
+        assert r.status_code == 400
+
+        # edit
+        r = await c.patch(f"/api/tasks/{tid}/notes/{note_id}", headers=H, json={"text": "Edited note"})
+        assert r.status_code == 200, r.text
+        notes = r.json()["task"]["notes"]
+        assert notes[0]["text"] == "Edited note" and notes[0]["id"] == note_id and notes[1]["text"] == "Second note"
+        assert notes[0]["updated_at"] >= notes[0]["created_at"]
+        r = await c.patch(f"/api/tasks/{tid}/notes/note_missing", headers=H, json={"text": "nope"})
+        assert r.status_code == 404
+        r = await c.patch(f"/api/tasks/{tid}/notes/{note_id}", headers=H, json={"text": ""})
+        assert r.status_code == 400
+
+        # persisted on the task detail and task list
+        r = await c.get(f"/api/tasks/{tid}", headers=H)
+        assert [n["text"] for n in r.json()["task"]["notes"]] == ["Edited note", "Second note"]
+        r = await c.get("/api/tasks", headers=H)
+        assert "notes" not in next(t for t in r.json()["tasks"] if t["id"] == tid)
+
+        # delete
+        r = await c.delete(f"/api/tasks/{tid}/notes/{note_id}", headers=H)
+        assert r.status_code == 200 and [n["text"] for n in r.json()["task"]["notes"]] == ["Second note"]
+        r = await c.delete(f"/api/tasks/{tid}/notes/{note_id}", headers=H)
+        assert r.status_code == 404
+        r = await c.delete(f"/api/tasks/{tid}/notes/note_missing", headers=H)
+        assert r.status_code == 404
 
 
 async def test_task_branches_endpoint_and_status_bar_info(home: Path, repo: Path, tmp_path: Path):

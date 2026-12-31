@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import sys
 import time
 import webbrowser
@@ -384,19 +385,45 @@ def reconfigure_stdio(streams=None) -> None:
             pass
 
 
+def _wait_for_port_release(host: str, port: int, timeout: float = 25.0) -> None:
+    """Wait until the old server stops listening on ``host:port`` (bounded).
+
+    A fixed delay is not enough under the desktop shell: active tasks can take a moment to
+    stop, and a Windows socket can linger. The replacement waits for the port to refuse
+    connections before uvicorn tries to bind, so the fresh process never dies with
+    EADDRINUSE right after an update.
+    """
+    probe = "127.0.0.1" if (not host or host in ("0.0.0.0", "*")) else ("::1" if host == "::" else host)
+    deadline = time.monotonic() + max(0.0, min(float(timeout), 60.0))
+    while True:
+        try:
+            with socket.create_connection((probe, int(port)), timeout=0.25):
+                pass
+        except OSError:
+            return  # nothing is listening — safe to bind
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.25)
+
+
 def _apply_restart_delay() -> None:
-    """Honour ``SALFA_RESTART_DELAY`` (seconds) set by the self-updater on the fresh process.
+    """Honour ``SALFA_RESTART_*`` env vars set by the self-updater on the fresh process.
 
     Waiting a moment lets the old server release its port before the new one binds — this
-    also works for the frozen binary, which has no Python launcher process.
+    also works for the frozen binary, which has no Python launcher process. The port wait
+    polls until the previous process actually closed the socket (robust on slow shutdowns
+    and Windows), then clears the env so child tools never inherit it.
     """
     raw = (os.environ.pop("SALFA_RESTART_DELAY", "") or "").strip()
-    if not raw:
-        return
-    try:
-        time.sleep(max(0.0, min(float(raw), 30.0)))
-    except ValueError:
-        pass
+    if raw:
+        try:
+            time.sleep(max(0.0, min(float(raw), 30.0)))
+        except ValueError:
+            pass
+    host = (os.environ.pop("SALFA_RESTART_WAIT_HOST", "") or "").strip()
+    port_raw = (os.environ.pop("SALFA_RESTART_WAIT_PORT", "") or "").strip()
+    if host and port_raw.isdigit():
+        _wait_for_port_release(host, int(port_raw))
 
 
 def main(argv: list[str] | None = None) -> int:

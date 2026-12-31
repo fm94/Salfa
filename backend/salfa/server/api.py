@@ -238,8 +238,8 @@ async def _finish_update_restart(rt) -> None:
     """
     await asyncio.sleep(0.8)
     try:
-        await rt.shutdown()
-    except Exception:  # noqa: BLE001 - best effort cleanup before exiting
+        await asyncio.wait_for(rt.shutdown(), timeout=5.0)
+    except BaseException:  # noqa: BLE001 - best effort cleanup; never block the restart
         pass
     os._exit(0)
 
@@ -765,7 +765,6 @@ async def add_task_pr(request: Request, tid: str, body: dict = Body(...)) -> dic
             tid,
             root=str(body.get("root") or ""),
             url=str(body.get("url") or ""),
-            title=str(body.get("title") or ""),
         )
     except ValueError as exc:
         raise _bad(str(exc)) from exc
@@ -778,6 +777,39 @@ async def delete_task_pr(request: Request, tid: str, pr_id: str) -> dict[str, An
     _task_or_404(rt, tid)
     try:
         task = rt.remove_pr(tid, pr_id)
+    except ValueError as exc:
+        raise _bad(str(exc), 404 if "not found" in str(exc) else 400) from exc
+    return {"ok": True, "task": public_task(task)}
+
+
+@router.post("/tasks/{tid}/notes", dependencies=[Depends(require_auth)])
+async def add_task_note(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        task = rt.add_note(tid, text=str(body.get("text") or ""))
+    except ValueError as exc:
+        raise _bad(str(exc)) from exc
+    return {"task": public_task(task)}
+
+
+@router.patch("/tasks/{tid}/notes/{note_id}", dependencies=[Depends(require_auth)])
+async def update_task_note(request: Request, tid: str, note_id: str, body: dict = Body(...)) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        task = rt.update_note(tid, note_id, text=str(body.get("text") or ""))
+    except ValueError as exc:
+        raise _bad(str(exc), 404 if "not found" in str(exc) else 400) from exc
+    return {"task": public_task(task)}
+
+
+@router.delete("/tasks/{tid}/notes/{note_id}", dependencies=[Depends(require_auth)])
+async def delete_task_note(request: Request, tid: str, note_id: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    _task_or_404(rt, tid)
+    try:
+        task = rt.delete_note(tid, note_id)
     except ValueError as exc:
         raise _bad(str(exc), 404 if "not found" in str(exc) else 400) from exc
     return {"ok": True, "task": public_task(task)}

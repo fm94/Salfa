@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -408,11 +409,27 @@ async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monk
 def test_spawn_restart_passes_desktop_watchdog_and_pid_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     captured: dict = {}
     monkeypatch.setattr(update_mod, "_detached_popen", lambda argv, **kw: captured.update(argv=argv, **kw))
+    monkeypatch.setenv("_PYI_PARENT_PROCESS_LEVEL", "2")
+    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", "/tmp/old-mei")
+    monkeypatch.setenv("_MEIPASS2", "/tmp/old-mei")
+    monkeypatch.setenv("PYINSTALLER_RESET_ENVIRONMENT", "1")
+    monkeypatch.setattr(sys, "_MEIPASS", "/tmp/old-mei", raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/old-mei:/usr/lib")
+    monkeypatch.setenv("PATH", "/tmp/old-mei:/usr/bin")
     update_mod.spawn_restart(str(tmp_path), "127.0.0.1", 8788, desktop=True, watch_parent_pid=4321)
     assert captured["env"]["SALFA_DESKTOP"] == "1"
     assert captured["env"]["SALFA_WATCH_PARENT_PID"] == "4321"
     assert captured["env"]["SALFA_RESTART_DELAY"] == "2.0"
+    assert captured["env"]["SALFA_RESTART_WAIT_HOST"] == "127.0.0.1"
+    assert captured["env"]["SALFA_RESTART_WAIT_PORT"] == "8788"
     assert "serve" in captured["argv"] and "--port" in captured["argv"]
+    # PyInstaller runtime variables must not leak into the replacement process
+    for leaked in ("_PYI_PARENT_PROCESS_LEVEL", "_PYI_APPLICATION_HOME_DIR", "_MEIPASS2", "PYINSTALLER_RESET_ENVIRONMENT"):
+        assert leaked not in captured["env"]
+    assert "/tmp/old-mei" not in captured["env"].get("LD_LIBRARY_PATH", "").split(os.pathsep)
+    assert "/usr/lib" in captured["env"]["LD_LIBRARY_PATH"].split(os.pathsep)
+    assert "/tmp/old-mei" not in captured["env"]["PATH"].split(os.pathsep)
+    assert "/usr/bin" in captured["env"]["PATH"].split(os.pathsep)
 
     monkeypatch.setenv("SALFA_ELECTRON_PID", "9876")
     assert update_mod.desktop_parent_pid() == 9876
@@ -420,6 +437,25 @@ def test_spawn_restart_passes_desktop_watchdog_and_pid_detection(tmp_path: Path,
     assert update_mod.desktop_parent_pid() is None or isinstance(update_mod.desktop_parent_pid(), int)
     assert update_mod._pid_alive(os.getpid()) is True
     assert update_mod._pid_alive(999_999_999) is False
+
+
+def test_clean_restart_env_keeps_app_settings_and_strips_runtime(monkeypatch: pytest.MonkeyPatch):
+    base = {
+        "_PYI_ARCHIVE_FILE": "/tmp/old/app.exe",
+        "_PYI_APPLICATION_HOME_DIR": "/tmp/old/mei",
+        "_PYI_PARENT_PROCESS_LEVEL": "1",
+        "_MEIPASS2": "/tmp/old/mei",
+        "PYINSTALLER_RESET_ENVIRONMENT": "1",
+        "LD_LIBRARY_PATH": "/tmp/old/mei:/opt/keep",
+        "PATH": "/usr/bin:/tmp/old/mei:/bin",
+        "SALFA_HOME": "/home/u/.salfa",
+        "HOME": "/home/u",
+    }
+    cleaned = update_mod.clean_restart_env(base, meipass="/tmp/old/mei")
+    assert cleaned["SALFA_HOME"] == "/home/u/.salfa" and cleaned["HOME"] == "/home/u"
+    assert cleaned["LD_LIBRARY_PATH"] == "/opt/keep"
+    assert cleaned["PATH"].split(os.pathsep) == ["/usr/bin", "/bin"]
+    assert not any(k.startswith("_PYI_") or k in ("_MEIPASS2", "PYINSTALLER_RESET_ENVIRONMENT") for k in cleaned)
 
 
 def test_update_cache_and_daily_auto_check(home: Path, monkeypatch: pytest.MonkeyPatch):
