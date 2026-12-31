@@ -40,6 +40,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   const [approval, setApproval] = useState<ApprovalMode>('auto');
+  const [subagents, setSubagents] = useState(true);
   const [title, setTitle] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -77,6 +78,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
     setAgentId(agent?.id || 'default');
     resetForAgent(agent, settings);
     setApproval((agent?.approval as ApprovalMode) || settings?.agent.approval_mode || 'auto');
+    setSubagents(settings?.subagents?.enabled !== false);
   };
 
   useEffect(() => {
@@ -168,6 +170,7 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
       model,
       reasoning_effort: effort || null,
       approval_mode: approval,
+      subagents_enabled: subagents,
       ...(title.trim() ? { title: title.trim() } : {}),
     });
     setCreating(false);
@@ -326,6 +329,26 @@ export function NewTaskDialog({ open, onClose }: { open: boolean; onClose: () =>
           <Field label="Title (optional)" hint="Leave empty and Salfa names the task from your first message.">
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Auto" maxLength={120} />
           </Field>
+        </div>
+
+        <div className="field">
+          <span className="field__label">Subagents</span>
+          <label className="newtask__check">
+            <input
+              type="checkbox"
+              checked={subagents}
+              disabled={ctx.loading || !!ctx.error || ctx.settings?.subagents?.enabled === false}
+              onChange={(e) => setSubagents(e.target.checked)}
+              data-testid="new-task-subagents"
+            />
+            <span>
+              <b>Enable subagents</b>
+              <span>
+                Let the main agent delegate self-contained work to fresh parallel subagents that report back a concise result.
+                {' '}Up to {ctx.settings?.subagents?.max_parallel ?? 3} run at once{ctx.settings?.subagents?.enabled === false ? ' (disabled in Settings → Subagents).' : ' (adjust in Settings → Subagents).'}
+              </span>
+            </span>
+          </label>
         </div>
 
         <div className="newtask__summary">

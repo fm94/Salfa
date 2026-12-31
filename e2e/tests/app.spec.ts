@@ -1849,7 +1849,7 @@ test('inline screenshots: assistant MEDIA: image renders inline in chat', async 
   await expect(answer).not.toContainText('MEDIA:');
 });
 
-test('new menu groups task and quick chat; sidebar rows show only the clean timestamp', async ({ page }) => {
+test('new menu groups task and quick chat; sidebar rows show timestamp and agent name', async ({ page }) => {
   await boot(page);
   // the old separate buttons are gone; one New button opens a small menu
   await expect(page.getByTestId('quick-chat')).toHaveCount(0);
@@ -1870,8 +1870,9 @@ test('new menu groups task and quick chat; sidebar rows show only the clean time
   const item = page.locator('[data-testid="task-item"]', { hasText: 'E2E compact row' });
   const meta = item.locator('.task-item__meta');
   await expect(meta).toContainText(/just now|\d+[mhd] ago/);
+  await expect(meta).toContainText('Default'); // agent name next to the time
+  await expect(item.getByTestId('task-agent')).toHaveText('Default');
   await expect(meta).not.toContainText('mock');
-  await expect(meta).not.toContainText('Default');
   await expect(meta).not.toContainText('Running');
   await expect(item.getByTestId('task-state-tag')).toHaveCount(0);
   await expect(page.locator('[data-testid="task-item"][data-kind="chat"]')).toHaveCount(0);
@@ -2082,4 +2083,110 @@ test('settings cleanup and direct update progress', async ({ page }) => {
   releaseApply();
   await expect(page.getByTestId('update-progress')).toHaveAttribute('data-phase', 'done');
   await expect(page.getByTestId('update-state')).toContainText('Updated to 9.9.9');
+});
+
+
+test('subagents: new-task checkbox default/off, sidebar agent name', async ({ page }) => {
+  await boot(page);
+  await openNewTask(page);
+  await expect(page.getByTestId('new-task-subagents')).toBeChecked();
+  const agentLabel = (await page.getByTestId('new-task-agent').locator('option:checked').textContent()) || '';
+  const agentName = agentLabel.split(' — ')[0].trim();
+  await page.getByTestId('new-task-workdir').fill(REPO);
+  await page.locator('.modal input[placeholder="Auto"]').fill('E2E subagents default on');
+  await page.getByTestId('create-task').click();
+  await expect(page.getByTestId('task-title')).toHaveText('E2E subagents default on');
+  const row = page.locator('.task-item.is-active');
+  await expect(row.getByTestId('task-agent')).toHaveText(agentName);
+
+  // per-task checkbox off removes the tool: a subagent call is rejected with a clear error
+  await openNewTask(page);
+  await expect(page.getByTestId('new-task-subagents')).toBeChecked();
+  await page.getByTestId('new-task-subagents').uncheck();
+  await page.getByTestId('new-task-workdir').fill(REPO);
+  await page.locator('.modal input[placeholder="Auto"]').fill('E2E subagents off');
+  await page.getByTestId('create-task').click();
+  await expect(page.getByTestId('task-title')).toHaveText('E2E subagents off');
+  await send(page, 'mock:subagent hello');
+  await expect(page.locator('.chat__inner')).toContainText('Done — subagent: Subagents are disabled', { timeout: 15_000 });
+  // tool cards live inside the turn's collapsed thinking section
+  const turn = page.getByTestId('turn-thinking').last();
+  await expect(turn).toBeVisible();
+  if ((await turn.getAttribute('data-open')) !== '1') await turn.getByTestId('turn-thinking-toggle').click();
+  const failed = turn.locator('[data-testid="tool-card"][data-tool="subagent"]');
+  await expect(failed).toHaveCount(1);
+  await expect(failed).toHaveClass(/is-fail/);
+  await failed.locator('.toolcard__head').click();
+  await expect(failed).toContainText('disabled for this task');
+});
+
+test('subagents: settings persist, parallel delegation and max-parallel limit', async ({ page }) => {
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-subagents').click();
+  const panel = page.locator('[data-testid="settings-section-subagents"]');
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId('subagents-enabled')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('subagents-max')).toHaveValue('3');
+
+  // global off → new task checkbox is disabled/unchecked
+  await page.getByTestId('subagents-enabled').click();
+  await page.getByTestId('save-subagents').click();
+  await expect(page.locator('.toast', { hasText: 'Subagent settings saved' }).last()).toBeVisible();
+  await openNewTask(page);
+  await expect(page.getByTestId('new-task-subagents')).toBeDisabled();
+  await expect(page.getByTestId('new-task-subagents')).not.toBeChecked();
+  await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+
+  // back on, max parallel 2, persisted across reload
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-subagents').click();
+  await page.getByTestId('subagents-enabled').click();
+  await page.getByTestId('subagents-max').fill('2');
+  await page.getByTestId('save-subagents').click();
+  await expect(page.locator('.toast', { hasText: 'Subagent settings saved' }).last()).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.app')).toBeVisible();
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-subagents').click();
+  await expect(page.getByTestId('subagents-enabled')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('subagents-max')).toHaveValue('2');
+
+  // 3 calls in one step with max_parallel=2: two fresh subagents run, the third is refused
+  await createTask(page, 'E2E subagent fanout');
+  await send(page, 'mock:subagents 3 delegated work');
+  await expect(page.locator('.chat__inner')).toContainText('Done — subagent', { timeout: 20_000 });
+  const turn = page.getByTestId('turn-thinking').last();
+  await expect(turn).toBeVisible();
+  if ((await turn.getAttribute('data-open')) !== '1') await turn.getByTestId('turn-thinking-toggle').click();
+  const cards = turn.locator('[data-testid="tool-card"][data-tool="subagent"]');
+  await expect(cards).toHaveCount(3);
+  await expect(turn.locator('[data-testid="tool-card"][data-tool="subagent"].is-ok')).toHaveCount(2);
+  await expect(turn.locator('[data-testid="tool-card"][data-tool="subagent"].is-fail')).toHaveCount(1);
+  await cards.nth(0).locator('.toolcard__head').click();
+  await expect(cards.nth(0)).toContainText('Subagent result: delegated work #1');
+  await cards.nth(2).locator('.toolcard__head').click();
+  await expect(cards.nth(2)).toContainText('Subagent limit reached');
+  await expect(cards.nth(2)).toContainText('at most 2');
+
+  // single delegation after the batch still works and returns just the result
+  const turnsBefore = await page.getByTestId('turn-thinking').count();
+  await send(page, 'mock:subagent solo check');
+  await expect(page.locator('.chat__inner')).toContainText('Subagent result: solo check', { timeout: 20_000 });
+  await expect(page.getByTestId('turn-thinking')).toHaveCount(turnsBefore + 1);
+  const soloTurn = page.getByTestId('turn-thinking').last();
+  if ((await soloTurn.getAttribute('data-open')) !== '1') await soloTurn.getByTestId('turn-thinking-toggle').click();
+  const soloCard = soloTurn.locator('[data-testid="tool-card"][data-tool="subagent"]');
+  await expect(soloCard).toHaveCount(1);
+  await expect(soloCard).toHaveClass(/is-ok/);
+  await soloCard.locator('.toolcard__head').click();
+  await expect(soloCard).toContainText('Subagent result: solo check');
+
+  // restore defaults for later specs
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-subagents').click();
+  await page.getByTestId('subagents-max').fill('3');
+  await page.getByTestId('save-subagents').click();
+  await expect(page.locator('.toast', { hasText: 'Subagent settings saved' }).last()).toBeVisible();
 });

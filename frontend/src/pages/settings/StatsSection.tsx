@@ -18,6 +18,7 @@ const PERIODS: { value: number; label: string }[] = [
 
 const PURPOSE_LABEL: Record<string, string> = {
   main: 'Tasks (main loop)',
+  subagent: 'Subagents',
   title: 'Title generation',
   compaction: 'Context compaction',
   reflection: 'Reflection (learning)',

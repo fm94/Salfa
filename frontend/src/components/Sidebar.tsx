@@ -168,6 +168,14 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                     </span>
                     <span className="task-item__meta">
                       <span>{relativeTime(t.updated_at)}</span>
+                      {!isQuick && (
+                        <>
+                          <span className="dot">·</span>
+                          <span className="task-item__agent" data-testid="task-agent" title={`Agent: ${agentName[t.agent_id] || t.agent_id}`}>
+                            {agentName[t.agent_id] || t.agent_id || 'Default'}
+                          </span>
+                        </>
+                      )}
                       {prCount > 0 && (
                         <span className="task-item__prs" title={`${prCount} pull request link${prCount === 1 ? '' : 's'}`} data-testid="task-pr-count">
                           <GitPullRequest size={10} />{prCount}

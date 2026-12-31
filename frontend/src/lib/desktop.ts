@@ -3,7 +3,6 @@
 interface SalfaDesktopApi {
   isDesktop: true;
   platform: 'darwin' | 'win32' | 'linux' | string;
-  isMac: boolean;
   minimize: () => void;
   toggleMaximize: () => void;
   close: () => void;

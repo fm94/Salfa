@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3, Bot, Brain, Check, Cpu, Info, KeyRound, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
+  BarChart3, Bot, Brain, Check, Cpu, GitFork, Info, KeyRound, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
@@ -21,6 +21,7 @@ const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[]
   { id: 'providers', label: 'Providers', icon: KeyRound, desc: 'Endpoints, keys, models' },
   { id: 'models', label: 'Models & auxiliary', icon: Cpu, desc: 'Default model + per-purpose routing' },
   { id: 'agent', label: 'Agent & compaction', icon: Bot, desc: 'Loop, shell, compaction, web access' },
+  { id: 'subagents', label: 'Subagents', icon: GitFork, desc: 'Delegation and parallel limits' },
   { id: 'approvals', label: 'Approvals', icon: ShieldCheck, desc: 'Modes and allow rules' },
   { id: 'context', label: 'Context & learning', icon: Brain, desc: 'Standards, memory, skills, reflection' },
   { id: 'appearance', label: 'Appearance', icon: Palette, desc: 'Theme, accent, status bar' },
@@ -189,6 +190,55 @@ function ModelsSection() {
     >
       <div className="aux-list">
         {AUX_ROWS.map((r) => <AuxRow key={r.purpose} {...r} />)}
+      </div>
+    </SectionCard>
+  );
+}
+
+/* ----------------------------------------------------------- subagents */
+
+function SubagentsSection() {
+  const settings = useStore((s) => s.settings)!;
+  const toast = useStore((s) => s.toast);
+  const [enabled, setEnabled] = useState(settings.subagents.enabled);
+  const [maxParallel, setMaxParallel] = useState(String(settings.subagents.max_parallel));
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    const n = Math.max(1, Math.min(10, Math.round(Number(maxParallel) || 3)));
+    setMaxParallel(String(n));
+    setSaving(true);
+    try {
+      await applySettingsPatch({ subagents: { enabled, max_parallel: n } });
+      toast('success', 'Subagent settings saved');
+    } catch { /* toast handled */ } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SectionCard
+      title="Subagents"
+      description="The main agent can delegate a self-contained side task to a subagent. Each subagent starts with a fresh conversation (no parent chat history), works with the same agent profile, workspace and approval rules, and returns only its final result — cheaper than re-injecting the whole context, and several can run in parallel. Tasks can still turn subagents off individually when you create them."
+    >
+      <div className="row" style={{ justifyContent: 'space-between', padding: '2px 0 12px' }}>
+        <div>
+          <div style={{ fontWeight: 550, fontSize: 13 }}>Enable subagents</div>
+          <div className="muted" style={{ fontSize: 12 }}>Offer the <code>subagent</code> tool to new and existing tasks (unless a task was created with subagents unchecked).</div>
+        </div>
+        <Switch checked={enabled} onChange={setEnabled} label="Enable subagents" testId="subagents-enabled" />
+      </div>
+      <div className="grid-2">
+        <Field label="Max parallel subagents" hint="How many subagents a task can run in the same step. Allowed range 1–10; default 3. Extra calls over the limit return an error.">
+          <Input
+            type="number" min={1} max={10} value={maxParallel}
+            onChange={(e) => setMaxParallel(e.target.value)}
+            data-testid="subagents-max"
+          />
+        </Field>
+      </div>
+      <div className="row" style={{ marginTop: 14 }}>
+        <Button variant="primary" icon={Save} loading={saving} onClick={save} data-testid="save-subagents">Save subagent settings</Button>
       </div>
     </SectionCard>
   );
@@ -912,6 +962,7 @@ export function SettingsPage({ section }: { section?: string }) {
           {sec === 'providers' && <ProvidersSettings />}
           {sec === 'models' && <ModelsSection />}
           {sec === 'agent' && <><AgentSection /><WebSection /><DebugSection /></>}
+          {sec === 'subagents' && <SubagentsSection />}
           {sec === 'approvals' && <ApprovalsSection />}
           {sec === 'context' && <ContextSection />}
           {sec === 'appearance' && <AppearanceSection />}

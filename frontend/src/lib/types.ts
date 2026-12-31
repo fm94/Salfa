@@ -74,6 +74,7 @@ export interface SettingsData {
     compaction: CompactionSettings;
     shell: { timeout_s: number; max_output_chars: number };
   };
+  subagents: { enabled: boolean; max_parallel: number };
   approvals: { rules: { tool: string; prefix: string | null; exact?: boolean }[] };
   learning: { mode: 'auto' | 'suggest' | 'off'; max_writes_per_task: number };
   memory: { enabled: boolean; memory_char_limit: number; user_char_limit: number; refresh: 'next_task' | 'new_epoch' };
@@ -453,6 +454,7 @@ export interface Task {
   title: string;
   title_source: string;
   kind?: 'task' | 'quick';
+  subagents_enabled?: boolean | number;
   agent_id: string;
   workdir: string;
   extra_dirs?: WorkspaceRoot[] | null;

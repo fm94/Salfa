@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import {
-  CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FilePen, FileText, Files, HelpCircle, ListTree, Search, SquareTerminal, XCircle,
+  Bot, CheckCircle2, ChevronDown, ChevronRight, CircleSlash, FilePen, FileText, Files, HelpCircle, ListTree, Search, SquareTerminal, XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { cls } from '../../lib/format';
@@ -19,6 +19,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   ask_user: HelpCircle,
   memory: ListTree,
   skill_view: FileText,
+  subagent: Bot,
 };
 
 function toolIcon(name: string): LucideIcon {
@@ -32,6 +33,7 @@ function toolSummary(name: string, args: Record<string, any>): string {
   if (name === 'grep') return [String(args.pattern || ''), args.include ? `in ${args.include}` : '', args.path ? `@ ${args.path}` : ''].filter(Boolean).join(' ').slice(0, 180);
   if (name === 'glob') return [String(args.pattern || ''), args.path ? `@ ${args.path}` : ''].filter(Boolean).join(' ').slice(0, 180);
   if (name === 'ask_user') return String(args.question || '').slice(0, 140);
+  if (name === 'subagent') return String(args.description || args.prompt || '').replace(/\s+/g, ' ').slice(0, 180);
   if (name === 'skill_view') return String(args.name || '') + (args.file ? ` · ${args.file}` : '');
   if (name === 'memory') {
     const ops = (args.operations || [{ action: args.action, target: args.target, content: args.content, old_text: args.old_text }]).filter(Boolean);

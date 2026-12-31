@@ -35,6 +35,11 @@
 }
 .newtask__summary svg { color: var(--accent-strong); flex: none; }
 .newtask__summary b { color: var(--text); font-weight: 600; }
+.newtask__check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-2); }
+.newtask__check:has(input:disabled) { opacity: 0.65; cursor: not-allowed; }
+.newtask__check > input { margin-top: 2px; accent-color: var(--accent); flex: none; }
+.newtask__check > span { display: flex; flex-direction: column; gap: 2px; font-size: 13px; font-weight: 600; }
+.newtask__check > span > span { font-size: 11.5px; font-weight: 400; color: var(--text-3); line-height: 1.45; }
 
 .chipselect { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .chip {
