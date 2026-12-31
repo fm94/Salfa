@@ -2014,7 +2014,7 @@ test('notes tab: add, edit, delete and persist task notes', async ({ page }) => 
 
 test('settings cleanup and direct update progress', async ({ page }) => {
   const baseStatus = {
-    available: true, enabled: true, version: '0.7.0', repository: 'fm94/Salfa',
+    available: true, enabled: true, version: '0.8.0', repository: 'fm94/Salfa',
     repo: 'https://github.com/fm94/Salfa', repo_url: 'https://github.com/fm94/Salfa',
     error: '', mode: 'binary', branch: 'releases', current_branch: 'releases',
     ahead: 0, behind: 1, commits: [], can_update: true, dirty: false, dirty_files: [], dirty_count: 0,
@@ -2036,7 +2036,7 @@ test('settings cleanup and direct update progress', async ({ page }) => {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        ok: true, error: '', before: '0.7.0', after: '9.9.9', steps: [], restarting: false,
+        ok: true, error: '', before: '0.8.0', after: '9.9.9', steps: [], restarting: false,
         status: { ...baseStatus, reason: 'up_to_date', behind: 0, can_update: false, latest_version: '9.9.9', latest_tag: 'v9.9.9' },
       }),
     });
