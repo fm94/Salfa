@@ -30,7 +30,8 @@ from .agents import Agent, AgentStore
 from .agent.compact import compact_task
 from .agent.context import build_chat_request, context_snapshot
 from .agent.learning import run_reflection
-from .agent.prompt import build_epoch_payload
+from .agent.prompt import build_epoch_payload, build_subagent_system_prompt
+from .agent.subagent import run_subagent
 from .agent.refs import extract_symbols, find_symbol_block, parse_refs
 from .agent.think import ThinkSplitter
 from .approval import add_rule, needs_approval, remember_rule_for
@@ -52,7 +53,14 @@ from .skills.store import SkillStore
 from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin
 from .tools.repair import repair_tool_call
-from .tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS, READ_ONLY_TOOLS, WEB_TOOL_NAMES
+from .tools.schemas import (
+    BUILTIN_TOOL_NAMES,
+    BUILTIN_TOOLS,
+    READ_ONLY_TOOLS,
+    WEB_TOOL_NAMES,
+    subagent_max_parallel,
+    subagents_enabled_for,
+)
 from .util import atomic_write_text, dumps, ensure_within, new_id, now, sha256_text
 
 logger = logging.getLogger("salfa.runtime")
@@ -660,22 +668,24 @@ class TaskSession:
         name, args, notes = repair_tool_call(str(tc["name"]), parsed)
         return name, args, None, notes
 
-    def _is_parallel_read(self, tc: dict[str, str]) -> bool:
-        return str(tc.get("name") or "") in READ_ONLY_TOOLS
+    def _is_parallel_call(self, tc: dict[str, str]) -> bool:
+        name = str(tc.get("name") or "")
+        return name in READ_ONLY_TOOLS or name == "subagent"
 
     async def _run_tool_batch(self, task: dict[str, Any], agent: Agent, tool_calls: list[dict[str, str]]) -> None:
         """Run one assistant message's tool calls. Consecutive read-only calls (read_file, grep,
-        glob, skill_view, web_search, web_extract) execute concurrently; everything else
-        (writes, shell, approvals, ask_user, workflow) is a sequential barrier. Results are
-        persisted in the original call order so the replayed transcript is deterministic."""
+        glob, skill_view, web_search, web_extract) and consecutive subagent calls execute
+        concurrently; everything else (writes, shell, approvals, ask_user, workflow) is a
+        sequential barrier. Results are persisted in the original call order so the replayed
+        transcript is deterministic."""
         i = 0
         while i < len(tool_calls):
             if self.stop_requested:
                 break
-            if self._is_parallel_read(tool_calls[i]):
+            if self._is_parallel_call(tool_calls[i]):
                 j = i
                 run: list[dict[str, str]] = []
-                while j < len(tool_calls) and self._is_parallel_read(tool_calls[j]):
+                while j < len(tool_calls) and self._is_parallel_call(tool_calls[j]):
                     run.append(tool_calls[j])
                     j += 1
                 if len(run) >= 2:
@@ -686,6 +696,34 @@ class TaskSession:
                 continue
             await self._handle_tool_call(task, agent, tool_calls[i])
             i += 1
+
+    def _subagent_gate(self, task: dict[str, Any], agent: Agent) -> str | None:
+        """Return an error message when the subagent tool must not run for this task."""
+        settings = self.rt.settings
+        if str(task.get("kind") or "task") == "quick":
+            return "Subagents are only available in tasks, not quick chats."
+        if not settings.subagents.enabled:
+            return "Subagents are disabled — enable them in Settings → Subagents."
+        if not bool(task.get("subagents_enabled", 1)):
+            return "Subagents are disabled for this task (enable the checkbox when creating a task)."
+        if not agent.allows_tool("subagent"):
+            return f"Tool `subagent` is not enabled for agent '{agent.name}'."
+        return None
+
+    async def _run_subagent_tool(
+        self, task: dict[str, Any], agent: Agent, args: dict[str, Any], tool_call_id: str
+    ) -> dict[str, Any]:
+        try:
+            res = await run_subagent(self.rt, task, agent, args, parent_call_id=tool_call_id)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "content": f"Subagent failed unexpectedly: {exc}", "meta": {"subagent": True}}
+        # Recompute the Changes summary once per subagent only when it actually touched files.
+        if (res.get("meta") or {}).get("files_touched"):
+            try:
+                await asyncio.to_thread(self.rt.emit_files_changed, task["id"])
+            except Exception:  # noqa: BLE001
+                pass
+        return res
 
     async def _handle_parallel_reads(self, task: dict[str, Any], agent: Agent, calls: list[dict[str, str]]) -> None:
         rt = self.rt
@@ -699,11 +737,35 @@ class TaskSession:
             rt.emit(task_id, "tool.started", {"tool_call_id": tc["id"], "name": name, "args": {} if parse_err else args}, persist=False)
             prepared.append({"tc": tc, "name": name, "args": args, "parse_err": parse_err, "notes": notes, "pre": None, "res": None, "sig": ""})
         runnable: list[dict[str, Any]] = []
+        max_subagents = subagent_max_parallel(settings)
+        subagents_used = 0
         for p in prepared:
             name = p["name"]
             args = p["args"]
             if p["parse_err"]:
                 p["pre"] = (False, f"Tool call rejected: {p['parse_err']}. Provide a JSON object matching the tool schema.", {})
+            elif name == "subagent":
+                gate = self._subagent_gate(task, agent)
+                if gate:
+                    p["pre"] = (False, gate, {})
+                    continue
+                sig = self._tool_sig(name, args)
+                p["sig"] = sig
+                if subagents_used >= max_subagents:
+                    p["pre"] = (
+                        False,
+                        f"Subagent limit reached: at most {max_subagents} subagent(s) can run in parallel per task step "
+                        "(Settings → Subagents → Max parallel, up to 10). Wait for these results, then delegate more if needed.",
+                        {"limit_reached": True},
+                    )
+                    continue
+                blocked = self._guardrail_block(name, sig)
+                if blocked:
+                    self._count_blocked(sig)
+                    p["pre"] = (False, blocked, {"guardrail": True})
+                    continue
+                subagents_used += 1
+                runnable.append(p)
             elif name not in BUILTIN_TOOL_NAMES:
                 p["pre"] = (False, f"Unknown tool `{name}`. Only the tools in your tool definitions can be called directly. "
                                    "For MCP servers and custom tools use the `salfa` CLI: `salfa tool list` then `salfa tool call <name> '<json>'`.", {})
@@ -725,6 +787,8 @@ class TaskSession:
 
         async def _exec(p: dict[str, Any]) -> dict[str, Any]:
             try:
+                if p["name"] == "subagent":
+                    return await self._run_subagent_tool(task, agent, p["args"], p["tc"]["id"])
                 return await execute_builtin(ctx, p["name"], p["args"])
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "content": f"Tool `{p['name']}` failed unexpectedly: {exc}", "meta": {}}
@@ -868,6 +932,31 @@ class TaskSession:
             return
         if name == "workflow_update":
             await self._handle_workflow_update(task, args, finish)
+            return
+        if name == "subagent":
+            gate = self._subagent_gate(task, agent)
+            if gate:
+                await finish(False, gate)
+                return
+            sig = self._tool_sig(name, args)
+            blocked = self._guardrail_block(name, sig)
+            if blocked:
+                self._count_blocked(sig)
+                await finish(False, blocked, {"guardrail": True})
+                return
+            result = await self._run_subagent_tool(task, agent, args, tool_call_id)
+            ok = bool(result.get("ok"))
+            meta = dict(result.get("meta") or {})
+            content_base = str(result.get("content") or "")
+            content_out = content_base
+            st = self._tool_stats.get(sig)
+            if st and st.get("same", 0) >= 2:
+                content_out += (
+                    f"\n\n[Note: identical call repeated {st['same'] + 1} times with the same result. "
+                    "If you are stuck in a loop, change your approach.]"
+                )
+            await finish(ok, content_out, meta)
+            self._note_tool_result(name, sig, content_base, ok, meta)
             return
         if name not in BUILTIN_TOOL_NAMES:
             await finish(
@@ -1396,6 +1485,7 @@ class Runtime:
         title: str | None = None,
         send_mode: str | None = None,
         kind: str = "task",
+        subagents_enabled: bool = True,
         extra_dirs: list[Any] | None = None,
         defer_baseline: bool = False,
     ) -> dict[str, Any]:
@@ -1439,6 +1529,7 @@ class Runtime:
         task = self.db.create_task(
             agent_id=agent.id,
             kind=kind,
+            subagents_enabled=bool(subagents_enabled) if kind == "task" else False,
             workdir=str(wd) if wd else "",
             extra_dirs=extras,
             provider_id=provider_id,
@@ -1530,6 +1621,7 @@ class Runtime:
         git_root = self.tracker.git_root(str(wd)) if (wd and not quick) else None
         has_git = git_root is not None
         workflow_text = workflow_mod.PROMPT_INSTRUCTIONS if kind == "task" else ""
+        subagents_on = kind == "task" and subagents_enabled_for(task, agent, settings)
         payload = build_epoch_payload(
             agent=agent,
             settings=settings,
@@ -1544,6 +1636,7 @@ class Runtime:
             git_root=str(git_root or ""),
             workflow_text=workflow_text,
             kind=kind,
+            subagents_enabled=subagents_on,
         )
         cfg = self.sm.get_provider_config(task["provider_id"])
         mspec = cfg.model(task["model"]) if cfg else None
@@ -1565,6 +1658,26 @@ class Runtime:
         if updated:
             self.emit(task_id, "task.updated", {"task": updated})
         return updated
+
+    def subagent_system_prompt(self, task: dict[str, Any], agent: Agent) -> str:
+        """Build the fresh system prompt for one delegated subagent conversation."""
+        settings = self.settings
+        memory_snap = self.memory.snapshot() if settings.memory.enabled else {"memory": "", "user": ""}
+        roots = self.workspace(task)
+        wd = Path(task["workdir"]) if task.get("workdir") else None
+        git_root = self.tracker.git_root(str(wd)) if wd else None
+        return build_subagent_system_prompt(
+            agent=agent,
+            settings=settings,
+            skills=self.skills,
+            memory_snapshot=memory_snap,
+            workdir=wd,
+            approval_mode=task["approval_mode"],
+            has_git=git_root is not None,
+            workspace=roots,
+            git_branch=_read_git_branch(git_root),
+            git_root=str(git_root or ""),
+        )
 
     def _epoch_drifted(self, task: dict[str, Any]) -> bool:
         if str(task.get("kind") or "task") == "quick":
@@ -2101,20 +2214,27 @@ class Runtime:
                 cost = 0.0
                 cost_source = "unknown"
         self.db.log_usage(task["id"], purpose, task["provider_id"], task["model"], usage, latency_ms, cost)
-        if purpose != "main":
+        if purpose not in ("main", "subagent"):
             return
+        # Subagent calls run concurrently and must accumulate into the same task totals without
+        # racing or overwriting the main conversation's context meter / last_usage snapshot.
+        task = self.db.get_task(task["id"]) or task
         ti = int(task.get("tokens_in") or 0) + int(usage.get("input_tokens") or 0)
         tc = int(task.get("tokens_cached") or 0) + int(usage.get("cached_tokens") or 0)
         to = int(task.get("tokens_out") or 0) + int(usage.get("output_tokens") or 0)
         total_cost = float(task.get("cost_usd") or 0) + cost
-        ctx_tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
-        last = {
-            **usage,
-            "latency_ms": latency_ms,
-            "cost_usd": round(cost, 6),
-            "cost_source": cost_source,
-            "cache_rate": (usage.get("cached_tokens", 0) / usage["input_tokens"]) if usage.get("input_tokens") else 0.0,
-        }
+        if purpose == "main":
+            ctx_tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+            last = {
+                **usage,
+                "latency_ms": latency_ms,
+                "cost_usd": round(cost, 6),
+                "cost_source": cost_source,
+                "cache_rate": (usage.get("cached_tokens", 0) / usage["input_tokens"]) if usage.get("input_tokens") else 0.0,
+            }
+        else:
+            ctx_tokens = int(task.get("context_tokens") or 0)
+            last = task.get("last_usage") or {}
         updated = self.db.update_task(
             task["id"], tokens_in=ti, tokens_cached=tc, tokens_out=to, cost_usd=total_cost, context_tokens=ctx_tokens, last_usage=last,
         )

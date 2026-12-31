@@ -127,7 +127,12 @@ async def test_debug_capture_records_request_and_response(home: Path, repo: Path
     body = req["body"]
     assert body["provider"] == "mock" and body["stream"] is True
     assert "Salfa" in body["system"] and "## Operating rules" in body["system"]
-    assert body["tools"] == BUILTIN_TOOL_NAMES
+    assert body["tools"] == [
+        *[t for t in BUILTIN_TOOL_NAMES if t not in ("workflow_plan", "workflow_update")],
+        "subagent",
+        "workflow_plan",
+        "workflow_update",
+    ]
     assert body["messages"] == [{"role": "user", "content": "hello debug world"}]
     res = full["response"]
     assert res["text"] == "Mock reply: hello debug world" and res["finish_reason"] == "stop"

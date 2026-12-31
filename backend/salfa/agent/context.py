@@ -11,7 +11,7 @@ from ..agents import Agent
 from ..attachments import MAX_NATIVE_IMAGES
 from ..config import Settings
 from ..providers.base import ChatRequest
-from ..tools.schemas import tools_for_task
+from ..tools.schemas import subagents_enabled_for, tools_for_task
 from ..util import estimate_messages_tokens, estimate_tokens
 
 AttachmentLookup = Callable[[str], dict[str, Any] | None]
@@ -109,6 +109,7 @@ def task_tools(task: dict[str, Any], agent: Agent, settings: Settings | None = N
         agent,
         kind=str(task.get("kind") or "task"),
         web_enabled=web_enabled,
+        subagents_enabled=subagents_enabled_for(task, agent, settings),
     )
 
 

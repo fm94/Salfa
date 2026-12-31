@@ -716,6 +716,7 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             title=body.get("title") or None,
             send_mode=body.get("send_mode") or None,
             kind=kind,
+            subagents_enabled=bool(body.get("subagents_enabled", True)),
             extra_dirs=body.get("extra_dirs") if isinstance(body.get("extra_dirs"), list) else None,
             defer_baseline=True,
         )

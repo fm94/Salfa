@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL,
   title_source TEXT NOT NULL DEFAULT 'auto',
   kind TEXT NOT NULL DEFAULT 'task',
+  subagents_enabled INTEGER NOT NULL DEFAULT 1,
   agent_id TEXT NOT NULL DEFAULT 'default',
   workdir TEXT NOT NULL,
   extra_dirs TEXT,
@@ -215,6 +216,7 @@ class Database:
             migrations = {
                 "learned": "ALTER TABLE tasks ADD COLUMN learned INTEGER NOT NULL DEFAULT 0",
                 "kind": "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'",
+                "subagents_enabled": "ALTER TABLE tasks ADD COLUMN subagents_enabled INTEGER NOT NULL DEFAULT 1",
                 "extra_dirs": "ALTER TABLE tasks ADD COLUMN extra_dirs TEXT",
                 "lifecycle": "ALTER TABLE tasks ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'active'",
                 "prs": "ALTER TABLE tasks ADD COLUMN prs TEXT",
@@ -255,6 +257,7 @@ class Database:
             "title": fields.pop("title", "New task"),
             "title_source": fields.pop("title_source", "auto"),
             "kind": fields.pop("kind", "task"),
+            "subagents_enabled": 1 if fields.pop("subagents_enabled", True) else 0,
             "agent_id": fields.pop("agent_id", "default"),
             "workdir": fields.pop("workdir", ""),
             "extra_dirs": dumps(fields.pop("extra_dirs", None) or []),

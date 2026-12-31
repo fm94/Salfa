@@ -197,6 +197,39 @@ class MockClient:
         elif req.purpose == "title":
             raw = re.sub(r"\s+", " ", last_user).strip()
             text = "Mock: " + (raw[:36] + ("…" if len(raw) > 36 else "") if raw else "New task")
+        elif req.purpose == "subagent":
+            # the runtime appends "\n\n## Additional context\n…" to the brief; mock directives
+            # read only the actual brief so the context doesn't leak into paths/results
+            prompt = last_user.split("\n\n## Additional context", 1)[0].strip()
+            if any(c.startswith("mock:cut ") for c in user_texts):
+                if last_user.startswith("Your reply was cut off"):
+                    text = "part2"
+                else:
+                    text = "part1"
+                    finish_override = "length"
+            elif prompt.startswith("mock:sleep "):
+                rest = prompt[len("mock:sleep ") :]
+                secs_raw, _, label = rest.partition(" ")
+                try:
+                    secs = max(0.0, min(30.0, float(secs_raw)))
+                except ValueError:
+                    secs = 0.0
+                await asyncio.sleep(secs)
+                text = "Subagent result: " + (label.strip() or "slept")
+            elif prompt.startswith("mock:child_write "):
+                path = prompt[len("mock:child_write ") :].strip() or "child.txt"
+                if last.get("role") == "tool":
+                    text = f"Subagent result: wrote {path}"
+                else:
+                    tool_calls = [{"id": new_id("call", 4), "name": "write_file", "arguments": dumps({"path": path, "content": "subagent was here\n"})}]
+            elif prompt.startswith("mock:child_nested "):
+                text = "Subagent result: " + prompt
+                if last.get("role") == "tool":
+                    text = "Subagent result: nested tool error observed"
+                else:
+                    tool_calls = [{"id": new_id("call", 4), "name": "subagent", "arguments": dumps({"description": "nested", "prompt": "should not run"})}]
+            else:
+                text = "Subagent result: " + re.sub(r"\s+", " ", prompt)[:240]
         elif shell_dirs:
             # loop tests: keep issuing the same shell call while tools are offered; during the
             # tool-free wrap-up step (tools=[]) answer with text instead
@@ -219,6 +252,31 @@ class MockClient:
             tool_calls = [
                 {"id": new_id("call", 4), "name": "read_file", "arguments": dumps({"path": p})}
                 for p in paths
+            ]
+        elif last.get("role") == "user" and last_user.startswith("mock:subagents "):
+            rest = last_user[len("mock:subagents ") :].strip()
+            count_raw, _, prompt = rest.partition(" ")
+            try:
+                count = max(1, min(10, int(count_raw)))
+            except ValueError:
+                count = 1
+            prompt = prompt.strip() or "do the delegated task"
+            tool_calls = [
+                {
+                    "id": new_id("call", 4),
+                    "name": "subagent",
+                    "arguments": dumps({"description": f"Subtask {i + 1}", "prompt": f"{prompt} #{i + 1}"}),
+                }
+                for i in range(count)
+            ]
+        elif last.get("role") == "user" and last_user.startswith("mock:subagent "):
+            prompt = last_user[len("mock:subagent ") :].strip() or "do the delegated task"
+            tool_calls = [
+                {
+                    "id": new_id("call", 4),
+                    "name": "subagent",
+                    "arguments": dumps({"description": "Delegated task", "prompt": prompt, "context": "Mock context line."}),
+                }
             ]
         elif last.get("role") == "user" and last_user.startswith("mock:length "):
             text = last_user[len("mock:length ") :].strip() or "partial answer"

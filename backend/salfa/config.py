@@ -124,6 +124,13 @@ class AgentSettings(_Model):
     shell: ShellSettings = Field(default_factory=ShellSettings)
 
 
+class SubagentsSettings(_Model):
+    """Subagent delegation: fresh isolated conversations with bounded parallel fan-out."""
+
+    enabled: bool = True
+    max_parallel: int = Field(default=3, ge=1, le=10)  # concurrent subagents per task step (max 10)
+
+
 class ApprovalRule(_Model):
     tool: str
     prefix: str | None = None  # e.g. shell command prefix "npm test"
@@ -273,6 +280,7 @@ class Settings(_Model):
     auxiliary: AuxSettings = Field(default_factory=AuxSettings)
     providers: dict[str, ProviderSettings] = Field(default_factory=dict)
     agent: AgentSettings = Field(default_factory=AgentSettings)
+    subagents: SubagentsSettings = Field(default_factory=SubagentsSettings)
     approvals: ApprovalsSettings = Field(default_factory=ApprovalsSettings)
     learning: LearningSettings = Field(default_factory=LearningSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)

@@ -253,19 +253,85 @@ WORKFLOW_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+# Subagent delegation tool (tasks only, gated by settings.subagents.enabled and the task's
+# subagents_enabled flag). One call = one fresh child conversation that returns its final
+# result; several calls in one assistant step run concurrently up to max_parallel.
+SUBAGENT_TOOL = _fn(
+    "subagent",
+    (
+        "Delegate a self-contained side task to a fresh subagent. The subagent starts with a new, "
+        "empty conversation: it sees only `description`, `prompt` and optional `context` (plus the "
+        "project system prompt and workspace) — never this conversation's history. Give it a complete, "
+        "self-contained brief and a clear definition of what to return. It can use the file/shell/web/"
+        "skill tools (no ask_user, memory, workflow or further subagents). Returns only the subagent's "
+        "final result, which keeps this main context lean. Issue several `subagent` calls in the SAME "
+        "step to run them in parallel (bounded by Settings → Subagents → Max parallel; default 3, max "
+        "10); extra calls over the limit return an error. Prefer it for independent research, isolated "
+        "coding/verification subtasks, or a second opinion; do the work directly when it is small or "
+        "depends on much of the current conversation unless you summarize what it needs."
+    ),
+    {
+        "description": {"type": "string", "description": "Short 3-8 word label for this delegated task (shown in the tool card)."},
+        "prompt": {
+            "type": "string",
+            "description": "Complete, self-contained instructions for the subagent: the goal, relevant paths, constraints, and exactly what to report back.",
+        },
+        "context": {
+            "type": "string",
+            "description": "Optional extra background or constraints appended to the brief (findings, snippets, decisions).",
+        },
+    },
+    ["description", "prompt"],
+)
+SUBAGENT_TOOLS = [SUBAGENT_TOOL]
+SUBAGENT_TOOL_NAMES = {"subagent"}
+# Tools never offered to a subagent (no user interaction, no global memory edits, no workflow
+# ownership, no recursive delegation).
+SUBAGENT_EXCLUDED_TOOLS = {"subagent", "ask_user", "memory", "workflow_plan", "workflow_update"}
+
+
+def subagents_enabled_for(task: dict[str, Any], agent: Any, settings: Any = None) -> bool:
+    """True when a regular task may use the subagent tool right now."""
+    if str(task.get("kind") or "task") != "task":
+        return False
+    if settings is not None:
+        cfg = getattr(settings, "subagents", None)
+        if cfg is not None and not bool(getattr(cfg, "enabled", True)):
+            return False
+    if not bool(task.get("subagents_enabled", 1)):
+        return False
+    return bool(agent.allows_tool("subagent"))
+
+
+def subagent_max_parallel(settings: Any) -> int:
+    try:
+        n = int(getattr(getattr(settings, "subagents", None), "max_parallel", 3))
+    except (TypeError, ValueError):
+        n = 3
+    return max(1, min(10, n))
+
+
 def tools_for_task(
-    agent: Any, *, kind: str = "task", web_enabled: bool = True
+    agent: Any, *, kind: str = "task", web_enabled: bool = True, subagents_enabled: bool = False
 ) -> list[dict[str, Any]]:
     """Tool schemas exposed for one conversation.
 
     Quick chats always get the fixed web tools (``web_search`` / ``web_extract`` while
-    ``web.enabled``). Regular tasks get the agent-filtered builtins plus ``workflow_plan`` /
-    ``workflow_update``.
+    ``web.enabled``). Regular tasks get the agent-filtered builtins, optionally ``subagent``,
+    plus ``workflow_plan`` / ``workflow_update``.
     """
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
+    if subagents_enabled and agent.allows_tool("subagent"):
+        tools = [*tools, *SUBAGENT_TOOLS]
     return tools + WORKFLOW_TOOLS
+
+
+def tools_for_subagent(agent: Any, *, web_enabled: bool = True) -> list[dict[str, Any]]:
+    """Tool schemas offered inside a child conversation (fresh context, no nesting)."""
+    base = tools_for_agent(agent, web_enabled=web_enabled)
+    return [t for t in base if t["function"]["name"] not in SUBAGENT_EXCLUDED_TOOLS]
 
 
 def tools_for_agent(
@@ -292,7 +358,7 @@ def tools_for_agent(
 
 
 def tool_schema(name: str) -> dict[str, Any] | None:
-    for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:
+    for t in [*BUILTIN_TOOLS, *SUBAGENT_TOOLS, *WORKFLOW_TOOLS]:
         if t["function"]["name"] == name:
             return t["function"]["parameters"]
     return None
