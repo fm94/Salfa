@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
 from contextlib import AsyncExitStack
 from typing import Any
 
 from ..config import MCPServerSettings
-from ..util import truncate_text
+from ..util import clean_child_env, truncate_text
 
 # NOTE: the official ``mcp`` SDK is imported lazily inside the methods below. Importing it
 # costs ~450 ms and ~20 MB RSS at startup (it pulls pydantic model trees for every protocol
@@ -69,8 +68,9 @@ class MCPManager:
         from mcp import StdioServerParameters
 
         # A configured MCP server is a third-party process: it gets the inherited environment
-        # minus the Salfa API token (explicit cfg.env entries still win if a server really needs it).
-        env = {k: v for k, v in os.environ.items() if k != "SALFA_TOKEN"}
+        # minus the Salfa API token / provider keys (explicit cfg.env entries still win if a
+        # server really needs something).
+        env = clean_child_env()
         env.update({str(k): str(v) for k, v in (cfg.env or {}).items()})
         return StdioServerParameters(command=cfg.command, args=[str(a) for a in (cfg.args or [])], env=env)
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .diffutil import make_added_file_hunks, parse_unified_diff, public_file
-from .util import truncate_text
+from .util import clean_child_env, truncate_text
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MAX_DIFF_CHARS = 3_000_000
@@ -25,6 +25,7 @@ def _git(root: str, *args: str, timeout: float = 60.0) -> tuple[int, str, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
+            env=clean_child_env(),
         )
         return proc.returncode, proc.stdout.decode("utf-8", errors="replace"), proc.stderr.decode("utf-8", errors="replace")
     except FileNotFoundError:

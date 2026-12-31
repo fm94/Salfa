@@ -82,6 +82,20 @@ background tasks), and mounts the WebSocket + SPA routes.
   (`script-src 'self'` plus the per-page token nonce, `style-src 'self' 'unsafe-inline'`,
   images/media from self/data/blob/http(s), `connect-src 'self' ws: wss: http: https:`,
   `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
+- **Active content stays inert**: attachments and workspace raw files are served inline only
+  for raster images (`png/jpeg/gif/webp/bmp`) that pass magic-byte sniffing (extension alone
+  never promotes bytes to an image). Everything else — HTML, SVG, JS, PDFs, opaque uploads —
+  is sent with `Content-Disposition: attachment`, `Content-Type: application/octet-stream`
+  for raw workspace files, and a `default-src 'none'; sandbox` CSP. Office attachments cap
+  decompressed XML (zip-bomb guard).
+- **Child-process env hygiene**: `util.clean_child_env()` drops `SALFA_TOKEN` and
+  `SALFA_*_(API_KEY|TOKEN|SECRET|PASSWORD|PASSWD)` from custom tools, MCP stdio servers,
+  git commands (skills install, changes, review, branches), update steps, the web worker and
+  the terminal; the agent shell receives only its task token explicitly. `.env` writes escape
+  newlines/CR/tabs so a value can never inject extra variables. `web_extract` validates the
+  connected peer IP after DNS resolution (DNS-rebinding defence), bounds HTML nesting depth,
+  and the terminal WebSocket caps input frames (64 KiB raw / 32 KiB input) and ignores bad
+  resize frames.
 
 ## 3. REST API reference
 

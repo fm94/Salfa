@@ -1805,7 +1805,10 @@ class Runtime:
         row = self.db.get_attachment(attachment_id)
         if row is None or row.get("task_id") != task_id:
             raise ValueError("attachment not found")
-        path = self.paths.home / str(row.get("path") or "")
+        try:
+            path = ensure_within(self.paths.attachments_dir, self.paths.home / str(row.get("path") or ""))
+        except ValueError as exc:
+            raise ValueError("attachment not found") from exc
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -1816,7 +1819,10 @@ class Runtime:
         row = self.db.get_attachment(attachment_id)
         if row is None:
             return None
-        path = self.paths.home / str(row.get("path") or "")
+        try:
+            path = ensure_within(self.paths.attachments_dir, self.paths.home / str(row.get("path") or ""))
+        except ValueError:
+            return None
         if not path.is_file():
             return None
         return row, path
@@ -1851,6 +1857,8 @@ class Runtime:
             if resolved in seen_paths:
                 continue
             try:
+                if path.stat().st_size > attachments_mod.MAX_GENERATED_IMAGE_BYTES:
+                    continue
                 data = path.read_bytes()
             except OSError:
                 continue
@@ -2593,8 +2601,9 @@ class Runtime:
         target = ensure_within(wd, Path(rel or ""))
         if not target.is_file():
             raise ValueError("file not found")
-        raw = target.read_bytes()
-        size = len(raw)
+        size = target.stat().st_size
+        with target.open("rb") as fh:
+            raw = fh.read(600_001)  # only the preview window; never slurp huge files
         mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         binary = b"\x00" in raw[:8192]
         truncated = size > 600_000

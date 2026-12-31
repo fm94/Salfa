@@ -28,12 +28,29 @@ from typing import Any
 
 from . import __version__
 from .tls import httpx_verify
+from .util import clean_child_env
 
 MAX_STEP_OUTPUT = 4000
 MAX_ASSET_BYTES = 512 * 1024 * 1024
 DEFAULT_REPOSITORY = "fm94/Salfa"
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_REF_NAME_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def _valid_git_name(value: str) -> bool:
+    """Reject option-like or revision-expression git ref/remote names from settings."""
+    return (
+        bool(value)
+        and bool(_REF_NAME_RE.match(value))
+        and not value.startswith("-")
+        and ".." not in value
+        and "@{" not in value
+        and "//" not in value
+        and not value.endswith(("/", ".", ".lock"))
+        and not any(ch in value for ch in " ~^:?*[\\")
+    )
+
 GITHUB_API = "https://api.github.com"
 RELEASE_CACHE_TTL = 120.0
 _RELEASE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -53,7 +70,7 @@ def is_frozen() -> bool:
 # ---------------------------------------------------------------------------
 
 def _run(cmd: list[str] | str, *, cwd: Path | None = None, timeout: float = 120.0, shell: bool = False) -> tuple[int, str]:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "npm_config_yes": "true"}
+    env = {**clean_child_env(), "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "npm_config_yes": "true"}
     try:
         proc = subprocess.run(
             cmd if shell or isinstance(cmd, str) else list(cmd),
@@ -123,6 +140,11 @@ def check_status(repo: Path | None, *, remote: str = "origin", branch: str = "",
     out["detached"] = (not current) or current == "HEAD"
     target = (branch or "").strip() or (current if not out["detached"] else "main")
     out["branch"] = target
+    remote = (remote or "origin").strip()
+    if not _valid_git_name(target) or not _valid_git_name(remote):
+        out["error"] = "invalid update branch or remote name in settings."
+        out["reason"] = "invalid_setting"
+        return out
 
     rc, sha = _git(repo, "rev-parse", "HEAD")
     out["sha"] = sha.strip()[:12] if rc == 0 else ""
@@ -137,7 +159,6 @@ def check_status(repo: Path | None, *, remote: str = "origin", branch: str = "",
     out["dirty_count"] = len(dirty)
     out["dirty"] = bool(dirty)
 
-    remote = (remote or "origin").strip()
     out["remote"] = remote
     rc, remotes = _git(repo, "remote")
     if rc != 0 or remote not in remotes.split():
@@ -543,6 +564,8 @@ def apply_package_update(*, repository: str = "", timeout: float = 600.0) -> dic
     if not st.get("can_update"):
         return fail(st.get("error") or ("Already up to date." if st.get("reason") == "up_to_date" else "No update available for this platform."))
     asset = str(st.get("asset") or "")
+    if not asset or Path(asset).name != asset or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", asset):
+        return fail("Release asset name is not safe to install.")
     tmpdir = Path(tempfile.mkdtemp(prefix="salfa-update-"))
     target = tmpdir / asset
     try:

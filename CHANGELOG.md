@@ -41,6 +41,25 @@ for prereleases. The version has a single source of truth — `__version__` in
   Windows/Linux; the app draws its own minimize / maximize / close buttons everywhere (no OS
   title bar, icon or frame).
 
+### Security
+
+- **Security audit hardening** — uploaded/workspace files that can execute script (HTML, SVG,
+  JS, PDFs) are never served inline on the app origin: only sniffed raster images
+  (`png/jpeg/gif/webp/bmp`) keep inline previews, everything else is a download with
+  `Content-Security-Policy: default-src 'none'; sandbox`; extension-only image claims are
+  rejected; Office attachment extraction caps decompressed XML (zip-bomb guard); generated
+  images are size-checked before reading.
+- Child processes (custom tools, MCP stdio servers, git for skills/review/changes/branches,
+  updater, web worker, terminal) inherit a cleaned environment without `SALFA_TOKEN` or
+  `SALFA_*_API_KEY/TOKEN/SECRET/PASSWORD`; the agent shell only gets its task token. `.env`
+  values escape newlines/CR/tabs (no `.env` line injection) and round-trip quotes/backslashes.
+- `web_extract` re-validates the connected peer IP after DNS resolution (DNS-rebinding
+  defence) and caps HTML nesting depth; the terminal WebSocket caps input frame/payload size
+  and ignores malformed resize frames; update branch/remote names and wheel asset names are
+  validated; macOS release workflow tag input is passed via env (no shell injection).
+- Workspace and attachment reads are bounded (no full-file slurp for huge files or previews);
+  attachment paths are resolved inside the attachments directory.
+
 ### Changed
 
 - **Settings cleanup** — About shows only the version card (four facts; removed the tagline

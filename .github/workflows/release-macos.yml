@@ -34,16 +34,23 @@ jobs:
       - name: Resolve tag
         id: tag
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$TAG_INPUT"
           else
-            TAG="${{ github.ref_name }}"
+            TAG="$REF_NAME"
           fi
           case "$TAG" in
-            v*) ;;
+            v[0-9]*) ;;
             *) echo "::error::not a version tag: $TAG"; exit 1 ;;
+          esac
+          case "$TAG" in
+            *[!A-Za-z0-9._-]*) echo "::error::tag contains unsupported characters: $TAG"; exit 1 ;;
           esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "TAG=$TAG" >> "$GITHUB_ENV"

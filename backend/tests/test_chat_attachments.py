@@ -98,8 +98,22 @@ async def test_attachment_upload_list_serve_delete(home: Path, repo: Path):
         assert r.status_code == 200 and r.content == PNG_1X1
         assert r.headers["content-type"].startswith("image/png")
         assert "inline" in r.headers.get("content-disposition", "")
+        assert "sandbox" in r.headers.get("content-security-policy", "")
         r = await c.get(f"/api/attachments/{a_img['id']}?download=1", headers=H)
         assert "attachment" in r.headers.get("content-disposition", "")
+        # active uploads (HTML) are served as downloads with a sandboxed CSP, never as a document
+        r = await c.post(
+            f"/api/tasks/{tid}/attachments", headers=H,
+            json={"name": "evil.html", "mime": "text/html", "data": b64(b"<html><script>alert(1)</script></html>")},
+        )
+        assert r.status_code == 200, r.text
+        a_html = r.json()["attachment"]
+        assert a_html["kind"] == "file"
+        r = await c.get(f"/api/attachments/{a_html['id']}", headers=H)
+        assert r.status_code == 200 and r.content.startswith(b"<html>")
+        assert "attachment" in r.headers.get("content-disposition", "")
+        assert "default-src 'none'" in r.headers.get("content-security-policy", "")
+        assert r.headers.get("x-content-type-options") == "nosniff"
         # auth required on the blob endpoint
         assert (await c.get(f"/api/attachments/{a_img['id']}")).status_code == 401
 
@@ -240,6 +254,9 @@ def test_extract_media_refs_and_text_extraction(tmp_path: Path):
     # sniffing overrides a lying mime
     mime, kind = att.classify("looks-like.txt", "text/plain", PNG_1X1)
     assert (mime, kind) == ("image/png", "image")
+    # extension alone never promotes non-image bytes (e.g. HTML/SVG masquerading as .png)
+    assert att.classify("evil.png", "image/png", b"<html><script>alert(1)</script></html>") == ("application/octet-stream", "file")
+    assert att.classify("page.html", "text/html", b"<html>hi</html>") == ("text/html", "file")
 
 
 async def test_inline_generated_images_from_assistant_and_tool(home: Path, repo: Path):

@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .util import clean_child_env
+
 
 def _git(cwd: str, *args: str, timeout: float = 5.0) -> tuple[int, str, str]:
     try:
@@ -21,6 +23,7 @@ def _git(cwd: str, *args: str, timeout: float = 5.0) -> tuple[int, str, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
+            env=clean_child_env(),
         )
         return proc.returncode, proc.stdout.decode("utf-8", errors="replace"), proc.stderr.decode("utf-8", errors="replace")
     except FileNotFoundError:

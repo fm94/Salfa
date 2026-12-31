@@ -19,6 +19,7 @@ from salfa.tools.executor import execute_builtin
 from salfa.tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS, tools_for_task
 from salfa.web import (
     WebError,
+    _check_connected_peer,
     _clean_results,
     _parse_worker_output,
     extract_url,
@@ -508,3 +509,28 @@ def test_web_prompt_rule_and_epoch_hash(home: Path, repo: Path):
     assert payload_on["tool_count"] == 11 and payload_off["tool_count"] == 13
     assert payload_on["tools_hash"] != payload_off["tools_hash"]
     assert "`web_search`" in payload_off["system_prompt"] and "`web_search`" not in payload_on["system_prompt"]
+
+
+def test_connected_peer_validation_blocks_private_and_metadata():
+    class Stream:
+        def __init__(self, addr):
+            self.addr = addr
+
+        def get_extra_info(self, key):
+            return self.addr if key == "server_addr" else None
+
+    def resp(addr):
+        return httpx.Response(200, extensions={"network_stream": Stream(addr)})
+
+    err = _check_connected_peer(resp(("127.0.0.1", 80)), allow_private=False)
+    assert err and "private/internal" in err and "DNS rebinding" in err
+    assert _check_connected_peer(resp(("127.0.0.1", 80)), allow_private=True) is None
+    err = _check_connected_peer(resp(("169.254.169.254", 80)), allow_private=True)
+    assert err and "metadata" in err
+    assert _check_connected_peer(resp(("93.184.216.34", 443)), allow_private=False) is None
+    assert _check_connected_peer(httpx.Response(200), allow_private=False) is None
+
+
+def test_html_to_markdown_bounds_deep_nesting():
+    title, md = html_to_markdown("<div>" * 5000 + "deep text" + "</div>" * 5000)
+    assert title == "" and "deep text" in md

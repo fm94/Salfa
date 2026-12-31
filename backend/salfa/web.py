@@ -33,6 +33,7 @@ import httpx
 
 from .config import WebSettings
 from .tls import httpx_verify
+from .util import clean_child_env
 
 # --- limits -------------------------------------------------------------------------------
 MAX_EXTRACT_URLS = 5
@@ -204,6 +205,7 @@ SKIP_TAGS = {
     "select", "textarea", "option", "optgroup", "dialog", "head", "title", "meta", "link",
     "base", "map", "area", "picture", "frame", "frameset",
 }
+MAX_HTML_DEPTH = 200  # bounds tree/recursion depth on maliciously nested pages
 BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "body", "caption", "center", "dd", "details",
     "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
@@ -228,7 +230,7 @@ class _TreeBuilder(HTMLParser):
         self.root = _Node("#document", {})
 
     def _push(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if not self.stack:
+        if not self.stack or len(self.stack) > MAX_HTML_DEPTH:
             return
         node = _Node(tag, {str(k).lower(): ("" if v is None else str(v)) for k, v in attrs})
         self.stack[-1].children.append(node)
@@ -631,6 +633,36 @@ def _looks_like_html(text: str) -> bool:
     return head.startswith(("<!doctype html", "<html", "<head", "<body")) or "<html" in head
 
 
+def _response_peer_ip(resp: httpx.Response) -> str | None:
+    """Address the client actually connected to (httpcore network_stream extension)."""
+    stream = (getattr(resp, "extensions", None) or {}).get("network_stream")
+    getter = getattr(stream, "get_extra_info", None)
+    if getter is None:
+        return None
+    try:
+        addr = getter("server_addr") or getter("peername")
+    except Exception:  # noqa: BLE001 - transport without socket info
+        return None
+    if isinstance(addr, (tuple, list)) and addr:
+        addr = addr[0]
+    return str(addr) if addr else None
+
+
+def _check_connected_peer(resp: httpx.Response, *, allow_private: bool) -> str | None:
+    """Re-check the connected peer after DNS resolution (DNS-rebinding defence)."""
+    raw = _response_peer_ip(resp)
+    if not raw:
+        return None
+    ip = _parse_ip(raw)
+    if ip is None:
+        return f"refusing response from unverified address {raw!r}"
+    if str(ip) in METADATA_IPS:
+        return f"refusing response from cloud metadata address {ip}"
+    if not allow_private and not _ip_is_public(ip):
+        return f"refusing response from private/internal address ({ip}) — possible DNS rebinding"
+    return None
+
+
 async def extract_url(
     url: str,
     *,
@@ -661,6 +693,9 @@ async def extract_url(
         ) as client:
             for hop in range(MAX_REDIRECTS + 1):
                 async with client.stream("GET", current) as resp:
+                    peer_error = _check_connected_peer(resp, allow_private=cfg.allow_private_urls)
+                    if peer_error:
+                        return {"url": current, "error": peer_error}
                     status = resp.status_code
                     if status in (301, 302, 303, 307, 308):
                         loc = resp.headers.get("location")
@@ -852,7 +887,7 @@ async def _run_ddgs_subprocess(query: str, limit: int, cfg: WebSettings) -> list
         "safesearch": cfg.safesearch or "moderate",
         "timeout": min(12, max(5, int(cfg.timeout_s or 20) - 2)),
     }
-    env = dict(os.environ)
+    env = clean_child_env()
     env.setdefault("PYTHONIOENCODING", "utf-8")
     kwargs: dict[str, Any] = {}
     if os.name == "nt":

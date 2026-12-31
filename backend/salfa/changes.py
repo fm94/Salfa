@@ -27,7 +27,7 @@ from .diffutil import (
     unified_diff_text,
 )
 from .paths import Paths
-from .util import ensure_within
+from .util import clean_child_env, ensure_within
 
 SNAPSHOT_SKIP_DIRS = {
     ".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".next", "target",
@@ -65,7 +65,7 @@ class ChangeTracker:
             proc = subprocess.run(
                 args,
                 cwd=cwd,
-                env=env,
+                env=env if env is not None else clean_child_env(),
                 input=input_text.encode("utf-8") if input_text is not None else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -145,7 +145,7 @@ class ChangeTracker:
     def _git_baseline(self, root: str) -> dict[str, Any] | None:
         tmp = tempfile.mkdtemp(prefix="salfa-idx-")
         try:
-            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+            env = {**clean_child_env(), "GIT_INDEX_FILE": os.path.join(tmp, "index")}
             rc, _, _ = self._git(root, "add", "-A", env=env, timeout=120)
             if rc != 0:
                 return None
@@ -254,7 +254,7 @@ class ChangeTracker:
         # tree` then compares tree → worktree (one subprocess fewer than seeding read-tree).
         tmp = tempfile.mkdtemp(prefix="salfa-cur-")
         try:
-            env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+            env = {**clean_child_env(), "GIT_INDEX_FILE": os.path.join(tmp, "index")}
             rc_add, _, _ = self._git(root, "add", "-A", env=env, timeout=120)
             if rc_add == 0:
                 rc, out, _err = self._git(

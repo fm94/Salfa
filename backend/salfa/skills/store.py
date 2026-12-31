@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from ..util import atomic_write_text, estimate_tokens, now, parse_frontmatter, slugify
+from ..util import atomic_write_text, clean_child_env, estimate_tokens, now, parse_frontmatter, slugify
 
 PACKAGE_BUILTIN_DIR = Path(__file__).resolve().parent.parent / "builtin_skills"
 _SKILL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -355,7 +355,7 @@ class SkillStore:
                             "clone", "--depth", "1", "--no-tags", "--", value, tmp.name,
                         ],
                         capture_output=True, text=True, timeout=120,
-                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo"},
+                        env={**clean_child_env(), "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo"},
                     )
                 except FileNotFoundError as exc:
                     raise SkillError("git is not installed on the backend host") from exc

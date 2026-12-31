@@ -77,6 +77,13 @@ async def test_file_raw_image_preview_and_mime(home: Path, repo: Path):
         assert (await c.get(f"/api/tasks/{tid}/file-raw", headers=H, params={"path": "../etc/passwd"})).status_code == 400
         assert (await c.get(f"/api/tasks/{tid}/file-raw", headers=H, params={"path": "missing.png"})).status_code == 400
         assert (await c.get(f"/api/tasks/{tid}/file-raw", params={"path": "pixel.png"})).status_code == 401
+        # active workspace files are opaque downloads, never inline same-origin HTML
+        (repo / "evil.html").write_text("<html><script>alert(1)</script></html>", encoding="utf-8")
+        r = await c.get(f"/api/tasks/{tid}/file-raw", headers=H, params={"path": "evil.html"})
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("application/octet-stream")
+        assert "attachment" in r.headers.get("content-disposition", "")
+        assert "default-src 'none'" in r.headers.get("content-security-policy", "")
 
 
 @pytest.mark.skipif(sys.platform.startswith("win"), reason="PTY terminal test runs on POSIX only")
@@ -145,6 +152,8 @@ def test_terminal_websocket_auth_and_echo(home: Path, repo: Path):
         with tc.websocket_connect(f"/api/tasks/{task['id']}/terminal/ws", subprotocols=["salfa", TOKEN]) as ws:
             ready = ws.receive_json()
             assert ready["type"] == "ready" and Path(ready["cwd"]) == repo.resolve() and ready["shell"]
+            # malformed resize frames are ignored without killing the session
+            ws.send_json({"type": "resize", "cols": "nope", "rows": []})
             ws.send_json({"type": "input", "data": "echo WS_TERMINAL_OK\r"})
             text = ""
             for _ in range(80):

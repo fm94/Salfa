@@ -108,9 +108,36 @@ def _unquote(value: str) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
         inner = value[1:-1]
         if value[0] == '"':
-            inner = inner.replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
+            out: list[str] = []
+            i = 0
+            escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+            while i < len(inner):
+                ch = inner[i]
+                if ch == "\\" and i + 1 < len(inner):
+                    nxt = inner[i + 1]
+                    out.append(escapes.get(nxt, "\\" + nxt))
+                    i += 2
+                else:
+                    out.append(ch)
+                    i += 1
+            inner = "".join(out)
         return inner
     return value
+
+
+def clean_child_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Copy the environment for a child process without Salfa/provider secrets.
+
+    Provider keys live in ``<home>/.env`` and are normally not exported, but a user or
+    launcher may export ``SALFA_*_API_KEY`` / ``SALFA_TOKEN``. Subprocesses spawned by tools,
+    MCP servers, git clones, update steps and workers have no reason to inherit them; the
+    agent shell gets its task token added back explicitly by ``build_shell_env``.
+    """
+    env = dict(os.environ if base is None else base)
+    for key in list(env):
+        if key == "SALFA_TOKEN" or re.match(r"^SALFA_.*(?:API_KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", key):
+            env.pop(key, None)
+    return env
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -136,9 +163,18 @@ def write_env_var(path: Path, key: str, value: str) -> None:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         lines = []
-    rendered = f"{key}={value}" if re.fullmatch(r"[A-Za-z0-9_./:@+-]*", value) else (
-        f'{key}="{value.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"'
-    )
+    if re.fullmatch(r"[A-Za-z0-9_./:@+-]*", value):
+        rendered = f"{key}={value}"
+    else:
+        escaped = (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
+        rendered = f'{key}="{escaped}"'
+
     replaced = False
     for i, line in enumerate(lines):
         m = _ENV_LINE.match(line)

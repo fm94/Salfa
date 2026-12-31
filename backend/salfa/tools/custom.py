@@ -31,10 +31,13 @@ from typing import Any
 
 import yaml
 
-from ..util import atomic_write_text, truncate_text
+from ..util import atomic_write_text, clean_child_env, truncate_text
 
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,47}$")
-RESERVED = {"shell", "read_file", "write_file", "edit_file", "ask_user", "memory", "skill_view"}
+RESERVED = {
+    "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
+    "web_search", "web_extract", "workflow_plan", "workflow_update", "subagent",
+}
 MAX_OUTPUT = 60_000
 
 
@@ -163,8 +166,8 @@ async def run_custom_tool(tool: dict[str, Any], args: dict[str, Any], *, workdir
     started = time.time()
     try:
         _check_required(tool, args)
-        # Custom tools never need the master API token; don't hand it to them implicitly.
-        env = {k: v for k, v in os.environ.items() if k != "SALFA_TOKEN"}
+        # Custom tools never need the master API token or provider keys.
+        env = clean_child_env()
         env.update(tool.get("env", {}))
         env["SALFA_TOOL_ARGS"] = json.dumps(args, ensure_ascii=False)
         timeout = float(tool.get("timeout_s") or 60)

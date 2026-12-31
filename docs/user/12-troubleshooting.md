@@ -337,9 +337,10 @@ database, config, frontend build, token and reports readable answers.
   instance's `settings.yml` (`search.formats: [html, json]`) and make sure it accepts requests
   from the Salfa host (rate limiter / `limiter.toml`).
 - **`web_extract` refuses a URL with “private/internal address”** — that's the SSRF guard:
-  localhost, LAN and private IPs are blocked by default (redirects included). Turn on *Local
-  pages* in Settings → Agent & compaction → Web access if you really need local pages; cloud
-  metadata endpoints stay blocked.
+  localhost, LAN and private IPs are blocked by default (redirects included, and the
+  connected peer address is re-checked after DNS resolution to catch DNS rebinding). Turn on
+  *Local pages* in Settings → Agent & compaction → Web access if you really need local pages;
+  cloud metadata endpoints stay blocked.
 - **`web_extract` returns “PDF documents are not supported”** — PDFs are out of scope for the
   free extractor; let the agent download them with `shell` (`curl -L -o file.pdf URL`) and use
   a local tool, or open the page in a browser.

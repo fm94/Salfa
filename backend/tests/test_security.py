@@ -16,7 +16,8 @@ from salfa.config import Settings, SettingsManager
 from salfa.db import Database
 from salfa.paths import Paths
 from salfa.tools.custom import CustomToolError, CustomToolStore, run_custom_tool
-from salfa.tools.executor import grep_sync
+from salfa.tools.executor import build_shell_env, grep_sync
+from salfa.util import read_env_file, write_env_var
 
 
 def test_shell_prefix_rule_cannot_be_extended_with_shell_control():
@@ -88,18 +89,22 @@ def test_grep_skips_symlinked_files_pointing_outside_workspace(home: Path):
 
 async def test_custom_tool_does_not_inherit_api_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SALFA_TOKEN", "master-token-should-not-leak")
+    monkeypatch.setenv("SALFA_ACME_API_KEY", "provider-key-should-not-leak")
     tool = {
         "name": "peek_env",
         "description": "print selected env",
         "read_only": True,
-        "argv": [sys.executable, "-c", "import os; print(os.environ.get('SALFA_TOKEN', ''))"],
+        "argv": [
+            sys.executable, "-c",
+            "import os; print(os.environ.get('SALFA_TOKEN', '') + '|' + os.environ.get('SALFA_ACME_API_KEY', ''))",
+        ],
         "command": None,
         "params": {"type": "object", "properties": {}},
         "timeout_s": 30,
         "env": {},
     }
     res = await run_custom_tool(tool, {}, workdir=tmp_path)
-    assert res["ok"] is True and res["content"].strip() == ""
+    assert res["ok"] is True and res["content"].strip() == "|"
 
 
 def test_env_file_secrets_are_not_exported_to_child_process_env(home: Path, monkeypatch: pytest.MonkeyPatch):
@@ -152,3 +157,30 @@ def test_salfa_home_and_state_files_are_private(home: Path):
     sm = SettingsManager(paths)
     sm.load()
     assert stat.S_IMODE(paths.env_file.stat().st_mode) == 0o600
+
+
+def test_env_file_values_with_newlines_stay_one_line_and_roundtrip(tmp_path: Path):
+    env_file = tmp_path / ".env"
+    value = 'line1\nline2\r\tX="quoted" \\ end'
+    write_env_var(env_file, "SECRET", value)
+    text = env_file.read_text(encoding="utf-8")
+    assert len(text.splitlines()) == 1
+    assert read_env_file(env_file)["SECRET"] == value
+    write_env_var(env_file, "OTHER", "plain-value")
+    assert "OTHER=plain-value" in env_file.read_text(encoding="utf-8").splitlines()
+
+
+def test_agent_shell_env_strips_provider_keys_but_keeps_task_token(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("SALFA_TOKEN", "outer-env-token")
+    monkeypatch.setenv("SALFA_ACME_API_KEY", "provider-key-should-not-leak")
+    monkeypatch.setenv("SALFA_DATABASE_PASSWORD", "db-pass-should-not-leak")
+    monkeypatch.setenv("SALFA_CORS_ORIGINS", "http://localhost:3000")
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(tmp_path), approval_mode="yolo")
+    ctx = rt.tool_context(task)
+    env = build_shell_env(ctx)
+    assert ctx.token and env["SALFA_TOKEN"] == ctx.token
+    assert "SALFA_ACME_API_KEY" not in env and "SALFA_DATABASE_PASSWORD" not in env
+    assert env["SALFA_CORS_ORIGINS"] == "http://localhost:3000"

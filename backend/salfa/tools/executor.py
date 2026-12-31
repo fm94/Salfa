@@ -18,12 +18,13 @@ from typing import Any
 from ..config import Settings
 from ..memory.store import MemoryStore
 from ..skills.store import SkillStore
-from ..util import ensure_within
+from ..util import clean_child_env, ensure_within
 from ..web import WebError, web_extract as web_extract_pages, web_search as web_search_pages
 from .output import MAX_BYTES, MAX_LINES, limit_output
 
 MAX_READ_LINES = 2000
 MAX_READ_BYTES = MAX_BYTES  # 50 KiB per read page (same budget as every other tool result)
+MAX_READ_FILE_BYTES = 10 * 1024 * 1024  # refuse to slurp huge/binary-special files into memory
 BINARY_SNIFF = 8192
 MAX_LINE_PREVIEW = 2000  # a single longer line is shown as a clipped excerpt
 TAIL_LINES = 100          # offset past the end / negative offset → last lines
@@ -88,7 +89,7 @@ NONINTERACTIVE_ENV = {
 
 
 def build_shell_env(ctx: ToolContext) -> dict[str, str]:
-    env = dict(os.environ)
+    env = clean_child_env()
     for key, value in NONINTERACTIVE_ENV.items():
         env.setdefault(key, value)
     env.update(ctx.extra_env)
@@ -308,6 +309,17 @@ def read_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         return _err(msg)
     if target.is_dir():
         return _err(f"{raw_path} is a directory — use shell (ls) to list folders, or glob to find files")
+    if not target.is_file():
+        return _err(f"{raw_path} is not a regular file")
+    try:
+        size = target.stat().st_size
+    except OSError as exc:
+        return _err(f"could not read {raw_path}: {exc}")
+    if size > MAX_READ_FILE_BYTES:
+        return _err(
+            f"{raw_path} is too large to read as one file ({size} bytes; max {MAX_READ_FILE_BYTES // (1024 * 1024)} MB) "
+            "— use shell (head/tail) or grep to inspect it"
+        )
     try:
         raw = target.read_bytes()
     except OSError as exc:

@@ -74,7 +74,13 @@ export async function downloadAttachment(att: { id: string; name: string }): Pro
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export async function openAttachment(att: { id: string; name?: string }): Promise<void> {
+const SAFE_IMAGE_MIMES = /^image\/(png|jpeg|gif|webp|bmp)$/i;
+
+export async function openAttachment(att: { id: string; name?: string; mime?: string }): Promise<void> {
+  if (!SAFE_IMAGE_MIMES.test(att.mime || '')) {
+    await downloadAttachment({ id: att.id, name: att.name || 'attachment' });
+    return;
+  }
   const url = await attachmentUrl(att.id);
   window.open(url, '_blank', 'noopener,noreferrer');
 }

@@ -39,6 +39,8 @@ IMAGE_EXTS = {
     ".webp": "image/webp",
     ".bmp": "image/bmp",
 }
+# Raster types that are safe to serve inline in a browser (no script execution).
+SAFE_INLINE_MIMES = frozenset(IMAGE_EXTS.values())
 
 TEXT_EXTS = {
     ".txt", ".text", ".md", ".markdown", ".rst", ".log", ".csv", ".tsv", ".json", ".jsonl",
@@ -109,7 +111,9 @@ def classify(name: str, declared_mime: str | None, data: bytes) -> tuple[str, st
     if sniffed:
         return sniffed, "image"
     if by_ext and (not declared or declared.startswith("image/") or declared == "application/octet-stream"):
-        return by_ext, "image"
+        # Extension alone never promotes bytes to an image: an unsupported/corrupt/mislabeled
+        # ".png" (e.g. HTML or SVG payload) stays an opaque file instead of being rendered.
+        return "application/octet-stream", "file"
     mime = declared or mimetypes.guess_type(name)[0] or "application/octet-stream"
     if mime.startswith("image/"):
         # Declared image that did not sniff as a supported raster -> treat as a normal file.
@@ -201,7 +205,12 @@ def _office_text(name: str, data: bytes, limit: int) -> str | None:
             if not members:
                 return None
             chunks: list[str] = []
+            xml_budget = 20 * 1024 * 1024
             for member in members[:80]:
+                info = zf.getinfo(member)
+                if info.file_size > 8 * 1024 * 1024 or info.file_size > xml_budget:
+                    continue  # zip-bomb guard: skip oversized XML members
+                xml_budget -= info.file_size
                 xml = zf.read(member).decode("utf-8", errors="replace")
                 xml = re.sub(r"</(?:w:p|a:p|row|si)>", "\n", xml)
                 xml = re.sub(r"<[^>]+>", " ", xml)

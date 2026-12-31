@@ -18,6 +18,7 @@ from .. import update as update_mod
 from ..agent.compact import compact_task
 from ..agent.learning import apply_learning, dismiss_learning, undo_learning
 from ..agents import Agent
+from ..attachments import SAFE_INLINE_MIMES
 from ..client_servers import ClientServerError
 from ..presets import PRESETS
 from ..providers.base import ProviderConfig, ProviderError
@@ -895,12 +896,18 @@ async def get_attachment(request: Request, aid: str, download: bool = False) -> 
     if found is None:
         raise _bad("attachment not found", 404)
     row, path = found
+    mime = str(row.get("mime") or "application/octet-stream").split(";")[0].strip().lower()
+    inline = (not download) and mime in SAFE_INLINE_MIMES
     return FileResponse(
         path,
-        media_type=str(row.get("mime") or "application/octet-stream"),
+        media_type=mime,
         filename=str(row.get("name") or "attachment"),
-        content_disposition_type="attachment" if download else "inline",
-        headers={"Cache-Control": "private, max-age=3600"},
+        content_disposition_type="inline" if inline else "attachment",
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            # Never let an uploaded HTML/SVG/JS file run as a same-origin document.
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
     )
 
 
@@ -1119,11 +1126,18 @@ async def task_file_raw(request: Request, tid: str, path: str, root: str = "") -
         raise _bad(f"could not read file: {exc}") from exc
     if size > 64 * 1024 * 1024:
         raise _bad("file is larger than the 64 MB raw preview limit")
-    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    guessed = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    inline = guessed in SAFE_INLINE_MIMES
     return FileResponse(
         target,
-        media_type=media_type,
-        headers={"Cache-Control": "no-store", "Content-Disposition": f'inline; filename="{target.name}"'},
+        media_type=guessed if inline else "application/octet-stream",
+        filename=target.name,
+        content_disposition_type="inline" if inline else "attachment",
+        headers={
+            "Cache-Control": "no-store",
+            # Active file types (HTML/SVG/JS) stay opaque downloads, never same-origin documents.
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
     )
 
 

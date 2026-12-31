@@ -21,6 +21,8 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from ..util import clean_child_env
+
 try:  # POSIX only
     import fcntl
     import pty
@@ -33,6 +35,8 @@ except ImportError:  # pragma: no cover - Windows
     _HAS_PTY = False
 
 MAX_OUTPUT_FRAME = 128 * 1024
+MAX_INPUT_FRAME = 64 * 1024
+MAX_INPUT_CHARS = 32 * 1024
 
 
 class TerminalSession:
@@ -56,7 +60,7 @@ class TerminalSession:
             raise ValueError(f"working directory does not exist: {self.cwd}")
         self._loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue()
-        env = os.environ.copy()
+        env = clean_child_env()
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env.pop("NO_COLOR", None)
@@ -280,6 +284,12 @@ async def serve_terminal(websocket: WebSocket, task: dict[str, Any]) -> None:
         try:
             while True:
                 raw = await websocket.receive_text()
+                if len(raw) > MAX_INPUT_FRAME:
+                    try:
+                        await websocket.close(code=1009)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    break
                 try:
                     msg = json.loads(raw)
                 except (TypeError, ValueError):
@@ -288,9 +298,15 @@ async def serve_terminal(websocket: WebSocket, task: dict[str, Any]) -> None:
                     continue
                 kind = msg.get("type")
                 if kind == "input":
-                    session.write(str(msg.get("data") or ""))
+                    data = str(msg.get("data") or "")
+                    session.write(data[:MAX_INPUT_CHARS])
                 elif kind == "resize":
-                    session.resize(int(msg.get("cols") or session.cols), int(msg.get("rows") or session.rows))
+                    try:
+                        cols = int(msg.get("cols") or session.cols)
+                        rows = int(msg.get("rows") or session.rows)
+                    except (TypeError, ValueError):
+                        continue
+                    session.resize(cols, rows)
                 elif kind == "close":
                     break
         except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
