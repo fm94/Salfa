@@ -61,7 +61,6 @@ test('linux helper swaps the AppImage after the app exits and relaunches it', as
     fs.writeFileSync(newApp, `#!/bin/sh\necho launched > '${marker}'\n`);
     fs.chmodSync(newApp, 0o755);
     const sleeper = spawn('sleep', ['0.4'], { detached: true, stdio: 'ignore' });
-    sleeper.unref();
     const exited = once(sleeper, 'exit');
     const plan = updater._stageLinux({}, work, newApp, {
       appImage: target,
