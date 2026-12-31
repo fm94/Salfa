@@ -629,10 +629,21 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await page.getByTestId('settings-nav-backend').click();
     await expect(page.locator('[data-testid="server-row"]')).toHaveCount(1);
     await expect(page.locator('[data-testid="server-row"][data-active="1"]')).toHaveAttribute('data-server-name', 'Local');
+
+    // "Add backend" opens a modal; Escape closes it without adding or keeping the draft
+    await page.getByTestId('server-add-button').click();
+    await expect(page.locator('.modal')).toContainText('Add backend');
+    await page.getByTestId('server-add-name').fill('Should vanish');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.modal')).toHaveCount(0);
+    await expect(page.locator('[data-testid="server-row"]')).toHaveCount(1);
+    await page.getByTestId('server-add-button').click();
+    await expect(page.getByTestId('server-add-name')).toHaveValue('');
     await page.getByTestId('server-add-name').fill('Remote Box');
     await page.getByTestId('server-add-url').fill('http://127.0.0.1:8793');
     await page.getByTestId('server-add-token').fill(remoteToken);
     await page.getByTestId('server-add-submit').click();
+    await expect(page.locator('.modal')).toHaveCount(0);
     const remoteRow = page.locator('[data-testid="server-row"][data-server-name="Remote Box"]');
     await expect(remoteRow).toBeVisible();
     await expect(remoteRow).toContainText('http://127.0.0.1:8793');
@@ -706,6 +717,20 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await page.getByTestId('server-switcher-sidebar').click();
     await page.locator('[data-testid="server-option"][data-server-name="Local"]').click();
     await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
+
+    // Modify an existing server: the modal is prefilled, saves the new name and closes
+    await page.locator('.navitem', { hasText: 'Settings' }).click();
+    await page.getByTestId('settings-nav-backend').click();
+    await remoteRow.getByTestId('server-edit').click();
+    await expect(page.locator('.modal')).toContainText('Modify backend');
+    await expect(page.getByTestId('server-add-name')).toHaveValue('Remote Box');
+    await expect(page.getByTestId('server-add-url')).toHaveValue('http://127.0.0.1:8793');
+    await page.getByTestId('server-add-name').fill('Remote Box 2');
+    await page.getByTestId('server-add-submit').click();
+    await expect(page.locator('.modal')).toHaveCount(0);
+    const modifiedRow = page.locator('[data-testid="server-row"][data-server-name="Remote Box 2"]');
+    await expect(modifiedRow).toBeVisible();
+    await expect(modifiedRow).toContainText('http://127.0.0.1:8793');
   } finally {
     remote.kill('SIGTERM');
   }
@@ -1402,10 +1427,10 @@ test('task states and PR links: lifecycle pills, sidebar icons and PR list persi
   await expect(page.getByTestId('pr-dialog')).toBeVisible();
   await expect(page.getByTestId('pr-root')).toHaveValue('.repo');
   await page.getByTestId('pr-url').fill('https://github.com/acme/e2e/pull/9');
-  await page.getByTestId('pr-title').fill('E2E PR');
+  await expect(page.getByTestId('pr-title')).toHaveCount(0);
   await page.getByTestId('pr-submit').click();
   await expect(page.getByTestId('pr-item')).toHaveCount(1);
-  await expect(page.getByTestId('pr-item')).toContainText('E2E PR');
+  await expect(page.getByTestId('pr-item')).toContainText('#9');
   await expect(page.getByTestId('pr-item')).toContainText('.repo');
   await expect(page.getByTestId('pr-link')).toHaveAttribute('href', 'https://github.com/acme/e2e/pull/9');
   await expect(page.getByTestId('pr-count')).toHaveText('1');
@@ -1423,7 +1448,7 @@ test('task states and PR links: lifecycle pills, sidebar icons and PR list persi
   await item.click();
   await expect(page.getByTestId('pr-count')).toHaveText('1');
   await page.getByTestId('pr-button').click();
-  await expect(page.getByTestId('pr-item')).toContainText('E2E PR');
+  await expect(page.getByTestId('pr-item')).toContainText('#9');
   await page.getByTestId('pr-remove').click();
   await expect(page.getByTestId('pr-dialog')).toContainText('No PR links yet');
   await expect(page.getByTestId('pr-count')).toHaveCount(0);
@@ -1944,4 +1969,117 @@ test('files tab: right-click menu renames, duplicates, copies path/contents and 
   } finally {
     for (const name of [fileName, copyName, renamedName]) fs.rmSync(path.join(REPO, name), { force: true });
   }
+});
+
+
+test('notes tab: add, edit, delete and persist task notes', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E notes');
+  await page.getByTestId('tab-notes').click();
+  await expect(page.getByTestId('notes-tab')).toBeVisible();
+  await expect(page.getByTestId('notes-empty')).toBeVisible();
+
+  await page.getByTestId('notes-input').fill('First note\nsecond line');
+  await page.getByTestId('notes-add').click();
+  await expect(page.getByTestId('note-item')).toHaveCount(1);
+  await expect(page.getByTestId('note-text')).toHaveText('First note\nsecond line');
+  await expect(page.getByTestId('notes-badge')).toHaveText('1');
+
+  await page.getByTestId('notes-input').fill('Another note');
+  await page.press('[data-testid="notes-input"]', 'Control+Enter');
+  await expect(page.getByTestId('note-item')).toHaveCount(2);
+  await expect(page.getByTestId('notes-badge')).toHaveText('2');
+
+  // notes are persisted on the task (survive a full reload)
+  await page.reload();
+  await expect(page.locator('.app')).toBeVisible();
+  await page.locator('[data-testid="task-item"]', { hasText: 'E2E notes' }).click();
+  await page.getByTestId('tab-notes').click();
+  await expect(page.getByTestId('note-item')).toHaveCount(2);
+
+  // edit the first note
+  await page.getByTestId('note-edit').first().click();
+  await expect(page.getByTestId('note-edit-input')).toHaveValue('First note\nsecond line');
+  await page.getByTestId('note-edit-input').fill('First note edited');
+  await page.getByTestId('note-save').click();
+  await expect(page.getByTestId('note-text').first()).toHaveText('First note edited');
+
+  // delete the second note
+  await page.getByTestId('note-delete').last().click();
+  await expect(page.getByTestId('note-item')).toHaveCount(1);
+  await expect(page.getByTestId('notes-badge')).toHaveText('1');
+  await expect(page.getByTestId('note-text').first()).toHaveText('First note edited');
+});
+
+test('settings cleanup and direct update progress', async ({ page }) => {
+  const baseStatus = {
+    available: true, enabled: true, version: '0.7.0', repository: 'fm94/Salfa',
+    repo: 'https://github.com/fm94/Salfa', repo_url: 'https://github.com/fm94/Salfa',
+    error: '', mode: 'binary', branch: 'releases', current_branch: 'releases',
+    ahead: 0, behind: 1, commits: [], can_update: true, dirty: false, dirty_files: [], dirty_count: 0,
+    latest_version: '9.9.9', latest_tag: 'v9.9.9', release_url: 'https://github.com/fm94/Salfa/releases/tag/v9.9.9',
+    published_at: '2026-12-29T00:00:00Z', release_notes: '', asset: 'salfa-test',
+    asset_url: 'https://dl/salfa-test', sha256_url: 'https://dl/SHA256SUMS.txt', asset_size: 1,
+    asset_kind: 'binary', executable: '/tmp/salfa', fetched: true, checked_at: 1_800_000_000,
+    reason: 'update_available', auto_restart: true, auto_check: false,
+    settings: { remote: 'origin', branch: '', repository: 'fm94/Salfa' },
+  };
+  await page.route('**/api/update/status**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(baseStatus) });
+  });
+  let releaseApply!: () => void;
+  const applyGate = new Promise<void>((resolve) => { releaseApply = resolve; });
+  await page.route('**/api/update/apply', async (route) => {
+    await applyGate;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true, error: '', before: '0.7.0', after: '9.9.9', steps: [], restarting: false,
+        status: { ...baseStatus, reason: 'up_to_date', behind: 0, can_update: false, latest_version: '9.9.9', latest_tag: 'v9.9.9' },
+      }),
+    });
+  });
+
+  await boot(page);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+
+  // About: title + four facts only, no description and no "What makes it fast" block
+  await page.getByTestId('settings-nav-about').click();
+  const about = page.getByTestId('settings-section-about');
+  await expect(about).toContainText('Salfa');
+  for (const label of ['Salfa home', 'Backend platform', 'Built-in tools', 'Providers configured']) {
+    await expect(about).toContainText(label);
+  }
+  await expect(about).not.toContainText('A fast, cache-first');
+  await expect(about).not.toContainText('What makes it fast');
+
+  // Models & auxiliary: only the routing card remains
+  await page.getByTestId('settings-nav-models').click();
+  const models = page.getByTestId('settings-section-models');
+  await expect(models).toContainText('Auxiliary model routing');
+  await expect(models).not.toContainText('Why route auxiliary work separately?');
+  await expect(page.getByTestId('aux-row-title')).toBeVisible();
+
+  // Backend: servers list only — no bind address card, no connection/disconnect card
+  await page.getByTestId('settings-nav-backend').click();
+  const backend = page.getByTestId('settings-section-backend');
+  await expect(backend).toContainText('Servers');
+  await expect(backend).not.toContainText('Backend bind address');
+  await expect(backend).not.toContainText('This connection');
+  await expect(page.getByTestId('disconnect-backend')).toHaveCount(0);
+  await expect(page.getByTestId('server-host')).toHaveCount(0);
+  await expect(page.getByTestId('save-backend')).toHaveCount(0);
+  await expect(page.getByTestId('server-add-button')).toBeVisible();
+
+  // Update: no confirmation window; clicking Update & restart starts a progress bar
+  await page.getByTestId('settings-nav-update').click();
+  await expect(page.getByTestId('update-status')).toHaveAttribute('data-reason', 'update_available');
+  await page.getByTestId('update-apply').click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+  await expect(page.getByTestId('update-progress')).toHaveAttribute('data-phase', 'applying');
+  await expect(page.getByTestId('update-state')).toContainText('Updating');
+  releaseApply();
+  await expect(page.getByTestId('update-progress')).toHaveAttribute('data-phase', 'done');
+  await expect(page.getByTestId('update-state')).toContainText('Updated to 9.9.9');
 });

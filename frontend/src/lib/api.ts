@@ -183,8 +183,11 @@ function buildApi(getTarget: () => ApiTarget) {
   deleteQueued: (id: string, seq: number) => del<{ ok: boolean }>(`/api/tasks/${id}/queue/${seq}`),
   promoteQueued: (id: string, seq: number) => post<{ ok: boolean }>(`/api/tasks/${id}/queue/${seq}/promote`),
   taskBranches: (id: string, refresh = false) => get<{ task_id: string; roots: BranchRoot[] }>(`/api/tasks/${id}/branches${qs({ refresh: refresh || undefined })}`),
-  addPr: (id: string, body: { root: string; url: string; title?: string }) => post<{ task: Task }>(`/api/tasks/${id}/prs`, body),
+  addPr: (id: string, body: { root: string; url: string }) => post<{ task: Task }>(`/api/tasks/${id}/prs`, body),
   deletePr: (id: string, prId: string) => del<{ ok: boolean; task: Task }>(`/api/tasks/${id}/prs/${encodeURIComponent(prId)}`),
+  addNote: (id: string, text: string) => post<{ task: Task }>(`/api/tasks/${id}/notes`, { text }),
+  updateNote: (id: string, noteId: string, text: string) => patch<{ task: Task }>(`/api/tasks/${id}/notes/${encodeURIComponent(noteId)}`, { text }),
+  deleteNote: (id: string, noteId: string) => del<{ ok: boolean; task: Task }>(`/api/tasks/${id}/notes/${encodeURIComponent(noteId)}`),
 
   // stats
   stats: (days: number) => get<StatsData>(`/api/stats${qs({ days })}`),

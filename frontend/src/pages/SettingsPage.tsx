@@ -2,15 +2,14 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3, Bot, Brain, Check, Cpu, Info, KeyRound, Palette, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2, Unplug,
+  BarChart3, Bot, Brain, Check, Cpu, Info, KeyRound, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
 import { useStore } from '../lib/store';
-import { getApiBase } from '../lib/api';
 import { serverUrl } from '../lib/servers';
 import { STATUS_ITEMS } from '../components/StatusBar';
-import { Badge, Button, Field, InlineError, Input, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
+import { Badge, Button, Field, InlineError, Input, Modal, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
 import { ProvidersSettings } from './settings/ProvidersSettings';
 import { StatsSection } from './settings/StatsSection';
 import { UpdateSection } from './settings/UpdateSection';
@@ -25,7 +24,7 @@ const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[]
   { id: 'approvals', label: 'Approvals', icon: ShieldCheck, desc: 'Modes and allow rules' },
   { id: 'context', label: 'Context & learning', icon: Brain, desc: 'Standards, memory, skills, reflection' },
   { id: 'appearance', label: 'Appearance', icon: Palette, desc: 'Theme, accent, status bar' },
-  { id: 'backend', label: 'Backend', icon: Server, desc: 'Host, token, connections' },
+  { id: 'backend', label: 'Backend', icon: Server, desc: 'Backends and connections' },
   { id: 'update', label: 'Update', icon: RefreshCw, desc: 'Pull, rebuild, restart' },
   { id: 'about', label: 'About', icon: Info, desc: 'Version & paths' },
 ];
@@ -184,21 +183,14 @@ function AuxRow({ purpose, label, desc, icon: Icon }: { purpose: 'title' | 'comp
 
 function ModelsSection() {
   return (
-    <>
-      <SectionCard
-        title="Auxiliary model routing"
-        description="Like Hermes: each background job can use its own provider and model, or follow the task’s model. Leave on “Same as the task’s model” to keep one key and one billing line."
-      >
-        <div className="aux-list">
-          {AUX_ROWS.map((r) => <AuxRow key={r.purpose} {...r} />)}
-        </div>
-      </SectionCard>
-      <SectionCard title="Why route auxiliary work separately?" description="Title generation is tiny — a cheap fast model is plenty. Reflection and compaction read a lot but write little, so a low reasoning effort keeps them cheap. Pinning them to a different provider keeps them working even if the main provider is rate-limited.">
-        <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
-          Auxiliary calls never touch the conversation’s prompt prefix, so they don’t affect the main cache hit rate. Their usage is logged separately (per purpose) and is not counted in the task’s session totals.
-        </div>
-      </SectionCard>
-    </>
+    <SectionCard
+      title="Auxiliary model routing"
+      description="Like Hermes: each background job can use its own provider and model, or follow the task’s model. Leave on “Same as the task’s model” to keep one key and one billing line."
+    >
+      <div className="aux-list">
+        {AUX_ROWS.map((r) => <AuxRow key={r.purpose} {...r} />)}
+      </div>
+    </SectionCard>
   );
 }
 
@@ -727,53 +719,65 @@ function AppearanceSection() {
 /* ------------------------------------------------------------------- backend */
 
 function BackendSection() {
-  const settings = useStore((s) => s.settings)!;
-  const meta = useStore((s) => s.meta);
-  const conn = useStore((s) => s.conn);
-  const wsOpen = useStore((s) => s.wsOpen);
   const servers = useStore((s) => s.servers);
   const activeServerId = useStore((s) => s.activeServerId);
+  const active = servers.find((s) => s.id === activeServerId);
   const addServer = useStore((s) => s.addServer);
+  const updateServer = useStore((s) => s.updateServer);
   const removeServer = useStore((s) => s.removeServer);
   const switchServer = useStore((s) => s.switchServer);
   const refreshServerStatuses = useStore((s) => s.refreshServerStatuses);
   const toast = useStore((s) => s.toast);
-  const disconnect = useStore((s) => s.disconnect);
-  const [host, setHost] = useState(settings.server.host);
-  const [port, setPort] = useState(String(settings.server.port));
-  const [saving, setSaving] = useState(false);
+  const [modal, setModal] = useState<{ mode: 'add' | 'edit'; id?: string } | null>(null);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [addError, setAddError] = useState('');
+  const [formBusy, setFormBusy] = useState(false);
+  const [formError, setFormError] = useState('');
   const [switchingId, setSwitchingId] = useState<string | null>(null);
-  const active = servers.find((s) => s.id === activeServerId);
 
-  const save = async () => {
-    setSaving(true);
-    try {
-      await applySettingsPatch({ server: { host: host.trim() || '127.0.0.1', port: Number(port) || 8788 } });
-      toast('success', 'Backend bind saved', 'Restart `salfa serve` for a new host/port to take effect.');
-    } catch { /* handled */ } finally {
-      setSaving(false);
-    }
-  };
-
-  const submitAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddError('');
-    setAdding(true);
-    const res = await addServer({ name, baseUrl: url, token });
-    setAdding(false);
-    if (!res.ok) {
-      setAddError(res.error || 'Could not connect to that server.');
-      return;
-    }
-    toast('success', 'Server added', `${name.trim() || url.trim()} is in the list — pick it in New task or make it the default.`);
+  const closeModal = () => {
+    setModal(null);
+    setFormError('');
     setName('');
     setUrl('');
     setToken('');
+    setFormBusy(false);
+  };
+
+  const openAdd = () => {
+    setFormError('');
+    setName('');
+    setUrl('');
+    setToken('');
+    setModal({ mode: 'add' });
+  };
+
+  const openEdit = (s: { id: string; name: string; baseUrl: string; token: string }) => {
+    setFormError('');
+    setName(s.name);
+    setUrl(s.baseUrl);
+    setToken(s.token);
+    setModal({ mode: 'edit', id: s.id });
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modal) return;
+    const mode = modal.mode;
+    const editId = modal.id;
+    setFormError('');
+    setFormBusy(true);
+    const input = { name, baseUrl: url, token };
+    const res = mode === 'add' ? await addServer(input) : await updateServer(editId || '', input);
+    setFormBusy(false);
+    if (!res.ok) {
+      setFormError(res.error || 'Could not connect to that server.');
+      return;
+    }
+    toast('success', mode === 'add' ? 'Server added' : 'Server updated',
+      `${name.trim() || url.trim() || 'Server'} is saved${mode === 'edit' && editId === activeServerId ? ' and reconnected' : ''}.`);
+    closeModal();
   };
 
   const useServer = async (id: string) => {
@@ -792,6 +796,9 @@ function BackendSection() {
       <SectionCard
         title="Servers"
         description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. The list is stored in ~/.salfa/servers.json on the default server so updates and desktop restarts keep it. Switch the default here or from the sidebar chip; new tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
+        actions={
+          <Button variant="primary" size="sm" icon={Plus} onClick={openAdd} data-testid="server-add-button">Add backend</Button>
+        }
       >
         <div className="servers" data-testid="servers-list">
           {servers.map((s) => {
@@ -816,7 +823,10 @@ function BackendSection() {
                     <Button size="sm" variant="secondary" loading={switchingId === s.id} onClick={() => useServer(s.id)} data-testid="server-use">Use as default</Button>
                   )}
                   {!s.isLocal && (
-                    <Button size="sm" variant="ghost" icon={Trash2} onClick={() => remove(s.id)} data-testid="server-remove" title="Remove this server" />
+                    <Button size="sm" variant="secondary" icon={Pencil} onClick={() => openEdit(s)} data-testid="server-edit" title="Modify this server">Modify</Button>
+                  )}
+                  {!s.isLocal && (
+                    <Button size="sm" variant="ghost" icon={Trash2} onClick={() => remove(s.id)} data-testid="server-remove" title="Remove this server" aria-label="Remove this server" />
                   )}
                 </div>
               </div>
@@ -825,53 +835,39 @@ function BackendSection() {
         </div>
         <div className="row" style={{ marginTop: 10 }}>
           <Button variant="ghost" size="sm" icon={RefreshCw} onClick={() => void refreshServerStatuses()} data-testid="server-ping">Check connections</Button>
+          {active && <span className="muted" style={{ fontSize: 12 }}>Default: {active.name}{active.isLocal ? ' (local)' : ''}</span>}
         </div>
+      </SectionCard>
 
-        <form className="serveradd" onSubmit={submitAdd} data-testid="server-add-form">
-          <div className="serveradd__title">Add a server</div>
-          {addError && <InlineError>{addError}</InlineError>}
-          <div className="grid-2">
-            <Field label="Name (optional)">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Build box" data-testid="server-add-name" />
-            </Field>
-            <Field label="Backend URL">
-              <Input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.20:8788" data-testid="server-add-url" />
-            </Field>
-          </div>
-          <Field label="Access token" hint="Stored in ~/.salfa/servers.json on the default server (0600; survives updates and restarts). Find it in ~/.salfa/token on the server host (or the `salfa serve` banner). Remote servers need --host 0.0.0.0.">
-            <div className="row">
-              <Input className="mono grow" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="paste token…" data-testid="server-add-token" />
-              <Button type="submit" variant="primary" icon={Plus} loading={adding} disabled={!url.trim() || !token.trim()} data-testid="server-add-submit">Add &amp; connect</Button>
-            </div>
+      <Modal
+        open={!!modal}
+        onClose={closeModal}
+        width={520}
+        title={modal?.mode === 'edit' ? 'Modify backend' : 'Add backend'}
+        subtitle={modal?.mode === 'edit' ? 'Update the name, URL or access token and reconnect.' : 'Connect to another Salfa backend.'}
+      >
+        <form className="serveradd serveradd--modal" onSubmit={(e) => void submit(e)} data-testid="server-add-form">
+          {formError && <InlineError>{formError}</InlineError>}
+          <Field label="Name (optional)">
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Build box" data-testid="server-add-name" />
           </Field>
+          <Field label="Backend URL">
+            <Input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.20:8788" data-testid="server-add-url" />
+          </Field>
+          <Field label="Access token" hint="Stored in ~/.salfa/servers.json on the default server (0600; survives updates and restarts). Find it in ~/.salfa/token on the server host (or the `salfa serve` banner). Remote servers need --host 0.0.0.0.">
+            <Input className="mono" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="paste token…" data-testid="server-add-token" />
+          </Field>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <Button type="button" variant="ghost" onClick={closeModal} data-testid="server-add-cancel">Cancel</Button>
+            <Button type="submit" variant="primary" icon={modal?.mode === 'edit' ? Check : Plus} loading={formBusy} disabled={!url.trim() || !token.trim()} data-testid="server-add-submit">
+              {modal?.mode === 'edit' ? 'Save changes' : 'Add & connect'}
+            </Button>
+          </div>
         </form>
-      </SectionCard>
-
-      <SectionCard title="Backend bind address" description="Where `salfa serve` listens when no --host/--port flags are passed (setting on the default server). Keep 127.0.0.1 for local-only use; use 0.0.0.0 to reach the backend from another machine (clients must sign in with the token).">
-        <div className="grid-3">
-          <Field label="Host"><Input className="mono" value={host} onChange={(e) => setHost(e.target.value)} data-testid="server-host" /></Field>
-          <Field label="Port"><Input className="mono" type="number" value={port} onChange={(e) => setPort(e.target.value)} data-testid="server-port" /></Field>
-          <div style={{ display: 'flex', alignItems: 'flex-end' }}><Button variant="primary" icon={Save} loading={saving} onClick={save} data-testid="save-backend">Save</Button></div>
-        </div>
-      </SectionCard>
-      <SectionCard title="This connection">
-        <div className="kv-grid">
-          <div className="kv"><span>Status</span><b className={conn === 'connected' ? 'tone-green' : 'tone-amber'} title={conn === 'connected' && !wsOpen ? 'REST API reachable; live WebSocket updates reconnecting…' : undefined}>{conn === 'connected' ? (wsOpen ? 'Connected · live' : 'Connected') : conn}</b></div>
-          <div className="kv"><span>Default server</span><b>{active?.name || '—'} {active ? (active.isLocal ? '(local)' : '(remote)') : ''}</b></div>
-          <div className="kv"><span>Backend URL</span><b className="mono">{getApiBase()}</b></div>
-          <div className="kv"><span>Salfa home</span><b className="mono">{meta?.home || '—'}</b></div>
-          <div className="kv"><span>Platform (backend)</span><b>{meta?.platform || '—'}</b></div>
-          <div className="kv"><span>Token file</span><b className="mono">{(meta?.home || '~/.salfa') + '/token'}</b></div>
-        </div>
-        <div className="row" style={{ marginTop: 14 }}>
-          <Button variant="secondary" icon={Unplug} onClick={disconnect} data-testid="disconnect-backend">Disconnect / connect to another backend</Button>
-          <span className="muted" style={{ fontSize: 12 }}>Use the token shown by `salfa serve` (also stored in ~/.salfa/token) to connect from another browser or host.</span>
-        </div>
-      </SectionCard>
+      </Modal>
     </>
   );
 }
-
 
 /* --------------------------------------------------------------------- about */
 
@@ -879,25 +875,14 @@ function AboutSection() {
   const meta = useStore((s) => s.meta);
   const settings = useStore((s) => s.settings);
   return (
-    <>
-      <SectionCard title={`Salfa ${meta?.version || ''}`} description="A fast, cache-first agent framework: a tiny fixed tool schema, append-only prompts frozen per epoch, and a backend that keeps streaming in parallel tasks while you move around the GUI.">
-        <div className="kv-grid">
-          <div className="kv"><span>Salfa home</span><b className="mono">{meta?.home}</b></div>
-          <div className="kv"><span>Backend platform</span><b>{meta?.platform}</b></div>
-          <div className="kv"><span>Built-in tools</span><b>{meta?.builtin_tools?.length || 0}</b></div>
-          <div className="kv"><span>Providers configured</span><b>{Object.keys(settings?.providers || {}).length}</b></div>
-        </div>
-      </SectionCard>
-      <SectionCard title="What makes it fast" description="Design choices you can see in every task">
-        <ul className="about-list">
-          <li><b>Frozen prompt epochs.</b> System prompt + tool schemas are built once and reused byte-for-byte. Memory, skills and AGENTS.md enter as a snapshot, so the cache stays hot as the conversation grows (the latest calls typically reach 97-99%; the session average is lower on short multi-step runs because the first call is cold and each new tool result/output is uncached).</li>
-          <li><b>Append-only history.</b> Steering messages and tool results are appended at the tail. Compaction is late and explicit — it starts a new epoch only when needed.</li>
-          <li><b>Reasoning-aware DeepSeek support.</b> Thinking mode, <span className="mono">reasoning_content</span> echo on tool turns, cache hit/miss usage fields, effort control.</li>
-          <li><b>Token-cheap tools.</b> Seven small function schemas; MCP servers and custom tools are reached through the <span className="mono">salfa</span> CLI bridge instead of bloating the prompt.</li>
-          <li><b>Parallel tasks.</b> Each task runs its own worker in the backend; close the GUI and the work continues.</li>
-        </ul>
-      </SectionCard>
-    </>
+    <SectionCard title={`Salfa ${meta?.version || ''}`}>
+      <div className="kv-grid">
+        <div className="kv"><span>Salfa home</span><b className="mono">{meta?.home}</b></div>
+        <div className="kv"><span>Backend platform</span><b>{meta?.platform}</b></div>
+        <div className="kv"><span>Built-in tools</span><b>{meta?.builtin_tools?.length || 0}</b></div>
+        <div className="kv"><span>Providers configured</span><b>{Object.keys(settings?.providers || {}).length}</b></div>
+      </div>
+    </SectionCard>
   );
 }
 

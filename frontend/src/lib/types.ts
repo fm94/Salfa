@@ -4,7 +4,7 @@ export type ApprovalMode = 'ask' | 'auto' | 'yolo';
 export type SendMode = 'queue' | 'steer';
 export type TaskStatus = 'idle' | 'running' | 'awaiting_approval' | 'awaiting_input' | 'error' | 'interrupted';
 export type TaskLifecycle = 'active' | 'done' | 'abandoned';
-export type TabId = 'chat' | 'files' | 'changes' | 'review' | 'workflow' | 'debug';
+export type TabId = 'chat' | 'notes' | 'files' | 'changes' | 'review' | 'workflow' | 'debug';
 export type PageId = 'tools' | 'mcp' | 'agents' | 'skills' | 'memory' | 'settings';
 
 export interface Pricing { input_per_m: number; cached_input_per_m: number; output_per_m: number }
@@ -411,6 +411,13 @@ export interface PrLink {
   created_at: number;
 }
 
+export interface TaskNote {
+  id: string;
+  text: string;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface BranchRoot {
   name: string;
   path: string;
@@ -451,6 +458,7 @@ export interface Task {
   extra_dirs?: WorkspaceRoot[] | null;
   lifecycle: TaskLifecycle;
   prs?: PrLink[] | null;
+  notes?: TaskNote[] | null;
   workflow?: WorkflowPlan | null;
   provider_id: string;
   model: string;

@@ -14,7 +14,6 @@
   position: relative; background: var(--chrome); border-bottom: 1px solid var(--border);
   -webkit-app-region: drag; user-select: none; z-index: 1500;
 }
-.titlebar[data-platform='darwin'] { padding-left: 78px; }
 .titlebar__title {
   font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: 0.01em;
   pointer-events: none;
@@ -200,10 +199,9 @@
 .serverrow__err { font-size: 11.5px; color: var(--amber); margin-top: 3px; overflow-wrap: anywhere; }
 .serverrow__actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .serveradd {
-  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);
   display: flex; flex-direction: column; gap: 10px;
 }
-.serveradd__title { font-size: 12.5px; font-weight: 650; }
+.serveradd--modal { margin: 0; padding: 0; border: 0; }
 
 /* --------------------------------------------------------------- statusbar */
 

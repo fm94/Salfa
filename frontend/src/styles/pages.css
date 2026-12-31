@@ -141,8 +141,6 @@
 .kv { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--r-xs); font-size: 12px; min-width: 0; }
 .kv span { color: var(--text-3); flex: none; }
 .kv b { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.about-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; color: var(--text-2); line-height: 1.55; }
-.about-list b { color: var(--text); }
 
 /* providers */
 .provider-list { display: flex; flex-direction: column; gap: 8px; }
@@ -204,16 +202,16 @@
 .update-commit:last-child { border-bottom: none; }
 .update-commit__sha { color: var(--accent-strong); font-size: 11px; flex: none; }
 .update-commit__meta { font-size: 11px; flex: none; }
-.update-result { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-.update-steps { display: flex; flex-direction: column; gap: 4px; }
-.update-step { border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--panel-2); padding: 6px 9px; }
-.update-step summary { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; list-style: none; }
-.update-step summary::-webkit-details-marker { display: none; }
-.update-step.is-ok summary svg { color: var(--green); }
-.update-step.is-fail summary svg { color: var(--red); }
-.update-step__out {
-  margin: 7px 0 2px; padding: 8px 10px; border-radius: 5px; background: var(--panel); border: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 220px; overflow-y: auto; color: var(--text-2);
+.update-progress { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.update-progress__bar { position: relative; height: 6px; border-radius: 999px; background: var(--panel-3); overflow: hidden; }
+.update-progress__bar span { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--accent); }
+.update-progress.is-applying .update-progress__bar span,
+.update-progress.is-restarting .update-progress__bar span { width: 40%; animation: update-slide 1.1s ease-in-out infinite; }
+.update-progress.is-done .update-progress__bar span { background: var(--green); }
+.update-progress.is-error .update-progress__bar span { background: var(--red); }
+@keyframes update-slide {
+  from { transform: translateX(-120%); }
+  to { transform: translateX(320%); }
 }
-.update-confirm { display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.55; }
+.update-progress__row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; font-size: 12px; color: var(--text-2); }
+.update-progress.is-error .update-progress__row { color: var(--red); }

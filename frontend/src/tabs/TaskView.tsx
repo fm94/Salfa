@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'rea
 import {
   Bot, Bug, Check, CheckCircle2, ChevronDown, Circle, ExternalLink, FileDiff, Folder, FolderTree, GitCompareArrows, GitPullRequest,
   MessageSquare, Minimize2, Plus, RefreshCw, Shield, ShieldAlert,
-  ShieldCheck, Sparkles, Trash2, Workflow as WorkflowIcon, XCircle,
+  ShieldCheck, Sparkles, StickyNote, Trash2, Workflow as WorkflowIcon, XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { approvalLabel, cls, shortenPath } from '../lib/format';
@@ -23,11 +23,13 @@ import type { FilesIntent } from './FilesTab';
 // Hover/focus preloads the tab's chunk and idle time preloads the small ones so switching tabs
 // does not pay the dynamic-import cost on Windows.
 const loadFilesTab = () => import('./FilesTab');
+const loadNotesTab = () => import('./NotesTab');
 const loadChangesTab = () => import('./ChangesTab');
 const loadReviewTab = () => import('./ReviewTab');
 const loadWorkflowTab = () => import('./WorkflowTab');
 const loadDebugTab = () => import('./DebugTab');
 const TAB_LOADERS: Record<string, () => Promise<unknown>> = {
+  notes: loadNotesTab,
   files: loadFilesTab,
   changes: loadChangesTab,
   review: loadReviewTab,
@@ -37,6 +39,7 @@ const TAB_LOADERS: Record<string, () => Promise<unknown>> = {
 function preloadTab(id: string) {
   void TAB_LOADERS[id]?.().catch(() => undefined);
 }
+const NotesTab = lazy(() => loadNotesTab().then((m) => ({ default: m.NotesTab })));
 const FilesTab = lazy(() => loadFilesTab().then((m) => ({ default: m.FilesTab })));
 const ChangesTab = lazy(() => loadChangesTab().then((m) => ({ default: m.ChangesTab })));
 const ReviewTab = lazy(() => loadReviewTab().then((m) => ({ default: m.ReviewTab })));
@@ -77,7 +80,6 @@ export function TaskView({ taskId }: { taskId: string }) {
   const [prOpen, setPrOpen] = useState(false);
   const [prRoot, setPrRoot] = useState('');
   const [prUrl, setPrUrl] = useState('');
-  const [prTitle, setPrTitle] = useState('');
   const [prError, setPrError] = useState('');
   const [prBusy, setPrBusy] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -104,6 +106,7 @@ export function TaskView({ taskId }: { taskId: string }) {
   useEffect(() => {
     if (taskKind !== 'task') return;
     const t1 = window.setTimeout(() => {
+      preloadTab('notes');
       preloadTab('changes');
       preloadTab('review');
       preloadTab('workflow');
@@ -154,6 +157,7 @@ export function TaskView({ taskId }: { taskId: string }) {
   const lifecycle: TaskLifecycle = task.lifecycle || 'active';
   const lifeInfo = LIFECYCLE_INFO[lifecycle] || LIFECYCLE_INFO.active;
   const prs = task.prs || [];
+  const notesCount = (task.notes || []).length;
   const workflowSteps = task.workflow?.steps || [];
   const workflowDone = workflowSteps.filter((s) => s.status === 'done').length;
 
@@ -197,11 +201,10 @@ export function TaskView({ taskId }: { taskId: string }) {
     setPrBusy('add');
     setPrError('');
     try {
-      const res = await api.addPr(taskId, { root: prRoot, url, title: prTitle.trim() });
+      const res = await api.addPr(taskId, { root: prRoot, url });
       applyTaskToStore(res.task);
       setPrUrl('');
-      setPrTitle('');
-      toast('success', 'PR link saved', task.title);
+      toast('success', 'PR link saved', res.task.prs?.[res.task.prs.length - 1]?.title || url);
     } catch (err) {
       setPrError((err as Error).message);
     } finally {
@@ -435,6 +438,10 @@ export function TaskView({ taskId }: { taskId: string }) {
               <button role="tab" aria-selected={effTab === 'chat'} className={cls('tv__tab', effTab === 'chat' && 'is-active')} onClick={() => setTab('chat')} data-testid="tab-chat">
                 <MessageSquare size={14} /><span>Chat</span>
               </button>
+              <button role="tab" aria-selected={effTab === 'notes'} className={cls('tv__tab', effTab === 'notes' && 'is-active')} onClick={() => setTab('notes')} onPointerEnter={() => preloadTab('notes')} onFocus={() => preloadTab('notes')} data-testid="tab-notes">
+                <StickyNote size={14} /><span>Notes</span>
+                {notesCount > 0 && <span className="tv__tab-badge" data-testid="notes-badge">{notesCount}</span>}
+              </button>
               <button role="tab" aria-selected={effTab === 'files'} className={cls('tv__tab', effTab === 'files' && 'is-active')} onClick={() => setTab('files')} onPointerEnter={() => preloadTab('files')} onFocus={() => preloadTab('files')} data-testid="tab-files">
                 <FolderTree size={14} /><span>Files</span>
               </button>
@@ -475,6 +482,7 @@ export function TaskView({ taskId }: { taskId: string }) {
       <div className="tv__body">
         <Suspense fallback={<div className="tv__loading">Loading…</div>}>
           {effTab === 'chat' && <ChatTab task={task} detail={d} />}
+          {fullTask && effTab === 'notes' && <NotesTab task={task} />}
           {fullTask && effTab === 'files' && <FilesTab task={task} detail={d} intent={filesIntent} />}
           {fullTask && effTab === 'changes' && <ChangesTab task={task} detail={d} />}
           {fullTask && effTab === 'review' && <ReviewTab task={task} />}
@@ -547,13 +555,6 @@ export function TaskView({ taskId }: { taskId: string }) {
                 />
               </label>
             </div>
-            <label className="field">
-              <span className="field__label">Label (optional)</span>
-              <input
-                className="input" placeholder="e.g. Statistics page"
-                value={prTitle} onChange={(e) => setPrTitle(e.target.value)} data-testid="pr-title"
-              />
-            </label>
             {prError && <div className="inline-error" data-testid="pr-error">{prError}</div>}
             <div className="row">
               <span className="grow" />

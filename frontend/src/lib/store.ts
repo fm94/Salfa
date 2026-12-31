@@ -94,6 +94,7 @@ interface Store {
   connectTo: (baseUrl: string, token: string) => Promise<boolean>;
   disconnect: () => void;
   addServer: (input: { name?: string; baseUrl: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
+  updateServer: (id: string, input: { name?: string; baseUrl: string; token: string }) => Promise<{ ok: boolean; error?: string }>;
   removeServer: (id: string) => Promise<void>;
   switchServer: (id: string) => Promise<boolean>;
   refreshServerStatuses: () => Promise<void>;
@@ -508,6 +509,53 @@ export const useStore = create<Store>((set, get) => ({
     const activeId = get().activeServerId;
     persistServers(activeId, servers);
     set({ servers });
+    return { ok: true };
+  },
+
+  updateServer: async (id, input) => {
+    const s = get();
+    const existing = s.servers.find((p) => p.id === id);
+    if (!existing) return { ok: false, error: 'Server not found.' };
+    if (existing.isLocal) return { ok: false, error: 'The local server cannot be modified here.' };
+    const base = normalizeBaseUrl(input.baseUrl);
+    const token = (input.token || '').trim();
+    if (!base) return { ok: false, error: 'Enter the remote server URL (e.g. http://192.168.1.20:8788).' };
+    if (!token) return { ok: false, error: 'Paste the access token of that server (~/.salfa/token on the server host).' };
+    if (s.servers.some((p) => !p.isLocal && p.id !== id && p.baseUrl === base)) {
+      return { ok: false, error: 'Another server already uses that URL.' };
+    }
+    let version = '';
+    try {
+      const v = await apiFor({ baseUrl: base, token }).verify();
+      version = v.version;
+    } catch (err) {
+      return { ok: false, error: err instanceof ApiError ? err.message : (err as Error).message };
+    }
+    let fallbackName = base;
+    try { fallbackName = new URL(base).host; } catch { /* keep raw */ }
+    const name = (input.name || '').trim() || fallbackName;
+    const servers = s.servers.map((p) => (
+      p.id === id
+        ? { ...p, name, baseUrl: base, token, status: 'online' as const, version, error: undefined }
+        : p
+    ));
+    const updated = servers.find((p) => p.id === id)!;
+    if (s.activeServerId === id) {
+      wsHandle?.close();
+      wsHandle = null;
+      resetLiveState();
+      configureApi(updated.token, updated.baseUrl);
+      try { localStorage.removeItem(LS_ACTIVE); } catch { /* ignore */ }
+      persistServers(id, servers);
+      set({
+        servers, token: updated.token, baseUrl: updated.baseUrl, connError: null,
+        tasks: {}, taskOrder: [], details: {}, active: null, wsOpen: false, meta: null, settings: null, agents: [],
+      });
+      await get().loadEverything();
+    } else {
+      persistServers(s.activeServerId, servers);
+      set({ servers });
+    }
     return { ok: true };
   },
 

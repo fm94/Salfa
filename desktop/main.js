@@ -159,7 +159,6 @@ function stopServer() {
 }
 
 function createWindow(url) {
-  const isMac = process.platform === 'darwin';
   const win = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -169,11 +168,9 @@ function createWindow(url) {
     backgroundColor: '#0f1117',
     autoHideMenuBar: true,
     show: false,
-    // Native-feeling chrome: macOS keeps the inset traffic lights (hidden title bar); Windows
-    // and Linux remove the OS title frame entirely and the web UI draws its own controls.
-    ...(isMac
-      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 10 } }
-      : { frame: false }),
+    // Frameless on every platform: the web UI's DesktopTitleBar draws the title strip and
+    // minimize / maximize / close controls (no OS title bar, icon or window frame anywhere).
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

@@ -543,6 +543,26 @@
   .pr-form__grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* ------------------------------------------------------------ notes tab */
+
+.notes { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px 28px; display: flex; flex-direction: column; gap: 14px; max-width: 860px; width: 100%; margin: 0 auto; }
+.notes__composer { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); }
+.notes__input { width: 100%; resize: vertical; min-height: 74px; font-size: 13px; line-height: 1.5; }
+.notes__composer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.notes__hint { font-size: 11.5px; color: var(--text-3); }
+.notes__error { flex: none; }
+.notes__empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 34px 16px; color: var(--text-3); font-size: 12.5px; border: 1px dashed var(--border); border-radius: var(--r-md); background: var(--panel-2); text-align: center; }
+.notes__list { display: flex; flex-direction: column; gap: 8px; }
+.note-item { display: flex; flex-direction: column; gap: 8px; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); }
+.note-item__text { font-size: 13px; line-height: 1.55; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-item__foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.note-item__time { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.note-item__actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.note-item > .note-item__actions { justify-content: flex-end; }
+@media (max-width: 860px) {
+  .notes { padding: 12px 12px 20px; }
+}
+
 /* ------------------------------------------------------------ workspace branch dropdown (status bar) */
 
 .sb-branch { border: 0; background: none; cursor: pointer; color: inherit; font: inherit; height: auto; max-width: 240px; }

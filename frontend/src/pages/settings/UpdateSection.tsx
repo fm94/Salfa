@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  CheckCircle2, ChevronDown, Download, GitCommitHorizontal, Loader2, RefreshCw, Save, Tag, XCircle,
+  ChevronDown, Download, GitCommitHorizontal, Loader2, RefreshCw, Save, Tag,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { cls, dateTime, relativeTime } from '../../lib/format';
 import { applySettingsPatch } from '../../lib/settings';
 import { useStore } from '../../lib/store';
-import { Badge, Button, Field, InlineError, Input, Modal, SectionCard, Switch } from '../../components/ui';
-import type { UpdateApplyResult, UpdateStatus } from '../../lib/types';
+import { Badge, Button, Field, InlineError, Input, SectionCard, Switch } from '../../components/ui';
+import type { UpdateStatus } from '../../lib/types';
 
 const UPDATE_REASON: Record<string, string> = {
   up_to_date: 'Up to date',
@@ -52,10 +52,9 @@ export function UpdateSection() {
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
   const [applying, setApplying] = useState(false);
-  const [applyRes, setApplyRes] = useState<UpdateApplyResult | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [restartMsg, setRestartMsg] = useState('');
-  const [resultNote, setResultNote] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'applying' | 'restarting' | 'done' | 'error'>('idle');
+  const [phaseMsg, setPhaseMsg] = useState('');
+  const [applyError, setApplyError] = useState('');
 
   const loadLocal = useCallback(async () => {
     try {
@@ -102,8 +101,8 @@ export function UpdateSection() {
   const check = async () => {
     setChecking(true);
     setCheckError('');
-    setApplyRes(null);
-    setResultNote('');
+    setPhase('idle');
+    setApplyError('');
     try {
       const st = await api.updateStatus(true);
       setStatus(st);
@@ -124,50 +123,52 @@ export function UpdateSection() {
     }
   };
 
-  const waitForRestart = async () => {
+  const waitForRestart = async (): Promise<boolean> => {
     const started = Date.now();
     for (let i = 0; i < 90; i++) {
       await new Promise((r) => window.setTimeout(r, 1000));
       try {
         const h = await api.health();
         if (h.ok) {
-          setRestartMsg('Backend is back — reloading…');
-          window.setTimeout(() => window.location.reload(), 700);
-          return;
+          setPhase('done');
+          setPhaseMsg('Done — reloading…');
+          window.setTimeout(() => window.location.reload(), 500);
+          return true;
         }
       } catch { /* still restarting */ }
       if (Date.now() - started > 60_000) break;
     }
-    setRestartMsg('The backend did not come back within 60 s — check the terminal running `salfa serve` (restart log: ~/.salfa/logs/restart.log).');
+    setPhase('error');
+    setApplyError('Restart timed out.');
+    return false;
   };
 
   const apply = async () => {
-    setConfirming(false);
     setApplying(true);
-    setApplyRes(null);
-    setRestartMsg('');
-    setResultNote('');
+    setPhase('applying');
+    setPhaseMsg('Updating…');
+    setApplyError('');
     try {
       const res = await api.updateApply(true);
-      setApplyRes(res);
       setStatus(res.status);
       useStore.setState({ updateStatus: res.status });
       if (!res.ok) {
-        toast('error', 'Update failed', res.error || 'See the step log below.');
-      } else {
-        toast('success', 'Update applied',
-          res.restarting ? 'Restarting Salfa…' : (res.restart_note || 'New version installed.'));
-        if (res.restarting) {
-          setRestartMsg('Backend is restarting — waiting for it to come back…');
-          void waitForRestart();
-        } else if (res.restart_note) {
-          setResultNote(res.restart_note);
-        }
+        setPhase('error');
+        setApplyError(res.error || 'Update failed.');
+        return;
       }
+      if (res.restarting) {
+        setPhase('restarting');
+        setPhaseMsg('Restarting…');
+        setApplying(false);
+        void waitForRestart();
+        return;
+      }
+      setPhase('done');
+      setPhaseMsg(`Updated to ${res.after || res.status?.version || 'the latest version'}`);
     } catch (err) {
-      const msg = (err as Error).message;
-      setApplyRes({ ok: false, error: msg, before: '', after: '', steps: [], status: status as UpdateStatus, restarting: false });
-      toast('error', 'Update request failed', msg);
+      setPhase('error');
+      setApplyError((err as Error).message || 'Update failed.');
     } finally {
       setApplying(false);
     }
@@ -191,7 +192,8 @@ export function UpdateSection() {
   };
 
   const reason = status?.reason || '';
-  const canUpdate = !!status?.can_update && enabled && !applying;
+  const busy = applying || phase === 'restarting';
+  const canUpdate = !!status?.can_update && enabled && !busy;
   const ahead = status?.ahead || 0;
 
   return (
@@ -199,8 +201,8 @@ export function UpdateSection() {
       <SectionCard
         title="Update Salfa"
         description={isRelease
-          ? 'Connected to the GitHub repository. Release installs check the latest published release, verify its SHA-256 checksum and update in place — your tasks, settings and memory in ~/.salfa stay.'
-          : 'Pull new commits from this checkout’s git remote, reinstall the Python package, rebuild the web UI and restart the backend. The frontend waits for the server to come back and reloads itself.'}
+          ? 'Updates from GitHub Releases; tasks, settings and memory stay.'
+          : 'Pull, rebuild and restart this checkout.'}
         actions={<Button size="sm" variant="secondary" icon={RefreshCw} loading={checking} onClick={check} data-testid="update-check">Check for updates</Button>}
       >
         {checkError && <InlineError>{checkError}</InlineError>}
@@ -239,32 +241,15 @@ export function UpdateSection() {
                   </div>
                 </div>
 
-                {status.release_notes && (
-                  <details className="advanced" style={{ marginTop: 10 }} data-testid="update-release-notes">
-                    <summary><ChevronDown size={14} /> Release notes {status.latest_tag}</summary>
-                    <pre className="update-step__out" style={{ marginTop: 8, whiteSpace: 'pre-wrap' }}>{status.release_notes}</pre>
-                  </details>
-                )}
-
                 <div className="row" style={{ marginTop: 12, gap: 8, flexWrap: 'wrap' }}>
                   <Button
-                    variant="primary" icon={RefreshCw} disabled={!canUpdate} loading={applying}
-                    onClick={() => setConfirming(true)} data-testid="update-apply"
+                    variant="primary" icon={RefreshCw} disabled={!canUpdate} loading={busy}
+                    onClick={() => void apply()} data-testid="update-apply"
                     title={!enabled ? 'Self-update is disabled below' : !status.can_update ? UPDATE_REASON[reason] || 'No update to apply' : ''}
                   >
-                    {applying ? 'Updating…' : status.auto_restart === false ? 'Update now' : (mode === 'binary' ? 'Update & restart' : 'Update & restart')}
+                    {busy ? (phase === 'restarting' ? 'Restarting…' : 'Updating…') : status.auto_restart === false ? 'Update now' : 'Update & restart'}
                   </Button>
                   {reason === 'up_to_date' && <span className="muted" style={{ fontSize: 12 }}>Already on the latest release.</span>}
-                  {mode === 'binary' && reason === 'update_available' && (
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      Downloads <span className="mono">{status.asset}</span> from GitHub, verifies SHA-256 and replaces the binary in place.
-                    </span>
-                  )}
-                  {mode === 'package' && reason === 'update_available' && (
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      Downloads the new wheel from GitHub, verifies SHA-256 and runs <span className="mono">pip install --upgrade</span>.
-                    </span>
-                  )}
                 </div>
               </>
             ) : !status.available ? (
@@ -314,55 +299,37 @@ export function UpdateSection() {
 
                 <div className="row" style={{ marginTop: 12, gap: 8, flexWrap: 'wrap' }}>
                   <Button
-                    variant="primary" icon={RefreshCw} disabled={!canUpdate} loading={applying}
-                    onClick={() => setConfirming(true)} data-testid="update-apply"
+                    variant="primary" icon={RefreshCw} disabled={!canUpdate} loading={busy}
+                    onClick={() => void apply()} data-testid="update-apply"
                     title={!enabled ? 'Self-update is disabled below' : !status.can_update ? UPDATE_REASON[reason] || 'No update to apply' : ''}
                   >
-                    {applying ? 'Updating…' : status.auto_restart === false ? 'Update now' : 'Update & restart'}
+                    {busy ? (phase === 'restarting' ? 'Restarting…' : 'Updating…') : status.auto_restart === false ? 'Update now' : 'Update & restart'}
                   </Button>
                   {reason === 'up_to_date' && <span className="muted" style={{ fontSize: 12 }}>Already on the newest commit.</span>}
-                  {reason === 'dirty' && <span className="muted" style={{ fontSize: 12 }}>Commit or stash the listed files, then check again.</span>}
-                  {reason === 'diverged' && <span className="muted" style={{ fontSize: 12 }}>The local branch has commits the remote doesn’t; update manually with git.</span>}
                 </div>
               </>
             )}
           </>
         )}
 
-        {restartMsg && <div className="inline-ok" style={{ marginTop: 10 }} data-testid="update-restart-msg"><Loader2 size={13} className="spin" /><span>{restartMsg}</span></div>}
-        {resultNote && <div className="inline-ok" style={{ marginTop: 10 }} data-testid="update-restart-note"><CheckCircle2 size={14} /><span>{resultNote}</span></div>}
-
-        {applyRes && (
-          <div className="update-result" data-testid="update-result">
-            {applyRes.ok ? (
-              <div className="inline-ok"><CheckCircle2 size={14} /><span>Updated {applyRes.before || '—'} → {applyRes.after || '—'}{applyRes.restarting ? ' · restarting the backend' : ''}.</span></div>
-            ) : (
-              <div className="inline-error"><XCircle size={14} /><span>{applyRes.error || 'Update failed.'}{applyRes.after && applyRes.after !== applyRes.before ? ` (code is at ${applyRes.after}; finish the steps manually if needed)` : ''}</span></div>
-            )}
-            {applyRes.steps.length > 0 && (
-              <div className="update-steps">
-                {applyRes.steps.map((s, i) => (
-                  <details key={i} className={cls('update-step', s.ok ? 'is-ok' : 'is-fail')} open={!s.ok}>
-                    <summary>
-                      {s.ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                      <span className="grow">{s.name}</span>
-                      <span className="muted">{s.ok ? 'ok' : 'failed'}</span>
-                    </summary>
-                    {s.output && <pre className="update-step__out">{s.output}</pre>}
-                  </details>
-                ))}
-              </div>
-            )}
+        {phase !== 'idle' && (
+          <div className={cls('update-progress', `is-${phase}`)} data-testid="update-progress" data-phase={phase}>
+            <div className="update-progress__bar" role="progressbar" aria-valuetext={phase === 'error' ? (applyError || 'Update failed') : phaseMsg}>
+              <span />
+            </div>
+            <div className="update-progress__row">
+              <span data-testid="update-state">
+                {phase === 'error' ? (applyError || 'Update failed.') : phaseMsg}
+              </span>
+              {phase === 'error' && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => { setPhase('idle'); setApplyError(''); }}>Dismiss</Button>
+              )}
+            </div>
           </div>
         )}
       </SectionCard>
 
-      <SectionCard
-        title="Update settings"
-        description={isRelease
-          ? 'Release installs follow the latest GitHub Release of this repository. The repository can point at a fork; everything else lives in ~/.salfa/config.yaml.'
-          : 'Defaults work for the standard layout (backend/ + frontend/ + a git checkout, remote origin). Override the commands if your setup differs.'}
-      >
+      <SectionCard title="Update settings">
         {isRelease ? (
           <div className="grid-2">
             <Field label="GitHub repository" hint="Owner/repo whose releases are checked and downloaded.">
@@ -407,38 +374,6 @@ export function UpdateSection() {
         </div>
       </SectionCard>
 
-      <Modal
-        open={confirming} onClose={() => setConfirming(false)} width={520}
-        title={isRelease ? 'Update Salfa?' : 'Update Salfa & restart?'}
-        subtitle={status ? (isRelease
-          ? `v${status.version} → ${status.latest_tag || 'latest'} (${status.asset || 'release'})`
-          : `${status.upstream || status.branch}: ${status.behind} new commit${status.behind === 1 ? '' : 's'} (${status.sha} → ${status.remote_sha || '…'})`) : ''}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
-            <Button variant="primary" icon={RefreshCw} onClick={apply} data-testid="update-confirm">Update now</Button>
-          </>
-        }
-      >
-        {isRelease ? (
-          <div className="update-confirm">
-            <div><b>1.</b> Download <span className="mono">{status?.asset || 'the latest release asset'}</span> from <span className="mono">{status?.latest_tag || 'the latest release'}</span> and verify its SHA-256 against SHA256SUMS.txt.</div>
-            <div><b>2.</b> {mode === 'binary'
-              ? 'Replace the installed binary in place (the previous binary is kept as a backup until the next update).'
-              : 'Upgrade the installed Python package with pip.'}</div>
-            <div><b>3.</b> {up.restart ? 'Restart automatically — this window waits for the new version and reloads.' : 'No automatic restart — restart Salfa yourself afterwards.'}</div>
-            <div className="muted" style={{ fontSize: 12 }}>Tasks that are running right now will be interrupted and can be continued from their chat after the reload. Your data in ~/.salfa stays untouched.</div>
-          </div>
-        ) : (
-          <div className="update-confirm">
-            <div><b>1.</b> <span className="mono">git merge --ff-only</span> to the remote branch (no merge commits; refuses a dirty tree).</div>
-            <div><b>2.</b> Reinstall the Python package ({up.install_command ? <span className="mono">{up.install_command}</span> : 'pip/uv editable install of backend/'}).</div>
-            <div><b>3.</b> Rebuild the web UI ({up.build_command ? <span className="mono">{up.build_command}</span> : 'npm install && npm run build in frontend/'}).</div>
-            <div><b>4.</b> {up.restart ? 'Restart the backend automatically — this page reloads when it is back.' : 'No automatic restart — restart `salfa serve` yourself afterwards.'}</div>
-            <div className="muted" style={{ fontSize: 12 }}>Tasks that are running right now will be interrupted and can be continued from their chat after the reload.</div>
-          </div>
-        )}
-      </Modal>
     </>
   );
 }
