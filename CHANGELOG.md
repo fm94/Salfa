@@ -9,6 +9,32 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cross-platform line endings** — `write_file` and Changes hunk rejection now write exact
+  bytes (LF files stay LF and CRLF files stay CRLF on Windows, Linux and macOS); diff parsing
+  normalises CRLF diff output before matching hunks.
+- **Attachment memory growth** — inline attachment blob URLs now use a bounded, ref-counted
+  LRU cache (32 entries / 24 MB); evicted URLs are revoked, and popped-out image viewers use an
+  ephemeral URL instead of retaining every attachment for the whole session.
+- **Desktop shell hardening** — window-chrome IPC handlers reject senders outside the bundled
+  app origin, the macOS DevTools menu entry exists only in dev builds, external open/log-path
+  promises are handled, and a failing `server.log` stream can no longer crash the app.
+- **Deleted-task cache retention** — `ChangeTracker.forget()` clears per-task caches/locks on
+  delete; `git_root` cache growth is bounded.
+
+### Changed
+
+- **GZip responses** — JSON/JS/CSS/HTML responses above 1 KB are compressed (~71% less wire
+  transfer for the initial app load; SSE/media types skipped).
+- **Crash recovery** — the React root is wrapped in an `ErrorBoundary` that shows a reloadable
+  crash screen with technical details instead of a blank window.
+- **Stricter TypeScript** — `noUnusedLocals` and `noUnusedParameters` are enabled in
+  `tsconfig.json`, so `npm run build`/`typecheck` catch dead locals; removed the unused direct
+  `highlight.js` dependency (still installed transitively via `rehype-highlight`).
+- **Shared helpers** — binary-file sniffing is centralised in `util.is_binary_bytes`, and
+  `formatBytes` moved to `lib/format.ts` (composer/attachments use one implementation).
+
 ## [0.11.0] - 2026-12-31
 
 ### Added
