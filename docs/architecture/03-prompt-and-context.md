@@ -131,6 +131,15 @@ the bytes are frozen at epoch build. The stronger cache invariants (unchanged pr
 requests, frozen tool list, tail-only appends on memory edits, manual reload bumps the epoch)
 are listed in §7.
 
+When `subagents_enabled` is true for a task (global `subagents.enabled` + task flag + agent
+allows `subagent`), the operating rules append `SUBAGENT_DELEGATION_RULE` explaining when and
+how to delegate; `tools_spec_for(..., subagents_enabled=True)` adds the `subagent` schema so
+the epoch's `tools_hash` includes it. `build_subagent_system_prompt(...)` builds a separate
+fresh system prompt for child conversations (`kind="subagent"`): subagent identity ("fresh
+conversation", return one result), a compact operating-rules list (no ask_user/memory/workflow
+ownership/nested delegation), the same project standards/memory/skill snapshot/custom
+instructions/environment/location, and **no** execution plan.
+
 ### The operating rules bullets
 
 Generated in `build_system_prompt`; the list always contains (when `context.rules` is on),

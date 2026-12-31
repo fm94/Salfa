@@ -12,6 +12,7 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Providers | Endpoints, keys, models |
 | Models & auxiliary | Default model + per-purpose routing |
 | Agent & compaction | Loop, shell, context compaction |
+| Subagents | Delegation switch and max parallel subagents (default 3, max 10) |
 | Approvals | Modes and allow rules |
 | Context & learning | Context injection, standards, memory, skills, learning |
 | Appearance | Theme, accent, density, status bar |
@@ -29,6 +30,20 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Reasoning effort default | `agent.reasoning_effort` | provider default | off / low / high / max for reasoning models. |
 | Max steps per turn | `agent.max_steps` | 100 | Model calls (with tool batches) per user turn. At ~80 % a progress checkpoint notice is appended to the tool output, and at the limit the agent gets one tool-free wrap-up step (short summary) — the run ends `idle`, not `error`. |
 
+## Subagents
+
+| Setting | Key | Default | Notes |
+| --- | --- | --- | --- |
+| Enable subagents | `subagents.enabled` | `true` | Offers the `subagent` delegation tool to tasks. Off = no task gets the tool (a task created with the checkbox unchecked stays off anyway). Changes apply to the next prompt epoch / task run. |
+| Max parallel subagents | `subagents.max_parallel` | `3` | Allowed range **1–10**. Maximum subagents a task can run concurrently in the same step; extra `subagent` calls over the limit return an error. |
+
+Each new task has an **Enable subagents** checkbox (checked by default, disabled while the
+global switch is off). Subagents start a fresh conversation with only the brief they are
+given, inherit the task's agent profile, workspace, model and approval rules, return just a
+final result (capped at 16 000 chars), cannot ask the user, use memory or spawn further
+subagents, and have their usage counted on the task under the **Subagents** purpose in
+Statistics. See [Tasks & the Chat tab → Subagents](02-tasks-and-chat.md#subagents-delegation).
+
 ## Statistics
 
 Usage statistics from the recorded model calls (`usage_log`) and tasks, for a selectable
@@ -42,7 +57,7 @@ by `GET /api/stats?days=7|30|90|365|0`.
   day (hover a bar for exact numbers, call count and cost). The chart shows zero-filled days
   for the period; *All time* covers recorded history (up to 365 daily buckets).
 - **By model** — calls, tokens, cache hit rate and cost per provider/model.
-- **By purpose** — main task loop vs. title generation, compaction, reflection, etc.
+- **By purpose** — main task loop vs. subagents, title generation, compaction, reflection, etc.
 - **Tasks** — current lifecycle counts across all tasks (Active / Done / Abandoned), tasks
   created in the period, status breakdown, and learning proposal counts (applied / pending /
   undone).

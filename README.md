@@ -18,7 +18,8 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 
 ## What you get
 
-- **Cache-first agent loop** — frozen prompt epoch, append-only history, late compaction, a tiny fixed tool schema (`shell`, file tools, `ask_user`, `memory`, `skill_view`, web tools, `workflow_plan`, `workflow_update`) and parallel read-only tool calls.
+- **Cache-first agent loop** — frozen prompt epoch, append-only history, late compaction, a tiny fixed tool schema (`shell`, file tools, `ask_user`, `memory`, `skill_view`, web tools, `subagent`, `workflow_plan`, `workflow_update`) and parallel read-only tool calls.
+- **Subagents** — the main agent can delegate self-contained work to fresh, isolated subagent conversations (no parent history re-injection) that return only a concise result. Several run in parallel (default max 3, up to 10, configurable in Settings → Subagents); each new task has an **Enable subagents** checkbox (on by default). Subagents share the task's workspace, agent profile and approval rules, cannot ask the user or nest, and their usage is tracked under a **Subagents** purpose.
 - **Approvals & steering** — Manual / Auto / YOLO approval modes with exact command or diff previews; queue follow-ups or steer the running turn; every task runs in its own background worker.
 - **Changes review** — pick a changed file on the left and see the **whole file** with each hunk inline; accept or reject per hunk or per file (rejected hunks are reverted on disk). Git control stays out of the way, with a separate Review tab for branches, stashes and history.
 - **Files, search & quick open** — tabbed CodeMirror editor, project-wide search (`Ctrl+Shift+F`), fuzzy quick open (`Ctrl+Shift+P`), workspace folders and `@file#symbol` references.
@@ -96,10 +97,10 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 289 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 299 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 55 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 57 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/

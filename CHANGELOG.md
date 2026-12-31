@@ -11,6 +11,20 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ### Added
 
+- **Subagents** — a new `subagent` tool lets the main agent delegate self-contained work to a
+  fresh, isolated child conversation (no parent history; `description` / `prompt` / optional
+  `context` only) that returns a single result (capped at 16 000 chars), keeping the main
+  context lean. Several `subagent` calls in one step run concurrently via `asyncio.gather`;
+  `Settings → Subagents` has **Enable subagents** (default on) and **Max parallel subagents**
+  (default **3**, range **1–10**); calls over the limit return a clear `limit_reached` error.
+  New tasks have an **Enable subagents** checkbox (checked by default, disabled while the
+  global switch is off); the task flag is persisted as `tasks.subagents_enabled`. Subagents
+  share the task's agent profile, workspace, provider/model and approval policy (child
+  writes/shell approvals raise cards on the parent task), cannot ask the user, edit memory, own the
+  workflow plan or spawn further subagents, and their token usage/cost is recorded under the
+  **Subagents** purpose on the task without disturbing the parent's context meter.
+- **Sidebar agent name** — task rows now show the agent used for the task next to the
+  relative time (quick chats keep time + PR count only).
 - **Notes tab** — per-task list of free-form notes (`tasks.notes`): add with **Add note** or
   `Ctrl/Cmd+Enter`, edit inline, delete, count badge on the tab; notes are stored with the
   task (`POST/PATCH/DELETE /api/tasks/{tid}/notes…`) and are never sent to the model.

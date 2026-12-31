@@ -96,7 +96,7 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `GET /api/auth/verify` | → `{ok: true}` (401 if token bad) |
 | `GET /api/meta` | → `{version, home, paths, python, platform, provider_presets?, counts…}` (About page) |
 | `GET /api/settings` | → settings object with providers' keys reduced to `api_key_set` |
-| `PATCH /api/settings` | partial settings merge (any section) → saved settings; emits `settings.updated`; `__clear__` clears a key |
+| `PATCH /api/settings` | partial settings merge (any section) → saved settings; emits `settings.updated`; `__clear__` clears a key; validated by Pydantic (`subagents.enabled` bool, `subagents.max_parallel` 1–10, default 3) |
 | `GET /api/client-servers` | → `{active_id, profiles: [{id, name, baseUrl, token, isLocal: false}]}` from `<home>/servers.json` (`Cache-Control: no-store`; remote server profiles/tokens so desktop port changes lose nothing) |
 | `PUT /api/client-servers` | `{active_id, profiles}` → validated/normalized saved registry (`0600`, remote ids `[A-Za-z0-9_-]{1,64}`, http(s) URLs only, tokens ≤ 4096 chars without newlines; 400 on invalid input) |
 
@@ -136,7 +136,7 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | Method & path | Body → Response |
 | --- | --- |
 | `GET /api/tasks` | → `{tasks: [...], details? }` (all tasks, newest first) |
-| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", extra_dirs?}` → `{task}`; `kind` must be `task` or `quick` (anything else → 400); quick chats need no workspace (`workdir: ""`, `extra_dirs: []`, `baseline = None`, web tools only, created immediately); regular tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
+| `POST /api/tasks` | `{agent_id?, workdir?, provider_id?, model?, reasoning_effort?, approval_mode?, title?, send_mode?, kind?: "task"|"quick", subagents_enabled?, extra_dirs?}` → `{task}`; `kind` must be `task` or `quick` (anything else → 400); `subagents_enabled` defaults to true (stored 1/0; forced false for quick chats); quick chats need no workspace (`workdir: ""`, `extra_dirs: []`, `baseline = None`, web tools only, created immediately); regular tasks start with `baseline = {kind: "pending"}` and build the git/snapshot baseline in a background thread (see [12](12-changes-review-update.md)); first epoch built, returns immediately |
 | `POST /api/tasks/{tid}/prs` · `DELETE /api/tasks/{tid}/prs/{pr_id}` | add `{root, url}` / remove a PR link (validated http/https URL, known workspace root; the title is inferred from the URL, e.g. `/pull/42` → `#42`); returns `{task}` |
 | `POST /api/tasks/{tid}/notes` · `PATCH /api/tasks/{tid}/notes/{note_id}` · `DELETE /api/tasks/{tid}/notes/{note_id}` | add `{text}` / edit `{text}` / delete a task note (trimmed, 1–20 000 chars, max 500 notes; 404 for a missing note); returns `{task}` (add/edit) or `{ok, task}` (delete) |
 | `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); regular tasks only (quick chats return `roots: []`); 4 s cache, `refresh=1` bypasses |

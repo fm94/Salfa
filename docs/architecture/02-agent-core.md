@@ -105,8 +105,10 @@ resets `steps_since_turn`.
 Every tool result and assistant answer is persisted first and then passed through
 `attach_message_images` so local image references become inline `meta.images`; the tool
 enforcement gates in `_handle_tool_call` / `_handle_parallel_reads` reject calls outside the
-conversation's tool set (quick: web tools only; tasks: agent-filtered builtins + workflow
-tools; `workflow_plan`/`workflow_update` refuse quick chats). Tool paths come from
+conversation's tool set (quick: web tools only; tasks: agent-filtered builtins + optional
+`subagent` + workflow tools; `workflow_plan`/`workflow_update` refuse quick chats; `subagent`
+is refused unless the task's `subagents_enabled` flag and `settings.subagents.enabled` are on
+and the agent allows it). Tool paths come from
 `Runtime.tool_context`: regular tasks use `workdir` (plus `extra_dirs` roots, containment
 enforced with `ensure_within`); quick chats have no workspace and are not offered file or
 shell tools. Custom tools (`call_extra_tool`) and approval previews use the same
@@ -283,17 +285,55 @@ Details that matter:
 
 ### 4.1 Batch runner: `TaskSession._run_tool_batch`
 
-One assistant message's tool calls are grouped into **runs of consecutive read-only calls**
-(`READ_ONLY_TOOLS = {read_file, grep, glob, skill_view, web_search, web_extract}`):
+One assistant message's tool calls are grouped into **runs of consecutive parallel-capable
+calls** (`READ_ONLY_TOOLS = {read_file, grep, glob, skill_view, web_search, web_extract}` plus
+`subagent`):
 
 - a run of **≥ 2** calls goes to `_handle_parallel_reads`: every call is prepared/validated,
-  `tool.started` is emitted in call order, the calls execute **concurrently**
-  (`asyncio.gather` over `execute_builtin`; `read_file`/`grep`/`glob` run in worker threads),
+  `tool.started` is emitted in call order, the calls execute **concurrently** (`asyncio.gather`
+  over `execute_builtin` for reads, `agent/subagent.py → run_subagent` for subagents),
   and the `tool` result rows are persisted **in the original call order**;
-- a single read-only call, and every non-read-only call (`shell`, `write_file`, `edit_file`,
+- `subagent` calls in one step are capped at `subagents.max_parallel` (default 3, max 10):
+  calls over the limit are persisted as errors with `meta.limit_reached` instead of launching;
+- a single read-only/subagent call, and every other call (`shell`, `write_file`, `edit_file`,
   `ask_user`, `memory`, `workflow_plan`, `workflow_update`, MCP/custom tools), runs through
   `_handle_tool_call` as a **sequential barrier** — approvals and questions are answered one at
   a time in order, and a write is visible to the next call.
+
+### 4.1.1 Subagents: `agent/subagent.py → run_subagent`
+
+A delegated child conversation shares the parent task's workspace, agent profile,
+provider/model and approval policy, but starts with an empty message list:
+
+- The brief is `args.prompt` + optional `args.context` (labelled `## Additional context`) as
+  the only user message; the system prompt is built fresh by
+  `build_subagent_system_prompt` (compact subagent identity + sandboxed rules + project
+  standards / memory / skill snapshot / custom instructions / environment / location; no
+  workflow plan). Child messages are kept only in memory — nothing is persisted in the
+  parent transcript except the final `subagent` tool result.
+- Child tools: `tools_for_subagent(agent, web_enabled=…)` = the parent agent's allowed
+  builtins minus `ask_user`, `memory` and all workflow tools, and never `subagent` itself —
+  no recursion, no user questions, no global memory edits. Consecutive read-only child calls
+  run concurrently too; child writes/shell are sequential.
+- Child tool approvals: `needs_approval` uses the parent task's `approval_mode`; when an
+  action needs approval, the child calls `rt.request_approval(parent_task, "<parent call id>-<step>-<i>-<id>", …)`,
+  so an **approval card appears on the parent task**; `allow` / `deny` / remember rules apply
+  exactly like a direct parent tool call. A denied action returns the reason inside the child
+  conversation so it can adapt.
+- Loop: `_call_model` retries retryable `ProviderError`s (3 attempts, jittered backoff),
+  records each call with `purpose="subagent"` (debug captures too), streams thinking via
+  `ThinkSplitter`, and runs up to `min(settings.agent.max_steps, SUBAGENT_MAX_STEPS=40)` steps. It
+  handles tool calls, parallel read-only child batches, length/empty continuations; the final
+  text is capped at `MAX_RESULT_CHARS=16_000` and returned as
+  `{ok, content, meta: {subagent, description, steps, duration_ms, tokens_in, tokens_out, files_touched}}`.
+  If the child touched files/shell, the runtime calls `emit_files_changed(parent_task)` once
+  after it finishes (not per child write).
+- Usage: `Runtime.record_usage(..., purpose="subagent")` logs a `usage_log` row and adds the
+  tokens/cost to the task totals **without** overwriting `context_tokens` / `last_usage`
+  (those keep tracking the main conversation's context meter); Statistics shows a
+  **Subagents** purpose row.
+- Nesting is prevented by both schema filtering and the child `allowed_names` check; a child
+  that calls `subagent` receives a tool error inside its own loop.
 
 This gives the speed of parallel reads without breaking the deterministic transcript: replayed
 history always has results in the same order as the calls, which keeps the prompt-cache prefix
@@ -494,7 +534,9 @@ banner with **Resume**. Retryable provider failures were already retried up to 3
 - It does not plan or decompose tasks by itself (the agent does so with the
   `workflow_plan` tool; see [08](08-workflows-engine.md)).
 - It does not run *mutating* or approval-gated tool calls in parallel — only consecutive
-  read-only calls run concurrently, everything else is a sequential barrier (§4.1).
+  read-only calls and `subagent` calls run concurrently, everything else is a sequential
+  barrier (§4.1). A long `shell` call therefore blocks that conversation until it finishes or
+  times out; other tasks and subagents continue independently.
 - It does not mutate the system prompt or tool list between steps — only a new epoch (explicit
   rebuild, compaction, model switch, workspace change) or the tool-free wrap-up step
   (`tools=[]` on the final step) changes the request shape.

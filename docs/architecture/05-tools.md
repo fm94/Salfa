@@ -49,10 +49,13 @@ act instead of narrating) — fewer steps is both faster and cache-friendlier, b
 re-sends a prefix that is mostly cached.
 
 ```python
-def tools_for_task(agent, *, kind="task", web_enabled=True):
+def tools_for_task(agent, *, kind="task", web_enabled=True, subagents_enabled=False):
     if kind == "quick":
         return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
-    return tools_for_agent(agent, web_enabled=web_enabled) + WORKFLOW_TOOLS
+    tools = tools_for_agent(agent, web_enabled=web_enabled)
+    if subagents_enabled and agent.allows_tool("subagent"):
+        tools += SUBAGENT_TOOLS
+    return tools + WORKFLOW_TOOLS
 
 def tools_for_agent(agent, *, web_enabled=True, only=None):
     out = []
@@ -75,17 +78,24 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
   (`agent.allows_tool`); the same `_allows` logic governs `mcp_servers`, `custom_tools` and
   `skills` (`"all"`, or a list; an empty list means none).
 - **Setting gate**: `web.enabled` (default true) decides whether the two web schemas are
-  offered. It is read at epoch build (`build_epoch_payload` → `tools_spec_for(...,
-  web_enabled=...)`) and on every request (`task_tools(task, agent, settings)` in `_step_once`
+  offered. It is read at epoch build (`build_epoch_payload` → `tools_spec_for(..., web_enabled=...)`)
+  and on every request (`task_tools(task, agent, settings)` in `_step_once`
   / `estimate_prompt_tokens`), so the epoch's `tools_hash` matches the request. Toggling it
   starts a different tool list — press *Reload context* to rebuild the epoch; until then a
   web call is rejected by the runtime gate (`WEB_TOOL_NAMES` check). Without a `settings`
   argument, `task_tools` includes the web tools.
+- **Subagent gate**: `tools_for_task(..., subagents_enabled=True)` appends `SUBAGENT_TOOL` for
+  regular tasks. `subagents_enabled_for(task, agent, settings)` is true only when
+  `kind=="task"`, `settings.subagents.enabled`, `task.subagents_enabled` and
+  `agent.allows_tool("subagent")`; quick chats never get it. `tools_for_subagent` exposes the
+  agent-filtered builtins minus `{subagent, ask_user, memory, workflow_plan, workflow_update}`.
+  The desktop/new-task checkbox and Settings → Subagents feed `task.subagents_enabled` and
+  `settings.subagents.max_parallel` (clamped 1–10, default 3).
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the eleven schemas are ~8.0 KB of JSON (~2.0k tokens, counted once in the cached
-  prefix); MCP/custom tools never enter the schema list (their existence is mentioned in the
+- **Size**: the base schemas are ~10.6 KB of JSON (~2.6k tokens, counted once in the cached
+  prefix); adding `subagent` adds ~1.5 KB when the feature is on. MCP/custom tools never enter the schema list (their existence is mentioned in the
   operating rules, and the agent calls them through the `shell` tool using the CLI).
 
 Each schema is a standard OpenAI function definition:

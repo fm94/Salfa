@@ -9,8 +9,9 @@ Tasks run **in parallel**: each one has its own background worker, so you can st
 while task A is still thinking.
 
 The sidebar lists conversations in two groups: **Quick chats** (see
-[Quick chats](03-quick-chats.md)) and **Tasks**. Each entry shows the title, the state
-icon, the relative time and (when saved) the PR count — no agent, model or status text.
+[Quick chats](03-quick-chats.md)) and **Tasks**. Each task entry shows the title, the state
+icon, the relative time, the **agent** used for the task and (when saved) the PR count — no
+model or status text. Quick chats show the time and PR count only (they have no agent picker).
 Runtime status and your own task lifecycle are both visible through the icon/colours:
 
 - **Running** — animated spinner and a coloured left edge;
@@ -51,12 +52,52 @@ can reopen them by setting them back to Active.
 | Provider / Model | Optional override of the agent's model; usually left on “inherit”. |
 | Reasoning effort | Optional override (off / low / medium / high / max), depends on the model. |
 | Approval mode | **Manual** (every write/edit/shell/CLI call needs your ok), **Auto** (default: read-only tools run silently, writes/shell still ask), **YOLO** (never ask — use carefully). |
+| Subagents | Checkbox **Enable subagents** (checked by default while Settings → Subagents is on). Lets the main agent delegate self-contained work to fresh parallel subagents. Uncheck to remove the `subagent` tool from this task; the checkbox is disabled when subagents are off globally. |
 
 The *Browse…* folder picker has a **New folder** button next to the path bar: click it, the
 new folder name appears inline with **New folder** pre-selected — type the name and press
 **Enter** (or the check button) to create it. The picker enters the new folder, so **Select
 this folder** adds it right away. **Escape** / the ✕ cancels without creating anything; a
 name that already exists (or contains path separators) shows an inline error.
+
+## Subagents (delegation)
+
+Each task can delegate self-contained side work to **subagents**. A subagent is a fresh,
+isolated conversation: it does **not** see the parent chat history — only the `description`,
+`prompt` and optional `context` the main agent passes — works with the same agent profile,
+workspace folders, provider/model and approval mode, and returns **one final result**. That
+keeps the main context lean (no re-injecting the whole conversation) and independent pieces
+can run in parallel.
+
+- **When it is on** — the `subagent` tool is offered to tasks created with **Enable
+  subagents** checked (the default), while **Settings → Subagents → Enable subagents** is on.
+  Quick chats never have subagents. Existing tasks get the tool too (unless the global switch
+  is off); the task-level checkbox only controls creation for new tasks.
+- **Parallelism** — the main agent can issue several `subagent` calls in the same step; they
+  run concurrently in isolated conversations. **Settings → Subagents → Max parallel** limits
+  how many run at once in one step: default **3**, allowed **1–10**; calls over the limit
+  return a clear error instead of silently queueing.
+- **What a subagent can do** — the same file, shell, web and skill tools as the parent agent
+  (as allowed by the agent profile), with the parent's approval policy: writes/shell inside a
+  subagent still raise approval cards on the parent task when the task's mode requires them.
+  Subagents cannot ask the user questions, edit global memory, own the workflow plan, or
+  spawn further subagents (no recursion). Their system prompt is a compact fresh subagent
+  prompt with the same project standards/memory/skill snapshot.
+- **What comes back** — only the subagent's final text result (capped at 16 000 chars) is
+  added as the `subagent` tool result in the parent chat; the child's intermediate messages,
+  reasoning and tool calls stay out of the parent transcript. In the Chat tab the call shows
+  as a **subagent** tool card with its description, duration and result (inside the turn's
+  thinking section, like other tools). The child's token usage and cost are still recorded on
+  the task and appear under **Subagents** in Settings → Statistics → By purpose, while the
+  parent's context/cache meter keeps tracking only the main conversation.
+- **When to use it** — ask the main agent to delegate research, isolated checks, a second
+  opinion or a focused coding subtask (e.g. “use subagents to inspect these three modules in
+  parallel”); small edits or work that depends on the current chat are better done directly.
+- **Long commands** — a single `shell` call inside a task (or inside a subagent) blocks that
+  conversation until it finishes or reaches its timeout; the main model cannot continue that
+  same turn meanwhile. Independent tool calls that are read-only run in parallel, different
+  tasks run in parallel, and multiple subagents run in parallel — so a long command can block
+  one worker while other subagents/tasks make progress.
 
 ## The task view
 
