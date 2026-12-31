@@ -9,6 +9,11 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Changed
+
+- **Older releases are kept** — the release workflow no longer deletes previous GitHub
+  Releases automatically; releases are only removed when the maintainer explicitly asks.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added
@@ -46,8 +51,7 @@ for prereleases. The version has a single source of truth — `__version__` in
 - **Lower idle backend memory** — provider clients (httpx), web access and the pricing
   catalogue are imported lazily so an idle backend stays lean at startup.
 - **Cleanup** — removed obsolete update-page CSS and the unused `inline-ok` style, and
-  deduplicated the SSE test helper into `conftest.py`. The release workflow now deletes
-  older GitHub Releases (tags stay) so the Releases page only shows the current version.
+  deduplicated the SSE test helper into `conftest.py`.
 
 ## [0.8.0] - 2026-12-31
 
