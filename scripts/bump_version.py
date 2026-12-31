@@ -123,7 +123,7 @@ def main() -> int:
         f"  1. move the CHANGELOG.md [Unreleased] entries under [{new}] with today's date\n"
         "  2. git add -A && git commit -m \"chore(release): v" + new + "\"\n"
         f"  3. ONLY when the maintainer asked for a release: git tag -a v{new} -m \"Salfa v{new}\" && git push origin main v{new}\n"
-        "  The Release workflow builds the wheel/sdist + binaries + desktop installers and creates the GitHub Release."
+        "  The Release workflow builds the desktop installers (Linux AppImage, Windows Setup, macOS dmg) and creates the GitHub Release."
     )
     return 0
 

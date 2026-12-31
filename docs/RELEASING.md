@@ -66,6 +66,8 @@ desktop installers — neither is attached to the GitHub Release. PyPI is not us
      `SHA256SUMS.txt` with a refreshed copy (`--clobber`). A stalled arm64 runner queue can
      never block the Linux/Windows release — re-run or dispatch this workflow with the tag
      from the Actions tab.
+  6. The `release` job then deletes every older GitHub Release (tags stay), so the Releases
+     page always shows only the single current release with its one download per platform.
 - **In-app desktop update** (`desktop/updater.js`, also documented in
   [12-changes-review-update.md](architecture/12-changes-review-update.md)): the shell checks
   `releases/latest` via the backend (`mode: "desktop"`, `desktop_asset_for_platform()` in

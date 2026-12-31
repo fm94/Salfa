@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -93,6 +94,15 @@ async def wait_idle(rt: Runtime, task_id: str, timeout: float = 15.0) -> dict[st
         return task
 
     return await wait_until(_idle, timeout=timeout, message=f"task {task_id} did not settle")
+
+
+def sse_bytes(events: list[dict | str]) -> bytes:
+    """Build an SSE response body from JSON event dicts / raw string lines (with [DONE])."""
+    lines = []
+    for ev in events:
+        lines.append("data: " + (ev if isinstance(ev, str) else json.dumps(ev)))
+        lines.append("")
+    return ("\n".join(lines) + "\n").encode()
 
 
 def active_contents(rt: Runtime, task_id: str, role: str | None = None) -> list[str]:

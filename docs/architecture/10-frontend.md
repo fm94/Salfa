@@ -523,7 +523,8 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   and "This connection" cards were removed. **Models & auxiliary** has only the routing card.
   **About** shows the version title plus the four `kv` facts (no description, no
   "What makes it fast" card). **Update** applies directly (no confirmation modal) and shows
-  `update-progress` (`data-phase`: applying/restarting/done/error) with `update-state`;
+  current version + last check, `update-check` / `update-apply`, and `update-progress`
+  (`data-phase`: downloading/verifying/installing/applying/restarting/done/error) with `update-state`;
   `settings/StatsSection.tsx` renders the Statistics section; providers live in
   `settings/ProvidersSettings.tsx` (cards, modal editor, preset grid → prefill including
   preset `extra_headers` / `extra_body`, **Test**, **Discover models** with a filterable

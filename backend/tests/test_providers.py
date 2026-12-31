@@ -7,6 +7,7 @@ import json
 import httpx
 import pytest
 
+from conftest import sse_bytes as _sse
 from salfa.providers.anthropic import AnthropicClient, build_body as anthropic_body, to_anthropic_messages
 from salfa.providers.base import (
     ChatRequest,
@@ -110,14 +111,6 @@ def test_normalize_usage_and_cost():
     cost = compute_cost(model, {"input_tokens": 1_000_000, "cached_tokens": 999_000, "output_tokens": 100_000})
     assert cost == pytest.approx(0.001 * 0.3 + 0.999 * 0.006 + 0.1 * 1.2)
     assert compute_cost(None, u) == 0.0
-
-
-def _sse(events: list[dict | str]) -> bytes:
-    lines = []
-    for ev in events:
-        lines.append("data: " + (ev if isinstance(ev, str) else json.dumps(ev)))
-        lines.append("")
-    return ("\n".join(lines) + "\n").encode()
 
 
 async def test_openai_compat_stream_parses_reasoning_tool_calls_usage():

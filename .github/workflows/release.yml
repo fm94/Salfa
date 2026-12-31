@@ -287,3 +287,17 @@ jobs:
             gh release create "$TAG" artifacts/* --title "Salfa $TAG" --notes-file release-notes.md "${FLAGS[@]}"
           fi
           gh release view "$TAG" --json url,assets --jq '.url + " — " + ([.assets[].name] | join(", "))'
+
+      - name: Delete older GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Keep only the current release on the Releases page; git tags of older versions stay.
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            [ "$tag" = "$CURRENT_TAG" ] && continue
+            echo "Deleting older release $tag"
+            gh release delete "$tag" --yes || echo "::warning title=Could not delete release $tag::gh release delete failed"
+          done

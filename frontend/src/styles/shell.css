@@ -385,11 +385,6 @@
   background: var(--red-soft); border: 1px solid var(--red-line); color: var(--red); font-size: 12.5px; line-height: 1.45;
 }
 .inline-error svg { flex: none; margin-top: 2px; }
-.inline-ok {
-  display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: var(--r-xs);
-  background: var(--green-soft); border: 1px solid var(--green-line); color: var(--green); font-size: 12.5px; line-height: 1.45;
-}
-.inline-ok svg { flex: none; margin-top: 2px; }
 .inline-warn {
   display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: var(--r-xs);
   background: var(--amber-soft); border: 1px solid var(--amber-line); color: var(--amber); font-size: 12.5px; line-height: 1.45;

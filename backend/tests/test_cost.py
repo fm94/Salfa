@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 
-from conftest import build_runtime, wait_until
+from conftest import build_runtime, sse_bytes as _sse, wait_until
 from salfa.pricing import (
     PricingCatalog,
     catalog_provider_key,
@@ -47,14 +47,6 @@ def test_copilot_cost_conversion_and_extraction():
     assert extract_copilot_cost({"usage": {"prompt_tokens": 1}}) is None
     assert extract_copilot_cost({"copilot_usage": {"total_nano_aiu": "nope"}}) is None
     assert extract_copilot_cost(None) is None
-
-
-def _sse(events: list[dict | str]) -> bytes:
-    lines = []
-    for ev in events:
-        lines.append("data: " + (ev if isinstance(ev, str) else json.dumps(ev)))
-        lines.append("")
-    return ("\n".join(lines) + "\n").encode()
 
 
 def _cfg() -> ProviderConfig:
