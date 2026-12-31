@@ -17,6 +17,14 @@ def now() -> float:
     return time.time()
 
 
+BINARY_SNIFF = 8192
+
+
+def is_binary_bytes(raw: bytes, sniff: int = BINARY_SNIFF) -> bool:
+    """Cheap binary detection shared by file previews, change tracking and tools."""
+    return b"\x00" in raw[:sniff]
+
+
 def new_id(prefix: str, nbytes: int = 6) -> str:
     return f"{prefix}_{secrets.token_hex(nbytes)}"
 

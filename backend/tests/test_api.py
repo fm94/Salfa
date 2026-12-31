@@ -34,6 +34,19 @@ async def test_auth_required_except_health(home: Path):
         assert r.status_code == 200 and r.json()["ok"] is True
 
 
+async def test_large_json_responses_are_gzipped_and_small_ones_are_not(home: Path):
+    rt = mock_runtime(home)
+    async with make_client(rt) as c:
+        for i in range(15):
+            r = await c.post("/api/tasks", headers=H, json={"kind": "quick", "title": f"Task {i}"})
+            assert r.status_code == 200
+        r = await c.get("/api/tasks", headers={**H, "accept-encoding": "gzip"})
+        assert r.status_code == 200 and r.headers.get("content-encoding") == "gzip"
+        assert len(r.json()["tasks"]) == 15
+        r = await c.get("/api/health", headers={"accept-encoding": "gzip"})
+        assert r.status_code == 200 and "content-encoding" not in r.headers
+
+
 async def test_settings_and_provider_endpoints(home: Path):
     rt = mock_runtime(home)
     async with make_client(rt) as c:

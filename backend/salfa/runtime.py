@@ -61,7 +61,7 @@ from .tools.schemas import (
     subagent_max_parallel,
     subagents_enabled_for,
 )
-from .util import atomic_write_text, dumps, ensure_within, new_id, normalize_tool_calls, now, sha256_text
+from .util import atomic_write_text, dumps, ensure_within, is_binary_bytes, new_id, normalize_tool_calls, now, sha256_text
 
 logger = logging.getLogger("salfa.runtime")
 
@@ -1773,6 +1773,7 @@ class Runtime:
         if session:
             await session.stop()
         self._branch_cache.clear()
+        self.tracker.forget(task_id)
         import shutil
 
         shutil.rmtree(self.paths.snapshots_dir / task_id, ignore_errors=True)
@@ -2638,7 +2639,7 @@ class Runtime:
         with target.open("rb") as fh:
             raw = fh.read(600_001)  # only the preview window; never slurp huge files
         mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        binary = b"\x00" in raw[:8192]
+        binary = is_binary_bytes(raw)
         truncated = size > 600_000
         content = ""
         if not binary:
@@ -2803,7 +2804,7 @@ class Runtime:
                         raw = p.read_bytes()
                     except OSError:
                         continue
-                    if b"\x00" in raw[:8192]:
+                    if is_binary_bytes(raw):
                         continue
                     text = raw.decode("utf-8", errors="replace")
                     if plain_ok and needle not in (text if case_sensitive else text.lower()):
@@ -2865,7 +2866,7 @@ class Runtime:
                 raw = path.read_bytes()
             except OSError:
                 return
-            if b"\x00" in raw[:8192]:
+            if is_binary_bytes(raw):
                 return
             text = raw.decode("utf-8", errors="replace")
             for sym in extract_symbols(text, display, limit=400):
@@ -2920,7 +2921,7 @@ class Runtime:
                 raw = target.read_bytes()[:SEARCH_MAX_FILE_BYTES]
             except OSError:
                 continue
-            if b"\x00" in raw[:8192]:
+            if is_binary_bytes(raw):
                 continue
             content_text = raw.decode("utf-8", errors="replace")
             display = ("" if info.get("primary") else info["name"] + "/") + rel

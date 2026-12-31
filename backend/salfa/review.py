@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .diffutil import make_added_file_hunks, parse_unified_diff, public_file
-from .util import clean_child_env, truncate_text
+from .util import clean_child_env, is_binary_bytes, truncate_text
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MAX_DIFF_CHARS = 3_000_000
@@ -310,7 +310,7 @@ class ReviewService:
                 raw = p.read_bytes() if p.is_file() else b""
             except OSError:
                 continue
-            if b"\x00" in raw[:8192] or len(raw) > 2_000_000:
+            if is_binary_bytes(raw) or len(raw) > 2_000_000:
                 files.append({"path": entry["path"], "old_path": None, "status": "A", "binary": True, "hunks": []})
                 continue
             text = raw.decode("utf-8", errors="replace")

@@ -120,7 +120,8 @@ def parse_unified_diff(text: str) -> list[dict[str, Any]]:
     """Parse ``git diff`` output into [FileDiff] with hunks."""
     files: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
-    lines = (text or "").split("\n")
+    # Normalize CRLF diff output (e.g. Windows git configs) so hunk lines never carry \r.
+    lines = (text or "").replace("\r\n", "\n").split("\n")
     i = 0
     n = len(lines)
     while i < n:

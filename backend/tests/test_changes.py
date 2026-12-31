@@ -140,6 +140,21 @@ def test_untracked_file_in_baseline_does_not_show_as_deleted(home: Path, repo: P
     assert files2["extra.txt"]["dels"] == 0
 
 
+def test_reject_hunk_preserves_crlf_line_endings(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    target = repo / "win.txt"
+    target.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    subprocess.run(["git", "add", "win.txt"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "crlf file"], cwd=repo, check=True)
+    task = rt.create_task(workdir=str(repo))
+    target.write_bytes(b"one\r\nTWO\r\nthree\r\n")
+    hunks = _files(rt.tracker.changes(task))["win.txt"]["hunks"]
+    assert hunks
+    res = rt.tracker.reject(task, "win.txt", [h["hash"] for h in hunks])
+    assert res["ok"] and res["reverted"] == len(hunks), res
+    assert target.read_bytes() == b"one\r\ntwo\r\nthree\r\n"
+
+
 def test_reject_single_hunk_keeps_other_changes(home: Path, repo: Path):
     rt = mock_runtime(home)
     task = rt.create_task(workdir=str(repo))

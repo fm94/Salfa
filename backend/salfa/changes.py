@@ -27,7 +27,7 @@ from .diffutil import (
     unified_diff_text,
 )
 from .paths import Paths
-from .util import clean_child_env, ensure_within
+from .util import clean_child_env, ensure_within, is_binary_bytes
 
 SNAPSHOT_SKIP_DIRS = {
     ".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__", ".next", "target",
@@ -36,7 +36,6 @@ SNAPSHOT_SKIP_DIRS = {
 }
 SNAPSHOT_MAX_FILE_BYTES = 512 * 1024
 SNAPSHOT_MAX_FILES = 20_000
-BINARY_SNIFF = 8192
 MAX_DIFF_CHARS = 3_000_000
 # Inline full-file view in the Changes tab: cap the current content returned per file
 # (matches the Files tab preview limit; the diff hunks are always complete).
@@ -135,6 +134,18 @@ class ChangeTracker:
             else:
                 self._cache.pop(task_id, None)
 
+    def forget(self, task_id: str) -> None:
+        """Drop all cached state for a deleted task (avoids retaining diffs forever)."""
+        with self._cache_lock:
+            self._cache.pop(task_id, None)
+            self._baseline_events.pop(task_id, None)
+            self._task_locks.pop(task_id, None)
+            if len(self._git_root_cache) > 512:
+                cutoff = time.monotonic() - self.GIT_ROOT_TTL_S
+                for key, (seen, _root) in list(self._git_root_cache.items()):
+                    if seen < cutoff:
+                        self._git_root_cache.pop(key, None)
+
     # --- baseline --------------------------------------------------------
     def init_baseline(self, task_id: str, workdir: str) -> dict[str, Any]:
         wd = Path(workdir).expanduser().resolve()
@@ -179,10 +190,6 @@ class ChangeTracker:
                     return out
         return out
 
-    @staticmethod
-    def _is_binary_bytes(raw: bytes) -> bool:
-        return b"\x00" in raw[:BINARY_SNIFF]
-
     def _snapshot_baseline(self, task_id: str, wd: Path) -> dict[str, Any]:
         snap_dir = self.paths.snapshots_dir / task_id
         if snap_dir.exists():
@@ -198,7 +205,7 @@ class ChangeTracker:
                 raw = p.read_bytes()
             except OSError:
                 continue
-            if len(raw) > SNAPSHOT_MAX_FILE_BYTES or self._is_binary_bytes(raw):
+            if len(raw) > SNAPSHOT_MAX_FILE_BYTES or is_binary_bytes(raw):
                 continue
             rel = str(p.relative_to(wd))
             manifest[rel] = {
@@ -308,7 +315,7 @@ class ChangeTracker:
                 if len(raw) > SNAPSHOT_MAX_FILE_BYTES * 4:
                     files.append({"path": rel, "old_path": None, "status": "A", "binary": True, "hunks": []})
                     continue
-                if self._is_binary_bytes(raw):
+                if is_binary_bytes(raw):
                     files.append({"path": rel, "old_path": None, "status": "A", "binary": True, "hunks": []})
                     continue
                 text = raw.decode("utf-8", errors="replace")
@@ -350,7 +357,7 @@ class ChangeTracker:
                 raw = p.read_bytes()
             except OSError:
                 continue
-            if len(raw) > SNAPSHOT_MAX_FILE_BYTES or self._is_binary_bytes(raw):
+            if len(raw) > SNAPSHOT_MAX_FILE_BYTES or is_binary_bytes(raw):
                 continue
             current[rel] = (p, hashlib.sha256(raw).hexdigest(), raw.decode("utf-8", errors="replace"))
         files: list[dict[str, Any]] = []
@@ -522,9 +529,14 @@ class ChangeTracker:
         if not exists and raw.get("status") != "D":
             return {"ok": False, "error": f"file not found: {path}"}
         try:
-            content = target.read_text(encoding="utf-8", errors="replace") if exists else ""
+            raw_bytes = target.read_bytes() if exists else b""
         except OSError as exc:
             return {"ok": False, "error": f"could not read {path}: {exc}"}
+        # Work in LF space for hunk matching, then write back with the file's original
+        # dominant line ending (Path.read_text/write_text would silently rewrite CRLF files).
+        original = raw_bytes.decode("utf-8", errors="replace")
+        crlf = "\r\n" in original
+        content = original.replace("\r\n", "\n") if crlf else original
         reverted = 0
         errors: list[str] = []
         for h in sorted(hunks, key=lambda x: (-int(x["new_start"]), x["hash"]), reverse=False):
@@ -542,7 +554,8 @@ class ChangeTracker:
                     pass
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
+                out = content.replace("\n", "\r\n") if crlf else content
+                target.write_bytes(out.encode("utf-8"))
             self.invalidate(task["id"])
         return {"ok": not errors, "reverted": reverted, "errors": errors}
 

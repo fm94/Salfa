@@ -52,6 +52,12 @@ async def test_file_tools_behaviour_and_guards(home: Path, repo: Path):
     res = await execute_builtin(ctx, "read_file", {"path": "nope.txt"})
     assert not res["ok"] and "not found" in res["content"]
 
+    # write_file preserves the exact line endings the caller supplied (no CRLF translation)
+    res = await execute_builtin(ctx, "write_file", {"path": "crlf.txt", "content": "a\r\nb\r\n"})
+    assert res["ok"] and (repo / "crlf.txt").read_bytes() == b"a\r\nb\r\n"
+    res = await execute_builtin(ctx, "write_file", {"path": "crlf.txt", "content": "a\nb\n"})
+    assert res["ok"] and (repo / "crlf.txt").read_bytes() == b"a\nb\n"
+
 
 async def test_shell_tool_exit_code_env_and_timeout(home: Path, repo: Path):
     rt = mock_runtime(home)

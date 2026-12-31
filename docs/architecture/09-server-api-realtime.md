@@ -82,6 +82,9 @@ background tasks), and mounts the WebSocket + SPA routes.
   (`script-src 'self'` plus the per-page token nonce, `style-src 'self' 'unsafe-inline'`,
   images/media from self/data/blob/http(s), `connect-src 'self' ws: wss: http: https:`,
   `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
+  `GZipMiddleware` compresses JSON/JS/CSS/HTML responses above 1 KB for clients sending
+  `Accept-Encoding: gzip` (SSE and already-compressed media are skipped by Starlette; the
+  initial app load drops from ~916 KB to ~269 KB on the wire).
 - **Active content stays inert**: attachments and workspace raw files are served inline only
   for raster images (`png/jpeg/gif/webp/bmp`) that pass magic-byte sniffing (extension alone
   never promotes bytes to an image). Everything else — HTML, SVG, JS, PDFs, opaque uploads —

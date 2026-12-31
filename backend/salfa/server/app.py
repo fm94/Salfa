@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__
 from ..runtime import Runtime
@@ -156,6 +157,9 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
         allow_credentials=False,
         max_age=600,
     )
+    # Compress text/JSON/JS/CSS responses for LAN/VPN/browser clients (>1 KB). Starlette skips
+    # SSE and already-compressed media types, and `compresslevel=6` keeps CPU overhead small.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
     app.include_router(router)
 
     @app.middleware("http")

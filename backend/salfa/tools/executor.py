@@ -18,13 +18,12 @@ from typing import Any
 from ..config import Settings
 from ..memory.store import MemoryStore
 from ..skills.store import SkillStore
-from ..util import clean_child_env, ensure_within
+from ..util import clean_child_env, ensure_within, is_binary_bytes
 from .output import MAX_BYTES, MAX_LINES, limit_output
 
 MAX_READ_LINES = 2000
 MAX_READ_BYTES = MAX_BYTES  # 50 KiB per read page (same budget as every other tool result)
 MAX_READ_FILE_BYTES = 10 * 1024 * 1024  # refuse to slurp huge/binary-special files into memory
-BINARY_SNIFF = 8192
 MAX_LINE_PREVIEW = 2000  # a single longer line is shown as a clipped excerpt
 TAIL_LINES = 100          # offset past the end / negative offset → last lines
 SEARCH_LIMIT_DEFAULT = 100
@@ -272,10 +271,6 @@ def _display_path(ctx: ToolContext, target: Path) -> str:
     return str(resolved)
 
 
-def _is_binary(raw: bytes) -> bool:
-    return b"\x00" in raw[:BINARY_SNIFF]
-
-
 def _suggest_path(target: Path, raw: str) -> str:
     """'Did you mean' hint for a missing path (cheap difflib over the parent directory)."""
     try:
@@ -323,7 +318,7 @@ def read_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         raw = target.read_bytes()
     except OSError as exc:
         return _err(f"could not read {raw_path}: {exc}")
-    if _is_binary(raw):
+    if is_binary_bytes(raw):
         return _err(f"{raw_path} looks like a binary file ({len(raw)} bytes)")
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
@@ -398,7 +393,9 @@ def write_file_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     existed = resolved.exists()
     try:
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(content, encoding="utf-8")
+        # Write exact bytes: Path.write_text translates \n to os.linesep on Windows, which
+        # would rewrite every LF file to CRLF just by saving it.
+        resolved.write_bytes(content.encode("utf-8"))
     except OSError as exc:
         return _err(f"could not write {args.get('path')}: {exc}")
     lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
@@ -830,7 +827,7 @@ def grep_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 raw = path.read_bytes()
             except OSError:
                 continue
-            if b"\x00" in raw[:BINARY_SNIFF]:
+            if is_binary_bytes(raw):
                 continue
             text = raw.decode("utf-8", errors="replace")
             for lineno, line in enumerate(text.splitlines(), 1):
