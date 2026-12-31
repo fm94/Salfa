@@ -8,8 +8,9 @@ Build from the repository root, after the built web UI has been copied into the 
 """
 
 from pathlib import Path
+import sys
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).parent  # noqa: F821 - SPECPATH is injected by PyInstaller
 BACKEND = ROOT / "backend"
@@ -69,10 +70,19 @@ datas = [
     (str(PKG / "web_dist"), "salfa/web_dist"),
 ]
 
+# Windows terminals use ConPTY through pywinpty; collect its native DLLs/EXEs and .pyd.
+if sys.platform == "win32":
+    winpty_binaries, winpty_datas, winpty_imports = collect_all("winpty")
+    binaries = list(winpty_binaries)
+    datas.extend(winpty_datas)
+    hiddenimports.extend(winpty_imports)
+else:
+    binaries = []
+
 a = Analysis(
     [str(ROOT / "packaging" / "entry.py")],
     pathex=[str(BACKEND)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

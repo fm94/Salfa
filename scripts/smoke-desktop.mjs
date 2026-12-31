@@ -51,6 +51,14 @@ const token = await win.evaluate(() => typeof window.__SALFA_TOKEN__ === 'string
 if (!token) fail('local token was not injected into the page');
 const text = (await win.locator('body').innerText()).trim();
 if (!text.includes('Salfa')) fail('UI content missing');
+const chrome = await win.locator('[data-testid="window-close"]').count();
+if (!chrome) fail('custom window controls are missing');
+const bridge = await win.evaluate(() => ({
+  desktop: !!(window.salfaDesktop && window.salfaDesktop.isDesktop),
+  updater: typeof window.salfaDesktop?.installUpdate === 'function',
+  progress: typeof window.salfaDesktop?.onUpdateProgress === 'function',
+}));
+if (!bridge.desktop || !bridge.updater || !bridge.progress) fail(`desktop preload bridge incomplete: ${JSON.stringify(bridge)}`);
 console.log(`desktop smoke: window=${win.url()} version=${health.version} title=${await win.title()}`);
 if (!(await healthy(base))) fail('backend was not healthy before closing');
 await app.close();

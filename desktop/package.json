@@ -30,6 +30,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "updater.js",
       "package.json"
     ],
     "extraResources": [
@@ -68,12 +69,6 @@
           "arch": [
             "arm64"
           ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64"
-          ]
         }
       ],
       "category": "public.app-category.productivity",
@@ -83,12 +78,6 @@
       "target": [
         {
           "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "deb",
           "arch": [
             "x64"
           ]

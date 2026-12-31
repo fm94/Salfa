@@ -510,7 +510,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
           rows={1}
           placeholder={quick
             ? 'Ask anything — quick chat searches the web and can read attached images…'
-            : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Message Salfa — type @ to reference a file or function…'}
+            : running ? (mode === 'steer' ? 'Steer the agent — your message is injected at the next step…' : 'Queue a follow-up for after this turn…') : 'Type @ to reference a file or function…'}
           value={text}
           onChange={(e) => {
             const v = e.target.value;

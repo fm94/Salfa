@@ -504,11 +504,25 @@ test('settings update section reports the checkout status', async ({ page }) => 
   await page.locator('.navitem', { hasText: 'Settings' }).click();
   await page.getByTestId('settings-nav-update').click();
   await expect(page.getByTestId('update-status')).toBeVisible();
-  await expect(page.getByTestId('update-status')).toContainText('main');
+  await expect(page.getByTestId('update-current-version')).toContainText('v');
+  await expect(page.getByTestId('update-last-checked')).toContainText('Last checked');
   await expect(page.getByTestId('update-check')).toBeVisible();
-  await page.getByTestId('update-branch').fill('main');
-  await page.getByTestId('save-update-settings').click();
-  await expect(page.locator('.toast', { hasText: 'Update settings saved' })).toBeVisible();
+  // the page is minimal: no update settings card, branch/remote fields or step logs
+  await expect(page.getByTestId('update-branch')).toHaveCount(0);
+  await expect(page.getByTestId('save-update-settings')).toHaveCount(0);
+  await expect(page.getByTestId('update-repository')).toHaveCount(0);
+});
+
+test('new task chat shows only the @ reference hint', async ({ page }) => {
+  await boot(page);
+  await openNewTask(page);
+  await page.getByTestId('new-task-workdir').fill(REPO);
+  await page.locator('.modal input[placeholder="Auto"]').fill('Empty hint');
+  await page.getByTestId('create-task').click();
+  await expect(page.getByTestId('chat-empty-help')).toContainText('reference files or functions');
+  await expect(page.getByTestId('chat-empty')).not.toContainText('Describe the task');
+  await expect(page.getByTestId('chat-empty')).not.toContainText('Ready when you are');
+  await expect(page.getByTestId('composer-input')).toHaveAttribute('placeholder', /^Type @ to reference a file or function/);
 });
 
 
@@ -648,6 +662,33 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await expect(remoteRow).toBeVisible();
     await expect(remoteRow).toContainText('http://127.0.0.1:8793');
     await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
+    // every backend row (local + remote) offers Restart
+    await expect(page.locator('[data-testid="server-row"] [data-testid="server-restart"]')).toHaveCount(2);
+
+    // Restart the non-active remote backend: the UI calls its restart endpoint, waits for a
+    // down→up health cycle and refreshes the row (network mocked so the test server stays up).
+    let restartHealthFailed = false;
+    await page.route('http://127.0.0.1:8793/api/system/restart', async (route) => {
+      restartHealthFailed = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, restarting: true, host: '127.0.0.1', port: 8793 }),
+      });
+    });
+    await page.route('http://127.0.0.1:8793/api/health', async (route) => {
+      if (restartHealthFailed) {
+        restartHealthFailed = false;
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false}' });
+        return;
+      }
+      await route.continue();
+    });
+    await remoteRow.getByTestId('server-restart').click();
+    await expect(page.locator('.toast', { hasText: 'Remote Box restarted' })).toBeVisible({ timeout: 15_000 });
+    await expect(remoteRow.getByTestId('server-restart')).toBeEnabled();
+    await page.unroute('http://127.0.0.1:8793/api/system/restart');
+    await page.unroute('http://127.0.0.1:8793/api/health');
 
     // Sidebar server chip lists every server (with live status dots) and switches the default;
     // the status bar no longer duplicates the switcher.
@@ -2072,9 +2113,13 @@ test('settings cleanup and direct update progress', async ({ page }) => {
   await expect(page.getByTestId('server-host')).toHaveCount(0);
   await expect(page.getByTestId('save-backend')).toHaveCount(0);
   await expect(page.getByTestId('server-add-button')).toBeVisible();
+  await expect(page.locator('[data-testid="server-row"][data-active="1"] [data-testid="server-restart"]')).toHaveCount(1);
 
-  // Update: no confirmation window; clicking Update & restart starts a progress bar
+  // Update: current version + last check, no settings card; clicking Update starts a progress bar
   await page.getByTestId('settings-nav-update').click();
+  await expect(page.getByTestId('update-current-version')).toContainText('v');
+  await expect(page.getByTestId('update-last-checked')).toContainText('Last checked');
+  await expect(page.getByTestId('save-update-settings')).toHaveCount(0);
   await expect(page.getByTestId('update-status')).toHaveAttribute('data-reason', 'update_available');
   await page.getByTestId('update-apply').click();
   await expect(page.locator('.modal')).toHaveCount(0);

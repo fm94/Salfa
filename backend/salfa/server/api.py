@@ -27,11 +27,16 @@ from ..providers.registry import discover_models, fetch_models, test_provider
 from ..tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
 from ..tools.schemas import BUILTIN_TOOLS, READ_ONLY_TOOLS, SAFE_TOOLS, WORKFLOW_TOOLS
 from ..config import _env_slug
-from ..providers import copilot
 from ..skills.assist import skill_assist
 from ..util import env_ref, now, slugify
 
 router = APIRouter(prefix="/api")
+
+
+def _copilot():
+    """Import the Copilot provider lazily (it pulls httpx in at import time)."""
+    from ..providers import copilot
+    return copilot
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +195,7 @@ async def provider_discover(request: Request, body: dict = Body(...)) -> dict[st
             existing = [{"id": "mock", "context_window": 128_000, "max_tokens": 8_000, "reasoning": "none"}]
     if ptype != "mock" and not base_url:
         if ptype == "copilot":
-            base_url = copilot.DEFAULT_BASE
+            base_url = _copilot().DEFAULT_BASE
         else:
             raise _bad("Base URL is required to discover models.")
     if ptype == "copilot" and not draft_key:
@@ -245,12 +250,32 @@ async def _finish_update_restart(rt) -> None:
     os._exit(0)
 
 
+@router.post("/system/restart", dependencies=[Depends(require_auth)])
+async def restart_backend(request: Request) -> dict[str, Any]:
+    """Restart this backend process in place on the same host/port."""
+    rt = rt_of(request)
+    host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
+    desktop = os.environ.get("SALFA_DESKTOP") == "1"
+    try:
+        update_mod.spawn_restart(
+            str(rt.paths.home), str(host), int(port),
+            desktop=desktop,
+            watch_parent_pid=update_mod.desktop_parent_pid() if desktop else None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(f"could not restart the backend: {exc}", 500) from exc
+    asyncio.create_task(_finish_update_restart(rt))
+    return {"ok": True, "restarting": True, "host": str(host), "port": int(port)}
+
+
 @router.post("/update/apply", dependencies=[Depends(require_auth)])
 async def update_apply(request: Request, body: dict = Body(default={})) -> dict[str, Any]:
     rt = rt_of(request)
     cfg = rt.sm.settings.update
     if not cfg.enabled:
         raise _bad("Self-update is disabled (Settings → Update).")
+    if update_mod.is_desktop_update():
+        raise _bad("Desktop app updates are installed by the desktop app itself.", 409)
     res = await asyncio.to_thread(update_mod.apply_update, _update_repo(rt), cfg, repository=cfg.repository)
     if res.get("ok"):
         rt.sm.patch({"update": {"last_update_at": now()}})
@@ -1341,7 +1366,7 @@ def _providers_dump(rt) -> dict[str, Any]:
 async def copilot_device(request: Request) -> dict[str, Any]:
     """Start the GitHub device flow — returns the code + URL the user opens on github.com/login/device."""
     try:
-        return await copilot.start_device_flow()
+        return await _copilot().start_device_flow()
     except ProviderError as exc:
         raise _bad(exc.message) from exc
 
@@ -1355,19 +1380,20 @@ async def copilot_poll(request: Request, body: dict = Body(...)) -> dict[str, An
     if not device_code:
         raise _bad("device_code is required")
     try:
-        res = await copilot.poll_device_flow(device_code)
+        res = await _copilot().poll_device_flow(device_code)
     except ProviderError as exc:
         raise _bad(exc.message) from exc
     if res.get("status") != "ok":
         return res
     token = str(res["access_token"])
+    mod = _copilot()
     try:
-        await copilot.fetch_copilot_token(token, force=True)
+        await mod.fetch_copilot_token(token, force=True)
     except ProviderError as exc:
         raise _bad(exc.message) from exc
     login = ""
     try:
-        user = await copilot.copilot_user(token)
+        user = await mod.copilot_user(token)
         login = user.get("login") or ""
     except ProviderError:
         pass
@@ -1381,7 +1407,7 @@ async def copilot_poll(request: Request, body: dict = Body(...)) -> dict[str, An
         prov["api_key"] = env_ref(env_var)
         prov["type"] = "copilot"
         if not prov.get("base_url"):
-            prov["base_url"] = copilot.DEFAULT_BASE
+            prov["base_url"] = mod.DEFAULT_BASE
         prov["enabled"] = True
         rt.sm.patch({"providers": providers})
         rt.on_settings_changed()
@@ -1398,14 +1424,15 @@ async def copilot_status(request: Request, provider_id: str = Query("")) -> dict
         return {"connected": False, "error": "not a GitHub Copilot provider"}
     if not cfg.api_key:
         return {"connected": False, "error": ""}
+    mod = _copilot()
     try:
-        tok = await copilot.fetch_copilot_token(cfg.api_key)
+        tok = await mod.fetch_copilot_token(cfg.api_key)
         login = ""
         try:
-            login = (await copilot.copilot_user(cfg.api_key)).get("login") or ""
+            login = (await mod.copilot_user(cfg.api_key)).get("login") or ""
         except ProviderError:
             pass
-        return {"connected": True, "user": login, "base_url": tok.get("base_url") or copilot.DEFAULT_BASE}
+        return {"connected": True, "user": login, "base_url": tok.get("base_url") or mod.DEFAULT_BASE}
     except ProviderError as exc:
         return {"connected": False, "error": exc.message}
 
@@ -1421,7 +1448,7 @@ async def copilot_disconnect(request: Request, body: dict = Body(...)) -> dict[s
     providers[pid]["api_key"] = "__clear__"
     rt.sm.patch({"providers": providers})
     rt.on_settings_changed()
-    copilot.clear_token_cache()
+    _copilot().clear_token_cache()
     rt.emit(None, "settings.updated", {}, persist=False)
     return {"ok": True, "connected": False}
 

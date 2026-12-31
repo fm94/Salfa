@@ -89,12 +89,6 @@ jobs:
           print(f"{whl}: {len(names)} files, web UI + builtin skills present")
           PY
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: python-dist
-          path: dist/*
-          if-no-files-found: error
-
   binaries:
     name: Binary (${{ matrix.asset }})
     needs: check
@@ -182,12 +176,6 @@ jobs:
           path: dist-bin/${{ matrix.asset }}
           if-no-files-found: error
 
-  # macOS arm64 artifacts are temporarily disabled: GitHub's hosted arm64 runners kept
-  # failing to acquire a machine (15 min queue, "job was not acquired by Runner of type
-  # hosted"). macOS users install the Python wheel or build from source; re-enable this
-  # job (see git history before v0.4.0) and add `macos` back to `release.needs` when the
-  # runner pool is reliable again.
-
   desktop:
     name: Desktop installer (${{ matrix.label }})
     needs: [check, binaries]
@@ -199,10 +187,8 @@ jobs:
             label: linux-x86_64
             binary: salfa-linux-x86_64
             bin_name: salfa
-            dist_args: --linux AppImage deb
-            upload: |
-              desktop/dist/*.AppImage
-              desktop/dist/*.deb
+            dist_args: --linux AppImage
+            upload: desktop/dist/*.AppImage
           - os: windows-2022
             label: windows-x86_64
             binary: salfa-windows-x86_64.exe
@@ -221,10 +207,6 @@ jobs:
           node-version: "20"
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-
-      - name: Install xz (needed by the deb target)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq xz-utils
 
       - uses: actions/download-artifact@v4
         with:
@@ -271,15 +253,9 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          pattern: desktop-*
           merge-multiple: true
-
-      - name: Stage install scripts
-        run: |
-          cp scripts/install-release.sh artifacts/install.sh
-          cp scripts/install-release.ps1 artifacts/install.ps1
-          cp scripts/install-release.cmd artifacts/install.cmd
-          chmod +x artifacts/install.sh
+          path: artifacts
 
       - name: Generate SHA256SUMS.txt
         working-directory: artifacts

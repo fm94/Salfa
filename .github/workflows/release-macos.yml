@@ -2,10 +2,10 @@ name: Release macOS
 
 # macOS arm64 artifacts are built in a separate workflow so GitHub's slow/flaky arm64 runner
 # queue can never block the Linux/Windows release. It runs on tag pushes alongside Release,
-# waits for the published GitHub Release, then attaches the CLI binary, desktop app and
-# refreshed SHA256SUMS.txt. If the runner queue stalls (the job is cancelled after ~15 min
-# with "not acquired by Runner of type hosted"), the release is already live — re-run this
-# workflow from the Actions tab or dispatch it with the tag to attach the macOS assets.
+# waits for the published GitHub Release, then attaches the single desktop disk image
+# (Salfa-<version>-arm64.dmg) and refreshed SHA256SUMS.txt. If the runner queue stalls (the
+# job is cancelled after ~15 min with "not acquired by Runner of type hosted"), the release is
+# already live — re-run this workflow from the Actions tab or dispatch it with the tag.
 
 on:
   push:
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   macos:
-    name: macOS (binary + desktop app)
+    name: macOS (desktop dmg)
     runs-on: macos-15
     timeout-minutes: 25
     permissions:
@@ -163,18 +163,24 @@ jobs:
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"  # ad-hoc signing via mac.identity "-"
-        run: npm run dist -- --mac dmg zip
+        run: npm run dist -- --mac dmg
 
       - name: Verify macOS app signature (ad-hoc)
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/macapp"
-          unzip -q desktop/dist/Salfa-*-arm64.zip -d "$RUNNER_TEMP/macapp"
-          APP="$(find "$RUNNER_TEMP/macapp" -maxdepth 3 -name 'Salfa.app' -type d | head -1)"
-          test -n "$APP"
+          DMG="$(ls desktop/dist/Salfa-*-arm64.dmg | head -1)"
+          test -f "$DMG"
+          MNT="$RUNNER_TEMP/dmgmnt"
+          mkdir -p "$MNT"
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$DMG"
+          trap 'hdiutil detach "$MNT" -quiet || true' EXIT
+          APP="$MNT/Salfa.app"
+          test -d "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -dv "$APP" 2>&1 | grep -E "Signature|TeamIdentifier"
+          hdiutil detach "$MNT" -quiet
+          trap - EXIT
 
       - name: Attach macOS assets to the GitHub Release
         shell: bash
@@ -192,11 +198,11 @@ jobs:
           SUMDIR="$RUNNER_TEMP/sums"
           mkdir -p "$SUMDIR"
           if gh release download "$TAG" -p SHA256SUMS.txt -O "$SUMDIR/SHA256SUMS.txt" 2>/dev/null; then
-            grep -vE '  (salfa-macos-arm64|Salfa-[^ ]*-arm64\.(dmg|zip))$' "$SUMDIR/SHA256SUMS.txt" > "$SUMDIR/remaining.txt" || true
+            grep -vE '  Salfa-[^ ]*-arm64\.dmg$' "$SUMDIR/SHA256SUMS.txt" > "$SUMDIR/remaining.txt" || true
           else
             : > "$SUMDIR/remaining.txt"
           fi
-          ASSETS=(dist-bin/salfa-macos-arm64 desktop/dist/Salfa-*-arm64.dmg desktop/dist/Salfa-*-arm64.zip)
+          ASSETS=(desktop/dist/Salfa-*-arm64.dmg)
           for f in "${ASSETS[@]}"; do test -f "$f"; done
           {
             cat "$SUMDIR/remaining.txt"
@@ -205,4 +211,4 @@ jobs:
             done
           } > "$SUMDIR/SHA256SUMS.txt"
           gh release upload "$TAG" "${ASSETS[@]}" "$SUMDIR/SHA256SUMS.txt" --clobber
-          echo "Attached macOS assets to $TAG"
+          echo "Attached macOS installer to $TAG"

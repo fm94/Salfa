@@ -380,9 +380,30 @@ async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monk
         assert data["can_update"] is True and data["settings"]["repository"] == "fm94/Salfa"
         assert data["branch"] == "releases"
 
-    # desktop app: apply restarts the backend in place on the same port and exits 0 so the
-    # Electron window stays open and reconnects; the replacement watches the Electron PID.
+    # Desktop shell: updates are one platform installer installed by Electron itself; backend
+    # apply refuses, and the restart endpoint reshuffles the backend on the same port.
     monkeypatch.setenv("SALFA_DESKTOP", "1")
+    monkeypatch.setenv("SALFA_DESKTOP_PACKAGED", "1")
+    desktop_asset = update_mod.desktop_asset_for_platform("9.9.9", "Linux", "x86_64")
+    assert desktop_asset == "Salfa-9.9.9-x86_64.AppImage"
+    assert update_mod.desktop_asset_for_platform("9.9.9", "Windows", "AMD64") == "Salfa-Setup-9.9.9.exe"
+    assert update_mod.desktop_asset_for_platform("9.9.9", "Darwin", "arm64") == "Salfa-9.9.9-arm64.dmg"
+    assert update_mod.desktop_asset_for_platform("9.9.9", "Darwin", "x86_64") == ""
+    monkeypatch.setattr(update_mod, "desktop_asset_for_platform", lambda version, system=None, machine=None: "Salfa-9.9.9-x86_64.AppImage")
+    payload_desktop = _release_payload(
+        "v9.9.9",
+        {"Salfa-9.9.9-x86_64.AppImage": "https://dl/Salfa-9.9.9-x86_64.AppImage", "SHA256SUMS.txt": "https://dl/SHA256SUMS.txt"},
+    )
+    update_mod._RELEASE_CACHE.clear()
+    monkeypatch.setattr(update_mod, "_http_get_json", lambda url, timeout=20.0: payload_desktop)
+    async with make_client(rt) as c:
+        r = await c.get("/api/update/status?fetch=true", headers=H)
+        st = r.json()
+        assert r.status_code == 200 and st["mode"] == "desktop" and st["asset"] == "Salfa-9.9.9-x86_64.AppImage"
+        assert st["asset_kind"] == "desktop" and st["can_update"] is True
+        r = await c.post("/api/update/apply", headers=H, json={"restart": True})
+        assert r.status_code == 409 and "desktop" in r.json()["detail"].lower()
+
     monkeypatch.setattr(update_mod, "desktop_parent_pid", lambda: 4321)
     spawned: list[tuple[tuple, dict]] = []
     monkeypatch.setattr(update_mod, "spawn_restart", lambda *a, **kw: spawned.append((a, kw)))
@@ -392,18 +413,13 @@ async def test_api_update_release_mode_and_desktop_restart_note(home: Path, monk
 
     import salfa.server.api as api_mod
     monkeypatch.setattr(api_mod, "_finish_update_restart", fake_finish)
-
-    def fake_apply(repo, cfg, *, repository="", **kw):
-        st = update_mod.check_release_status(mode="binary", repository=repository, fetch=False)
-        return {"ok": True, "error": "", "status": st, "before": "0.1.0", "after": "9.9.9", "steps": []}
-
-    monkeypatch.setattr(update_mod, "apply_update", fake_apply)
     async with make_client(rt) as c:
-        r = await c.post("/api/update/apply", headers=H, json={"restart": True})
-        res = r.json()
-        assert r.status_code == 200 and res["ok"] is True and res["restarting"] is True
-        assert "Restarting on" in res["restart_note"]
+        assert (await c.post("/api/system/restart")).status_code == 401
+        r = await c.post("/api/system/restart", headers=H)
+        body = r.json()
+        assert r.status_code == 200 and body["ok"] is True and body["restarting"] is True
         assert spawned and spawned[0][1]["desktop"] is True and spawned[0][1]["watch_parent_pid"] == 4321
+        assert spawned[0][0][1] == "127.0.0.1" and int(spawned[0][0][2]) > 0
 
 
 def test_spawn_restart_passes_desktop_watchdog_and_pid_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

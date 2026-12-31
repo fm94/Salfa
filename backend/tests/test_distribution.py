@@ -162,13 +162,24 @@ def test_no_windows_reserved_file_names_in_repo():
     assert not bad, f"tracked paths use Windows reserved device names: {bad}"
 
 
-def test_windows_installer_has_bypass_wrapper():
+def test_desktop_shell_is_frameless_and_ships_updater():
     root = Path(__file__).resolve().parents[2]
-    cmd = (root / "scripts" / "install-release.cmd").read_text(encoding="utf-8")
-    ps1 = (root / "scripts" / "install-release.ps1").read_text(encoding="utf-8")
-    assert "-ExecutionPolicy Bypass" in cmd and "install.ps1" in cmd
-    assert "ExecutionPolicy Bypass" in ps1  # documented usage for downloaded install.ps1
-    assert "[Net.SecurityProtocolType]::Tls12" in cmd and "[Net.SecurityProtocolType]::Tls12" in ps1
+    main = (root / "desktop" / "main.js").read_text(encoding="utf-8")
+    preload = (root / "desktop" / "preload.js").read_text(encoding="utf-8")
+    updater = (root / "desktop" / "updater.js").read_text(encoding="utf-8")
+    package = json.loads((root / "desktop" / "package.json").read_text(encoding="utf-8"))
+    # No native frame on Windows/Linux, no traffic lights on macOS; custom title bar only.
+    assert "frame: false" in main
+    assert "titleBarStyle: 'hidden'" in main
+    assert "setWindowButtonVisibility(false)" in main
+    assert "update:install" in main and "update:install" in preload
+    assert "onUpdateProgress" in preload and "prepareUpdate" in updater
+    # One download per platform: installer, AppImage, dmg (no deb/zip/standalone CLI assets).
+    build = package["build"]
+    assert [t["target"] for t in build["win"]["target"]] == ["nsis"]
+    assert [t["target"] for t in build["mac"]["target"]] == ["dmg"]
+    assert [t["target"] for t in build["linux"]["target"]] == ["AppImage"]
+    assert "updater.js" in build["files"]
 
 
 def test_update_from_source_still_reports_no_repo(monkeypatch):

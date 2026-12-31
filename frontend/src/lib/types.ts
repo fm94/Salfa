@@ -241,7 +241,7 @@ export interface UpdateCommit {
 }
 
 export interface UpdateStatus {
-  mode?: 'git' | 'binary' | 'package' | string;
+  mode?: 'git' | 'binary' | 'package' | 'desktop' | string;
   available: boolean;
   enabled: boolean;
   version: string;
@@ -280,6 +280,7 @@ export interface UpdateStatus {
   asset?: string;
   asset_url?: string;
   sha256_url?: string;
+  asset_digest?: string;
   asset_size?: number;
   asset_kind?: string;
   executable?: string;

@@ -19,7 +19,6 @@ from ..config import Settings
 from ..memory.store import MemoryStore
 from ..skills.store import SkillStore
 from ..util import clean_child_env, ensure_within
-from ..web import WebError, web_extract as web_extract_pages, web_search as web_search_pages
 from .output import MAX_BYTES, MAX_LINES, limit_output
 
 MAX_READ_LINES = 2000
@@ -670,6 +669,8 @@ def _web_disabled_error() -> dict[str, Any]:
 
 
 async def run_web_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    from ..web import WebError, web_search as web_search_pages
+
     cfg = ctx.settings.web
     if not cfg.enabled:
         return _web_disabled_error()
@@ -689,6 +690,8 @@ async def run_web_search(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
 
 
 async def run_web_extract(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    from ..web import WebError, web_extract as web_extract_pages
+
     cfg = ctx.settings.web
     if not cfg.enabled:
         return _web_disabled_error()

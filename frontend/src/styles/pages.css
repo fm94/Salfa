@@ -189,6 +189,16 @@
 /* ------------------------------------------------------------------ update */
 
 .update-status { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel-2); padding: 11px 12px; }
+.update-simple { display: flex; flex-direction: column; gap: 4px; }
+.update-simple__head { display: flex; align-items: flex-start; gap: 28px; flex-wrap: wrap; }
+.update-simple__label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }
+.update-simple__version { font-size: 20px; font-weight: 650; color: var(--text); line-height: 1.25; }
+.update-simple__version--new { color: var(--accent-strong); }
+.update-simple__meta { font-size: 12px; margin-top: 4px; }
+.update-simple__note { font-size: 13px; color: var(--text-2); margin-top: 8px; }
+.update-progress.is-verifying .update-progress__bar span,
+.update-progress.is-installing .update-progress__bar span { width: 100%; }
+.update-progress__bar span { transition: width 0.18s ease; }
 .update-status__main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .update-status__repo { font-size: 11.5px; color: var(--text-3); margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .update-status__dirty { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }

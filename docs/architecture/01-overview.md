@@ -9,7 +9,7 @@
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 299 backend tests + 57 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 306 backend tests + 58 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -26,7 +26,7 @@
 | Editor | **CodeMirror 6** (`@codemirror/*`, `@codemirror/search`) | `components/CodeView.tsx`. |
 | Markdown | **react-markdown** + `remark-gfm` + `rehype-highlight` | Streaming-aware in `tabs/chat/Markdown.tsx`. |
 | Icons | **lucide-react** | |
-| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (299), `e2e/` (57). |
+| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (306), `e2e/` (58). |
 
 No ORM, no state framework on the server, no build step for the backend.
 
@@ -51,7 +51,7 @@ backend/salfa/
 ├── workflow.py                task plan helper: create/update/validate/render (no file store)
 ├── changes.py, diffutil.py    per-task baselines, diffs, hunks, accept/reject
 ├── review.py                  git review (status, working diff, branch compare, stashes, commits)
-├── update.py                  self-update (git ff / GitHub Releases binary+wheel, install, build, restart)
+├── update.py                  self-update (git ff / GitHub Releases desktop installer + legacy binary/wheel, install, build, restart)
 ├── presets.py                 provider presets (+ model defaults heuristics)
 ├── util.py                    ids, hashing, token estimates, atomic writes, truncation
 ├── agent/
@@ -72,9 +72,9 @@ backend/salfa/
 │   └── registry.py            get_client, model resolution, discovery
 ├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), output.py (head+tail cap + spill), repair.py (call repair), custom.py (YAML tools)
 ├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
-├── server/                    app.py (FastAPI app, WS, terminal WS, SPA), api.py (all REST handlers), terminal.py (PTY/pipe shell sessions for the task terminal)
+├── server/                    app.py (FastAPI app, WS, terminal WS, SPA), api.py (all REST handlers), terminal.py (POSIX PTY / Windows ConPTY shell sessions for the task terminal)
 ├── builtin_skills/            6 read-only SKILL.md packages
-└── tests → backend/tests/     299 pytest tests
+└── tests → backend/tests/     306 pytest tests
 frontend/src/
 ├── main.tsx, App.tsx          entry; app shell, mobile bar (← back on phones → home list), routing between home / task view / pages
 ├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts, attachments.ts (authenticated blob URL cache/download)
@@ -82,11 +82,11 @@ frontend/src/
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
 ├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/{ProvidersSettings, StatsSection, UpdateSection}
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (57 specs)
-scripts/                       install.sh, run.sh, install.ps1, run.ps1, install-release.sh/.ps1/.cmd (prebuilt binary), build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (58 specs)
+scripts/                       install.sh, run.sh, install.ps1, run.ps1, build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
 packaging/                     PyInstaller entry.py + salfa.spec for standalone binaries
 desktop/                       Electron shell (main.js) + electron-builder config + build/ icons (bundles the standalone binary)
-.github/workflows/             ci.yml (tests + Linux desktop build check), release.yml (tag v* → wheel/sdist + 3 binaries + desktop installers → GitHub Release)
+.github/workflows/             ci.yml (tests + Linux desktop build check), release.yml (tag v* → desktop installers for Linux/Windows → GitHub Release), release-macos.yml (macOS dmg, non-blocking)
 ```
 
 ## Component responsibilities
@@ -107,7 +107,7 @@ desktop/                       Electron shell (main.js) + electron-builder confi
 | **Learning** | `agent/learning.py` | Reflection prompt, apply/undo learnings | db, memory, skills, auxiliary |
 | **Change tracker** | `changes.py` | Baselines, diffs, hunks, accept/reject | git, db, snapshots |
 | **Review** | `review.py` | Git status/branches/stashes/commits diffs | git |
-| **Update** | `update.py` | Check & apply self-update (git pull / GitHub Releases for binaries+wheels), restart | git, subprocess, GitHub API |
+| **Update** | `update.py` | Check & apply self-update (git pull / desktop installer status + legacy releases), restart backend | git, subprocess, GitHub API |
 | **Attachments** | `attachments.py`, `runtime.py` | Sniff/validate uploads, extract text, store blobs under `<home>/attachments/<task>/`, build `<attachments>` blocks, harvest MEDIA/tool-result images into `meta.images`, serve authenticated blobs | filesystem, db |
 | **Server** | `server/app.py`, `api.py` | Auth, REST, WebSocket, static SPA | Runtime |
 | **GUI store** | `lib/store.ts` | Client state: tasks, details, pending approvals, websocket events | api, ws |

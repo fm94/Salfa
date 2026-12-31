@@ -229,6 +229,9 @@
 .chat-empty__tips { display: flex; flex-direction: column; gap: 7px; margin-top: 14px; font-size: 12.5px; color: var(--text-3); text-align: left; }
 .chat-empty__tips span { display: inline-flex; align-items: center; gap: 8px; }
 .chat-empty__tips svg { color: var(--accent-strong); flex: none; }
+.chat-empty--task { padding: 24px 20px; }
+.chat-empty__help { font-size: 13px; color: var(--text-2); line-height: 1.6; }
+.chat-empty__help .kbd { margin: 0 2px; vertical-align: 1px; }
 
 .chat__tobottom {
   position: absolute; right: 26px; bottom: 118px; width: 32px; height: 32px; border-radius: 50%;

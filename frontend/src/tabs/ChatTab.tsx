@@ -556,32 +556,25 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
       >
         <div className="chat__inner">
           {empty && (
-            <div className="chat-empty">
-              <AssistantOrb />
-              <div className="chat-empty__title">{task.kind === 'quick' ? 'Quick chat — just you and the model' : 'Ready when you are'}</div>
-              <div className="chat-empty__sub">
-                {task.kind === 'quick' ? (
-                  <>No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.</>
-                ) : (
-                  <>You are in <span className="mono">{task.workdir}</span>. Describe the task — Salfa reads the code, edits files, runs commands to verify, and asks before anything risky.</>
-                )}
-              </div>
-              <div className="chat-empty__tips">
-                {task.kind === 'quick' ? (
-                  <>
+            <div className={cls('chat-empty', task.kind !== 'quick' && 'chat-empty--task')} data-testid="chat-empty">
+              {task.kind === 'quick' ? (
+                <>
+                  <AssistantOrb />
+                  <div className="chat-empty__title">Quick chat — just you and the model</div>
+                  <div className="chat-empty__sub">
+                    No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.
+                  </div>
+                  <div className="chat-empty__tips">
                     <span><Check size={12} /> Fast answers without loading a repository</span>
                     <span><Check size={12} /> Web search &amp; page reading when you need current info</span>
                     <span><Check size={12} /> Attach images or files with the clip (or paste/drop them)</span>
-                  </>
-                ) : (
-                  <>
-                    <span><Check size={12} /> Files it edits show up for hunk-by-hunk review</span>
-                    <span><Check size={12} /> Type <span className="kbd">@</span> to reference files or functions like @src/app.ts#main</span>
-                    <span><Check size={12} /> Queue or steer while it works</span>
-                    <span><Check size={12} /> Learning updates memory &amp; skills for next time</span>
-                  </>
-                )}
-              </div>
+                  </div>
+                </>
+              ) : (
+                <div className="chat-empty__help" data-testid="chat-empty-help">
+                  Type <span className="kbd">@</span> to reference files or functions like <span className="mono">@src/app.ts#main</span>
+                </div>
+              )}
             </div>
           )}
 

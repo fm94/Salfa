@@ -8,6 +8,24 @@ interface SalfaDesktopApi {
   close: () => void;
   isMaximized: () => Promise<boolean>;
   onMaximizedChange: (callback: (maximized: boolean) => void) => () => void;
+  installUpdate: (info: DesktopUpdateRequest) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateProgress: (callback: (progress: DesktopUpdateProgress) => void) => () => void;
+}
+
+interface DesktopUpdateRequest {
+  version: string;
+  asset: string;
+  asset_url: string;
+  sha256_url?: string;
+  asset_digest?: string;
+  asset_size?: number;
+}
+
+interface DesktopUpdateProgress {
+  phase: 'downloading' | 'verifying' | 'installing';
+  percent?: number;
+  received?: number;
+  total?: number;
 }
 
 declare global {

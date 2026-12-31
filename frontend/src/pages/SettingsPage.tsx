@@ -6,8 +6,9 @@ import {
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
+import { apiFor } from '../lib/api';
 import { useStore } from '../lib/store';
-import { serverUrl } from '../lib/servers';
+import { serverUrl, type ServerProfile } from '../lib/servers';
 import { STATUS_ITEMS } from '../components/StatusBar';
 import { Badge, Button, Field, InlineError, Input, Modal, PageHeader, SectionCard, Segmented, Select, Switch, Textarea } from '../components/ui';
 import { ProvidersSettings } from './settings/ProvidersSettings';
@@ -26,7 +27,7 @@ const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[]
   { id: 'context', label: 'Context & learning', icon: Brain, desc: 'Standards, memory, skills, reflection' },
   { id: 'appearance', label: 'Appearance', icon: Palette, desc: 'Theme, accent, status bar' },
   { id: 'backend', label: 'Backend', icon: Server, desc: 'Backends and connections' },
-  { id: 'update', label: 'Update', icon: RefreshCw, desc: 'Pull, rebuild, restart' },
+  { id: 'update', label: 'Update', icon: RefreshCw, desc: 'Check and install the latest version' },
   { id: 'about', label: 'About', icon: Info, desc: 'Version & paths' },
 ];
 
@@ -785,6 +786,7 @@ function BackendSection() {
   const [formBusy, setFormBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [restartingId, setRestartingId] = useState<string | null>(null);
 
   const closeModal = () => {
     setModal(null);
@@ -841,6 +843,54 @@ function BackendSection() {
     toast('info', 'Server removed');
   };
 
+  const restart = async (s: ServerProfile) => {
+    if (!s.token) {
+      toast('error', 'No access token', `Add the access token for ${s.name} first.`);
+      return;
+    }
+    setRestartingId(s.id);
+    try {
+      const target = apiFor({ baseUrl: s.baseUrl, token: s.token });
+      await target.restartBackend();
+      // The backend answers before it exits; wait for the actual down→up cycle so we never
+      // reload against the old process.
+      const downDeadline = Date.now() + 12_000;
+      let sawDown = false;
+      while (Date.now() < downDeadline) {
+        await new Promise((r) => window.setTimeout(r, 300));
+        try {
+          await target.health();
+        } catch {
+          sawDown = true;
+          break;
+        }
+      }
+      if (!sawDown) throw new Error('The backend did not restart in time.');
+      const upDeadline = Date.now() + 50_000;
+      let up = false;
+      while (Date.now() < upDeadline) {
+        await new Promise((r) => window.setTimeout(r, 400));
+        try {
+          const h = await target.health();
+          if (h?.ok) { up = true; break; }
+        } catch { /* still starting */ }
+      }
+      if (!up) throw new Error('The restarted backend did not come back in time.');
+      const profile = useStore.getState().servers.find((p) => p.id === s.id);
+      if (profile && useStore.getState().activeServerId === s.id) {
+        toast('success', `${s.name} restarted`, 'Reloading…');
+        window.setTimeout(() => window.location.reload(), 400);
+        return;
+      }
+      await refreshServerStatuses();
+      toast('success', `${s.name} restarted`);
+    } catch (err) {
+      toast('error', `Could not restart ${s.name}`, (err as Error).message || 'Backend restart failed.');
+    } finally {
+      setRestartingId(null);
+    }
+  };
+
   return (
     <>
       <SectionCard
@@ -869,6 +919,13 @@ function BackendSection() {
                   {!isActive && s.status === 'offline' && s.error && <div className="serverrow__err">{s.error}</div>}
                 </div>
                 <div className="serverrow__actions">
+                  <Button
+                    size="sm" variant="ghost" icon={RefreshCw} loading={restartingId === s.id}
+                    onClick={() => void restart(s)} data-testid="server-restart"
+                    title={`Restart ${s.name}`}
+                  >
+                    Restart
+                  </Button>
                   {!isActive && (
                     <Button size="sm" variant="secondary" loading={switchingId === s.id} onClick={() => useServer(s.id)} data-testid="server-use">Use as default</Button>
                   )}

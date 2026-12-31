@@ -48,6 +48,7 @@ class TerminalSession:
         self.rows = max(5, min(200, int(rows or 30)))
         self.proc: subprocess.Popen[bytes] | None = None
         self.master_fd: int | None = None
+        self.winpty: Any | None = None
         self.shell_name = ""
         self._queue: asyncio.Queue[bytes | None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -98,35 +99,50 @@ class TerminalSession:
             self.master_fd = master
             os.set_blocking(master, False)
             self._loop.add_reader(master, self._on_readable)
-        else:  # pragma: no cover - Windows fallback
+        else:  # pragma: no cover - Windows ConPTY
+            # A real Windows pseudo console (ConPTY via pywinpty) is required here: a plain
+            # pipe shell gives PowerShell no prompt, no PSReadLine line editing and swallows
+            # Enter (xterm sends CR, not CRLF), which looked like a frozen terminal.
+            try:
+                from winpty import PtyProcess  # type: ignore[import-not-found]
+            except ImportError as exc:  # pragma: no cover - dependency ships with the app
+                raise RuntimeError("Windows terminal support is missing (pywinpty is not installed)") from exc
             shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe") or env.get("COMSPEC") or "cmd.exe"
             self.shell_name = Path(shell).name
-            if "cmd" in self.shell_name.lower():
-                args = [shell, "/Q", "/K"]
+            lower = self.shell_name.lower()
+            if "powershell" in lower or "pwsh" in lower:
+                args = [shell, "-NoLogo", "-NoProfile"]
             else:
-                args = [shell, "-NoLogo", "-NoProfile", "-NoExit", "-Command", "-"]
-            self.proc = subprocess.Popen(
-                args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                cwd=str(self.cwd), env=env, bufsize=0,
+                args = [shell]
+            self.winpty = PtyProcess.spawn(
+                args, cwd=str(self.cwd), env=env, dimensions=(self.rows, self.cols),
             )
 
-            def _pump_pipes() -> None:
-                assert self.proc is not None and self.proc.stdout is not None and self._loop is not None
+            proc = self.winpty
+            loop = self._loop
+            queue = self._queue
+
+            def _pump_winpty() -> None:
                 try:
                     while True:
-                        data = self.proc.stdout.read(4096)
+                        if not proc.isalive():
+                            break
+                        try:
+                            data = proc.read(4096)
+                        except EOFError:
+                            break
+                        except Exception:  # noqa: BLE001 - pty already closed
+                            break
                         if not data:
                             break
-                        self._loop.call_soon_threadsafe(self._queue.put_nowait, data)  # type: ignore[union-attr]
-                except (OSError, ValueError):
-                    pass
+                        loop.call_soon_threadsafe(queue.put_nowait, str(data).encode("utf-8"))
                 finally:
                     try:
-                        self._loop.call_soon_threadsafe(self._queue.put_nowait, None)  # type: ignore[union-attr]
+                        loop.call_soon_threadsafe(queue.put_nowait, None)
                     except RuntimeError:
                         pass
 
-            self._reader_thread = threading.Thread(target=_pump_pipes, name="salfa-terminal-reader", daemon=True)
+            self._reader_thread = threading.Thread(target=_pump_winpty, name="salfa-terminal-reader", daemon=True)
             self._reader_thread.start()
 
     def _on_readable(self) -> None:  # pragma: no cover - exercised via live shell tests
@@ -163,7 +179,15 @@ class TerminalSession:
         return await self._queue.get()
 
     def write(self, data: str) -> None:
-        if self._closed or self.proc is None:
+        if self._closed:
+            return
+        if self.winpty is not None:
+            try:
+                self.winpty.write(data)
+            except (OSError, EOFError, ValueError):
+                pass
+            return
+        if self.proc is None:
             return
         raw = data.encode("utf-8", "replace")
         try:
@@ -181,10 +205,20 @@ class TerminalSession:
             self.rows = max(5, min(200, int(rows)))
         except (TypeError, ValueError):
             return
-        if self._posix and self.master_fd is not None:
+        if self.winpty is not None:
+            try:
+                self.winpty.setwinsize(self.rows, self.cols)  # pywinpty takes (rows, cols)
+            except (OSError, ValueError):
+                pass
+        elif self._posix and self.master_fd is not None:
             self._set_winsize(self.master_fd, self.cols, self.rows)
 
     def exit_code(self) -> int | None:
+        if self.winpty is not None:
+            if self.winpty.isalive():
+                return None
+            code = getattr(self.winpty, "exitstatus", None)
+            return int(code) if isinstance(code, int) else 0
         if self.proc is None:
             return None
         try:
@@ -196,6 +230,17 @@ class TerminalSession:
         if self._closed:
             return
         self._closed = True
+        if self.winpty is not None:
+            try:
+                self.winpty.terminate(force=True)
+            except TypeError:
+                try:
+                    self.winpty.terminate()
+                except Exception:  # noqa: BLE001
+                    pass
+            except Exception:  # noqa: BLE001
+                pass
+            self.winpty = None
         if self._posix:
             if self.master_fd is not None and self._loop is not None:
                 try:
@@ -216,7 +261,7 @@ class TerminalSession:
                 except OSError:
                     pass
                 self.master_fd = None
-        else:  # pragma: no cover - Windows
+        elif not self._posix:  # pragma: no cover - Windows legacy pipe fallback
             if self.proc is not None and self.proc.poll() is None:
                 try:
                     self.proc.terminate()

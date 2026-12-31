@@ -220,6 +220,7 @@ function buildApi(getTarget: () => ApiTarget) {
   // self-update
   updateStatus: (fetch = true) => get<UpdateStatus>(`/api/update/status${qs({ fetch })}`),
   updateApply: (restart = true) => post<UpdateApplyResult>('/api/update/apply', { restart }),
+  restartBackend: () => post<{ ok: boolean; restarting: boolean; host?: string; port?: number }>('/api/system/restart'),
 
   // review
   reviewStatus: (path: string, refresh = false) => get<ReviewStatus>(`/api/review/status${qs({ path, refresh: refresh || undefined })}`),

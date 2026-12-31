@@ -5,28 +5,27 @@ from __future__ import annotations
 import time
 from typing import Any
 
-import httpx
-
-from ..tls import httpx_verify, with_ssl_hint
-from .anthropic import AnthropicClient
 from .base import ChatRequest, ProviderConfig, ProviderError, classify_http_error, resolve_reasoning_mode
-from .copilot import CopilotClient, copilot_models
-from .mock import MockClient
-from .openai_compat import OpenAICompatClient
 
 
 def get_client(cfg: ProviderConfig):
+    # Provider clients import httpx at module load; keep them lazy so an idle server stays light.
     if cfg.type == "mock":
+        from .mock import MockClient
         return MockClient(cfg)
     if cfg.type == "anthropic":
+        from .anthropic import AnthropicClient
         return AnthropicClient(cfg)
     if cfg.type == "copilot":
+        from .copilot import CopilotClient
         return CopilotClient(cfg)
+    from .openai_compat import OpenAICompatClient
     return OpenAICompatClient(cfg)
 
 
 async def _copilot_model_list(cfg: ProviderConfig) -> list[dict[str, Any]]:
     """Copilot's /models list (needs a GitHub OAuth token as api_key)."""
+    from .copilot import copilot_models
     return await copilot_models(cfg.api_key)
 
 
@@ -40,6 +39,9 @@ def resolve_model(cfg: ProviderConfig, model_id: str) -> dict[str, Any]:
 
 async def fetch_models(cfg: ProviderConfig) -> list[str]:
     """List model ids from the provider when it supports /models."""
+    import httpx
+
+    from ..tls import httpx_verify, with_ssl_hint
     if cfg.type == "mock":
         return [m["id"] for m in cfg.models]
     if cfg.type == "copilot":

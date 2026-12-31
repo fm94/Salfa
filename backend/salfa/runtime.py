@@ -1183,6 +1183,10 @@ class Runtime:
         """Cancel stale work left by a previous server process."""
         self.db.reset_running_tasks()
         self.db.cancel_all_pending()
+        try:
+            self._refresh_pr_titles()
+        except Exception:  # noqa: BLE001 - best-effort data repair
+            logger.exception("could not refresh PR titles")
         update_mod.start_parent_watchdog()
 
     async def shutdown(self) -> None:
@@ -1334,15 +1338,47 @@ class Runtime:
 
     @staticmethod
     def _pr_default_title(url: str) -> str:
-        """Short PR title inferred from the URL: `#123` for /pull/123 (or /merge_requests/123)."""
+        """Short PR title inferred from the URL: `#123` for pull/merge request links.
+
+        Handles GitHub (`/pull/123`), GitLab (`/-/merge_requests/123`), Gitea/Forgejo
+        (`/pulls/123`), Bitbucket (`/pull-requests/123`) and Azure DevOps
+        (`/pullrequest/123`), with optional trailing slashes or sub-pages.
+        """
         parsed = urlparse(url)
-        parts = [p for p in parsed.path.split("/") if p]
-        for marker in ("pull", "pulls", "merge_requests"):
-            if marker in parts:
-                idx = parts.index(marker)
-                if idx + 1 < len(parts) and parts[idx + 1].isdigit():
-                    return f"#{parts[idx + 1]}"
+        path = parsed.path or ""
+        match = re.search(
+            r"/(?:pull|pulls|pull[-_]?requests?|pullrequests?|pullrequest|merge[-_]?requests?|mergerequests?|pr)/(\d+)(?:/|$)",
+            path,
+            re.IGNORECASE,
+        )
+        if match:
+            return f"#{match.group(1)}"
+        # Unknown layout: keep the last numeric path segment as the number if present.
+        parts = [p for p in path.split("/") if p]
+        for i, part in enumerate(parts):
+            if part.isdigit() and i > 0 and any(k in parts[i - 1].lower() for k in ("pull", "merge", "pr")):
+                return f"#{part}"
         return (parsed.hostname or "PR") + " PR"
+
+    def _refresh_pr_titles(self) -> None:
+        """Fix earlier PR links whose inferred title fell back to the domain name."""
+        for task in self.db.list_tasks():
+            prs = task.get("prs") or []
+            if not isinstance(prs, list) or not prs:
+                continue
+            changed = False
+            fixed: list[Any] = []
+            for pr in prs:
+                if not isinstance(pr, dict) or not pr.get("url"):
+                    fixed.append(pr)
+                    continue
+                title = self._pr_default_title(str(pr["url"]))
+                if title != pr.get("title"):
+                    pr = {**pr, "title": title}
+                    changed = True
+                fixed.append(pr)
+            if changed:
+                self.db.update_task(str(task["id"]), prs=fixed)
 
     def add_pr(self, task_id: str, *, root: str = "", url: str = "") -> dict[str, Any]:
         task = self.db.get_task(task_id)

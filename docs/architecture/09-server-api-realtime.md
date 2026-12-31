@@ -122,7 +122,8 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `POST /api/providers/{pid}/fetch-models` | → `{models: [ids]}` |
 | `POST /api/providers/discover` | draft or existing provider config (`{provider_id?}` or `{type, base_url, api_key?, id?}`) → `{models: [{id, context_window, max_tokens, reasoning, api?, known}], count, provider}` (`api` = Copilot route `chat`/`responses`/`messages`) |
 | `GET /api/update/status?fetch=` | `fetch=false` serves the persisted cache (`<home>/cache/update_status.json`, invalidated when `version`/repository/remote differ) without network; `fetch=true` (default) runs a live check and persists it → `{available, behind, ahead, dirty, can_update, reason, enabled, auto_restart, auto_check, sha, remote_sha, branch, upstream, error?, latest_tag?, …}` |
-| `POST /api/update/apply` | `{restart?: bool}` → `{ok, error, steps: [{name, ok, output}], before, after, status, restarting?, restart_note?, restart_error?}`; on success stamps `last_update_at`, updates the status cache and emits ephemeral `update.status`; with restart it spawns the replacement on the same port with a clean environment (PyInstaller runtime vars stripped, `SALFA_RESTART_DELAY` + `SALFA_RESTART_WAIT_HOST/PORT`) and exits the old process with code 0 after 0.8 s (shutdown bounded to 5 s; desktop watchdog in `<home>/logs/restart.log`) |
+| `POST /api/update/apply` | `{restart?: bool}` → `{ok, error, steps: [{name, ok, output}], before, after, status, restarting?, restart_note?, restart_error?}`; on success stamps `last_update_at`, updates the status cache and emits ephemeral `update.status`; with restart it spawns the replacement on the same port with a clean environment (PyInstaller runtime vars stripped, `SALFA_RESTART_DELAY` + `SALFA_RESTART_WAIT_HOST/PORT`) and exits the old process with code 0 after 0.8 s (shutdown bounded to 5 s; desktop watchdog in `<home>/logs/restart.log`). In desktop mode (`SALFA_DESKTOP=1` + `SALFA_DESKTOP_PACKAGED=1`) it returns **409** — the Electron shell installs the whole-app update itself |
+| `POST /api/system/restart` | restarts *this* backend in place on the same host/port: spawns the replacement via `update.spawn_restart` (desktop watchdog when inside Electron), schedules `_finish_update_restart`, returns `{ok: true, restarting: true, host, port}` before exiting with code 0; used by the **Restart** button on every Settings → Backend row (including remote servers). Running tasks are interrupted and resumable |
 | `POST /api/providers/copilot/device` | → `{device_code, user_code, verification_uri, expires_in, interval}` |
 | `POST /api/providers/copilot/poll` | `{device_code, provider_id?}` → `{status: ok|pending|slow_down|expired|denied|error, user?, provider_id, connected, message?}` (on `ok`, verifies the token, stores the GitHub token as the provider key + `type=copilot` + default base URL, emits `settings.updated`) |
 | `GET /api/providers/copilot/status?provider_id=` | → `{connected, user?, base_url?, error?}` (user lookup cached per token) |
@@ -276,10 +277,17 @@ projection. Clients ignore the omitted fields (the SPA `Task` type marks them op
   `{type: "resize", cols, rows}`, `{type: "close"}`. POSIX uses `pty.openpty()` with a
   non-blocking master fd driven by `loop.add_reader` and a new session (`setsid` +
   `TIOCSCTTY`) running `$SHELL -i` with `TERM=xterm-256color` / `COLORTERM=truecolor` (full
-  readline/tab-completion/colour behaviour; `NO_COLOR` removed from the shell env); Windows
-  falls back to a pipe shell (`pwsh`/`powershell`/`cmd`) with a reader thread. Disconnect/close terminates the
-  shell's process group (`killpg` SIGTERM, then wait/kill). Only the task's main `workdir` is
+  readline/tab-completion/colour behaviour; `NO_COLOR` removed from the shell env). On
+  Windows the session uses a real **ConPTY** pseudo-console through `pywinpty` (bundled in
+  the PyInstaller spec via `collect_all("winpty")`): PowerShell starts `-NoLogo -NoProfile`,
+  `write`/`resize` map to `PtyProcess.write` / `setwinsize(rows, cols)`, and a reader thread
+  pumps UTF-8 output into the queue. Plain-pipe PowerShell (the old fallback) never showed
+  a prompt and swallowed xterm's CR-only Enter, which looked like a frozen terminal.
+  Disconnect/close terminates the shell's process group (`killpg` SIGTERM, then wait/kill;
+  `terminate(force=True)` on Windows). Only the task's main `workdir` is
   used — extra workspace folders are reachable from the shell by path as usual.
+  The shell also gets `SALFA_TASK_ID`, `SALFA_SERVER_URL` and a task-scoped `SALFA_TOKEN`;
+  frame size caps (64 KiB raw / 32 KiB input) and malformed resize frames are ignored.
 
 ### Event types
 

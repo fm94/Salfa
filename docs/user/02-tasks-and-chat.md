@@ -133,8 +133,10 @@ the task:
 
 1. Click **PRs** in the task header (next to the state pill and model picker).
 2. Pick the repository/folder (the primary working directory or one of the workspace folders)
-   and paste the PR URL (`https://…`). The title is inferred from the URL — a `/pull/123`
-   link is shown as **#123**; there is no label field.
+   and paste the PR URL (`https://…`). The title is inferred from the URL — GitHub
+   `/pull/123`, GitLab `/merge_requests/123`, Gitea `/pulls/123`, Bitbucket
+   `/pull-requests/123` and Azure DevOps `/pullrequest/123` all show **#123**; there is no
+   label field.
 3. **Add PR link** — the link appears in the list with its folder badge and an external-link
    button; the button count and the sidebar PR indicator update immediately.
 
@@ -161,7 +163,10 @@ and the event history stay separate. See [Workflows](06-workflows.md).
 **Terminal sidebar (regular tasks only):** on the right side of the task workspace there is a
 thin **Terminal** bar. Click it to open a real **xterm.js** terminal connected to a shell
 (PTY) that starts in the task's main working directory (the first workspace folder); the
-header shows the directory and shell. The cursor lives inside the terminal: type directly,
+header shows the directory and shell. On Linux/macOS this is a POSIX pseudo-terminal; on
+Windows it uses a real **ConPTY** pseudo-console through `pywinpty`, so PowerShell shows its
+prompt, PSReadLine editing, colours and interactive programs instead of a frozen pipe. The
+cursor lives inside the terminal: type directly,
 use **Tab** completion, arrows, Ctrl+C, colours and interactive programs — the same as a
 native terminal. The panel is collapsible — the chevron hides it back to the small bar while
 the shell session stays alive, and reopening shows the same session, scrollback and cursor.

@@ -5,7 +5,6 @@
 ```
 /                     README.md, CHANGELOG.md, AGENTS.md, .gitignore, docs/ (incl. RELEASING.md)
 ├── scripts/          install.sh / run.sh (Linux, macOS), install.ps1 / run.ps1 (Windows),
-│                     install-release.sh/.ps1/.cmd (prebuilt binary from GitHub Releases),
 │                     build-release.sh (wheel/sdist/binary), build-desktop.sh, smoke-desktop.mjs,
 │                     bump_version.py
 ├── packaging/        PyInstaller entry.py + salfa.spec (standalone binaries)
@@ -36,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 299 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 306 tests, ~30 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -87,7 +86,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 57 specs, ~2 min (serial, 1 worker)
+npx playwright test                  # 58 specs, ~2.5 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -255,12 +254,7 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   exist in the DOM while the turn's thinking section is expanded in `everything` mode
   (`turn-thinking` toggle → `tool-card`), and `ui.chat_detail` is read live from the settings
   store, so the effect is instant.
-- **Terminal tests are POSIX-first**: `backend/tests/test_ui_features.py` skips the
-  `TerminalSession` and terminal-WebSocket tests on Windows (`pty` is POSIX-only; Windows
-  uses the pipe fallback). The WS test uses `starlette.testclient.TestClient` with
-  `subprotocols=["salfa", token]`, asserts `ready.cwd == task.workdir` and echoes a marker;
-  the e2e spec opens the terminal rail, checks `PWD:<repo>`, collapses/reopens (session
-  survives because `TerminalPane` stays mounted) and restarts.
+- **Terminal tests are POSIX-first, with a Windows ConPTY mock**: `backend/tests/test_ui_features.py` skips the live `TerminalSession`/WS tests on Windows and includes a fake-`winpty` test asserting PowerShell spawns with `-NoLogo -NoProfile` (no `-Command -`), input/resize map to the pty, and close terminates it. The WS test uses `starlette.testclient.TestClient` with `subprotocols=["salfa", token]`; the e2e spec opens the terminal rail, checks `PWD:<repo>`, collapses/reopens and restarts.
 - **DirBrowser async guard**: the initial `GET /api/fs/browse` must not clobber a path the
   user typed while it was in flight — `DirBrowser` keeps `loadSeqRef` (ignore superseded
   responses) and `pathEditedRef` (initial load only fills the input while untouched). The
@@ -332,22 +326,23 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   `push: tags: v*`; its `check` job fails immediately if `GITHUB_REF_NAME != "v" + __version__`
   and derives `prerelease=true` when the version contains `-` (`v0.2.0-rc1` → GitHub
   pre-release, ignored by `releases/latest`).
-- **Wheel / sdist** — the built frontend is copied to `backend/salfa/web_dist` before
-  `python -m build backend`; `package-data` lists `web_dist/*`, `web_dist/assets/*` and
-  `builtin_skills/**/*.md`/`builtin_skills/*/*`, so the wheel (`py3-none-any`, ~0.8 MB)
-  serves the GUI out of the box (`find_frontend_dist()` checks `<pkg>/web_dist`). The `check`
-  job asserts both directories are in the wheel.
-- **Standalone binaries** — `packaging/entry.py` (imports `salfa.cli:main`) + `packaging/salfa.spec`
-  (PyInstaller 6, one-file, console): `datas` bundle `salfa/builtin_skills` and
-  `salfa/web_dist`; hidden imports collect `salfa`, `uvicorn`, `ddgs` (tolerating import
-  failures such as `mcp.cli` calling `sys.exit`) plus explicit `mcp`,
-  `mcp.client.streamable_http`. Built by a `binaries` matrix (`ubuntu-22.04` →
-  `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`). A separate
-  `release-macos.yml` workflow (same tag trigger, does not block the main release) builds the
-  macOS CLI binary + desktop app on `macos-15` (arm64): ad-hoc signed (`codesign --force --sign
-  -`, `mac.identity: "-"`), smoke tested, then attached to the published release together
-  with a refreshed `SHA256SUMS.txt` (re-run the workflow with a tag when the arm64 runner
-  queue stalls). Each binary job smoke tests `--version`, `doctor`, boots `serve --no-open`
+- **Wheel / sdist (CI verification only)** — the built frontend is copied to
+  `backend/salfa/web_dist` before `python -m build backend`; `package-data` lists
+  `web_dist/*`, `web_dist/assets/*` and `builtin_skills/**/*.md`/`builtin_skills/*/*`, so the
+  wheel (`py3-none-any`, ~0.8 MB) serves the GUI out of the box. The `check` job asserts both
+  directories are in the wheel; the wheel is not attached to the GitHub Release.
+- **Standalone binaries (internal build step)** — `packaging/entry.py` (imports
+  `salfa.cli:main`) + `packaging/salfa.spec` (PyInstaller 6, one-file, console): `datas`
+  bundle `salfa/builtin_skills` and `salfa/web_dist`; hidden imports collect `salfa`,
+  `uvicorn`, `ddgs` (tolerating import failures such as `mcp.cli` calling `sys.exit`) plus
+  explicit `mcp`, `mcp.client.streamable_http`; on Windows `collect_all("winpty")` adds
+  `pywinpty`'s DLLs/EXEs/`.pyd` for ConPTY terminals. Built by the `binaries` matrix
+  (`ubuntu-22.04` → `salfa-linux-x86_64`, `windows-2022` → `salfa-windows-x86_64.exe`) and
+  embedded into the desktop installers. A separate `release-macos.yml` workflow (same tag
+  trigger, non-blocking) builds the macOS backend binary + desktop dmg on `macos-15` (arm64):
+  ad-hoc signed (`codesign --force --sign -`, `mac.identity: "-"`), smoke tested, then
+  attaches **only** `Salfa-<version>-arm64.dmg` plus a refreshed `SHA256SUMS.txt` to the
+  published release. Each binary job smoke tests `--version`, `doctor`, boots `serve --no-open`
   and checks `/api/health` + the bundled UI (`id="root"`).
 - **Frozen-mode code paths** (`sys.frozen`):
   - `cli.ensure_cli_shim` writes `<home>/bin/salfa` + `salfa.cmd` pointing at the executable
@@ -355,18 +350,21 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   - `cli.main` intercepts the hidden `web-worker` argv **before argparse** (keeps it out of
     `--help`); `web.py::_run_ddgs_subprocess` runs `[sys.executable, "web-worker"]` when frozen
     and `[sys.executable, "-m", "salfa.web_worker"]` otherwise.
-  - `update.py::is_frozen()` switches self-update to the **GitHub Releases** path
-    (`check_release_status` / `apply_release_update`: download the platform asset, verify
-    SHA256SUMS.txt fail-closed or the GitHub asset digest, replace the executable in place,
-    restart with `SALFA_RESTART_DELAY`); `cli doctor` prints a `binary:` line instead of
-    `python:`. A non-git pip install uses `apply_package_update` (pip upgrade of the release
-    wheel). The Electron shell sets `SALFA_DESKTOP=1`: the API installs the update but does
-    not kill the backend; the user restarts the app, and the CLI banner hides the token so
-    desktop logs never contain it. Details in
+  - `update.py::is_frozen()` switches legacy standalone binaries to the GitHub Releases
+    binary path (`check_release_status` / `apply_release_update`: download the platform
+    asset, verify SHA256SUMS.txt fail-closed or the GitHub asset digest, replace the
+    executable in place, restart with `SALFA_RESTART_DELAY`); `cli doctor` prints a
+    `binary:` line instead of `python:`. A non-git pip install uses `apply_package_update`.
+    The installed Electron shell sets `SALFA_DESKTOP=1` + `SALFA_DESKTOP_PACKAGED=1`:
+    `check_status` returns `mode: "desktop"` with the single platform installer asset and
+    `/api/update/apply` returns 409; the shell installs the update itself (see next section).
+    Dev shells (`SALFA_DESKTOP_PACKAGED=0`) keep the normal checkout/package mode. The CLI
+    banner hides the token so desktop logs never contain it. Details in
     [12-changes-review-update.md](12-changes-review-update.md#3-self-update-updatepy).
   - Covered by `backend/tests/test_distribution.py` and `backend/tests/test_update.py` (shim
     content in both modes, hidden command, stdin/stdout worker protocol, release status/apply,
-    checksum mismatch, pip upgrade, desktop restart note).
+    checksum mismatch, pip upgrade, desktop mode + `/api/system/restart`, desktop shell static
+    checks).
 - **Desktop shell (`desktop/`)** — Electron wrapper around the bundled binary:
   - `main.js` picks a free `127.0.0.1` port, spawns `resources/bin/salfa[.exe] serve --host
     127.0.0.1 --port <p> --no-open` with `SALFA_NO_OPEN=1` + `SALFA_DESKTOP=1` (dev:
@@ -379,46 +377,47 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
     `<userData>/logs/server.log` (`0600` in a `0700` dir, token no longer printed). Quitting
     kills the whole backend process tree (`taskkill /T /F` on Windows, process-group SIGTERM on
     POSIX).
-  - Desktop shell env/restart: `desktop/main.js` passes `SALFA_ELECTRON_PID` to the backend;
-    on self-update the backend manages its own replacement on the same port (watchdog
-    `SALFA_WATCH_PARENT_PID` terminates it when Electron exits), so the window survives and
-    reloads even with older shells that ignore a clean child exit.
-  - `package.json` + `build/` icons drive electron-builder: Windows NSIS (`Salfa-Setup-<v>.exe`,
-    Start menu + desktop shortcut, per-user), macOS arm64 dmg/zip (`Salfa-<v>-arm64.dmg`),
-    Linux AppImage + deb (`Salfa-<v>-x86_64.AppImage`, `Salfa-<v>-amd64.deb` with a desktop
-    entry). `extraResources` copies `desktop/bin/` → `resources/bin/`; the release workflow's
-    `desktop` job downloads each platform's backend binary artifact into `desktop/bin/` and
-    builds unsigned installers (`CSC_IDENTITY_AUTO_DISCOVERY=false`).
-  - Local: `./scripts/build-desktop.sh [--linux AppImage deb]` (uses `dist-bin/` or
-    `SALFA_BIN`); `scripts/smoke-desktop.mjs` launches a packaged AppImage under Xvfb through
-    Playwright's `_electron`, asserts `/api/health` + UI root + injected token, closes it and
-    checks the backend stopped (also run in CI's `desktop-linux` job). `bump_version.py` bumps
-    `desktop/package.json` + lockfile together with the other version sources. The CLI and
-    the browser UI are unchanged and share `~/.salfa` with the desktop app.
-- **Installers** — `scripts/install-release.sh` (POSIX `sh`, detects linux/macos × x86_64/arm64,
-  downloads `releases/latest/download/salfa-<os>-<arch>`, downloads `SHA256SUMS.txt` and fails
-  closed unless the asset is listed and its SHA-256 verifies, installs to
-  `~/.local/bin/salfa`, clears the macOS quarantine flag), `scripts/install-release.ps1`
-  (Windows: `%LOCALAPPDATA%\Programs\Salfa\salfa.exe`, adds to the user PATH, downloads and
-  requires `SHA256SUMS.txt` with a matching SHA-256, sets TLS 1.2 for Windows PowerShell 5.1)
-  and `scripts/install-release.cmd` — a double-click wrapper that fetches/runs `install.ps1`
-  with `-ExecutionPolicy Bypass`, so a downloaded unsigned script is never blocked by
-  PowerShell ("not digitally signed"). The release job attaches them as `install.sh` /
-  `install.ps1` / `install.cmd`. Both installers accept `SALFA_DOWNLOAD_BASE` (mirror /
-  self-test) and the Unix one `SALFA_BIN_DIR`.
+  - Desktop shell env/restart: `desktop/main.js` passes `SALFA_ELECTRON_PID` +
+    `SALFA_DESKTOP_PACKAGED` to the backend; `/api/system/restart` and the
+    `spawn_restart` replacement on the same port (watchdog `SALFA_WATCH_PARENT_PID`
+    terminates it when Electron exits) keep the window alive and reload the page.
+  - Frameless chrome: `frame: false` everywhere, `titleBarStyle: "hidden"` +
+    `titleBarOverlay: false` on Windows/Linux, `win.setWindowButtonVisibility(false)` on
+    macOS (hides the traffic lights) — the web UI's custom titlebar is the only chrome.
+  - **Whole-app updater** (`desktop/updater.js` + IPC `update:install` in `main.js`,
+    preload bridge `installUpdate` / `onUpdateProgress`): validates GitHub-only HTTPS URLs and
+    one installer per platform, streams download progress to the renderer, verifies
+    `SHA256SUMS.txt` or the asset digest, stages the swap and spawns a detached platform
+    helper that waits for Electron to exit, installs and relaunches (PowerShell NSIS `/S
+    --updated` on Windows, atomic AppImage replace on Linux, dmg mount + bundle swap on macOS).
+    `desktop/updater.test.cjs` covers pure helpers; smoke test asserts the preload bridge.
+  - `package.json` + `build/` icons drive electron-builder: Windows NSIS
+    (`Salfa-Setup-<v>.exe`, Start menu + desktop shortcut, per-user), macOS arm64 dmg
+    (`Salfa-<v>-arm64.dmg`), Linux AppImage (`Salfa-<v>-x86_64.AppImage`). One target per
+    platform — no deb/zip/standalone CLI assets on the release page. `extraResources` copies
+    `desktop/bin/` → `resources/bin/`; the release workflow's `desktop` job downloads each
+    platform's backend binary artifact into `desktop/bin/` and builds unsigned installers
+    (`CSC_IDENTITY_AUTO_DISCOVERY=false`).
+  - Local: `./scripts/build-desktop.sh --linux AppImage` (uses `dist-bin/` or `SALFA_BIN`);
+    `scripts/smoke-desktop.mjs` launches a packaged AppImage under Xvfb through Playwright's
+    `_electron`, asserts `/api/health` + UI root + injected token + custom window controls +
+    updater bridge, closes it and checks the backend stopped (also run in CI's
+    `desktop-linux` job). `bump_version.py` bumps `desktop/package.json` + lockfile together
+    with the other version sources. The CLI and browser UI are unchanged and share
+    `~/.salfa` with the desktop app.
 - **GitHub Actions permissions** — both workflows declare top-level `permissions: contents:
-  read` and check out with `persist-credentials: false`; only the `release` job in
-  `release.yml` gets `contents: write` for publishing. Build jobs therefore cannot push or
-  create tags even if a dependency's install script is malicious.
-- **GitHub Release** — `release` job downloads all artifacts, stages the installers, writes
-  `SHA256SUMS.txt` (`sha256sum *`), then `gh release create <tag> artifacts/* --generate-notes`
-  (or `gh release upload --clobber` when the release already exists — re-runs are idempotent).
-  Uses the workflow `GITHUB_TOKEN`, no stored secrets. Asset names are versionless for binaries
-  (stable `latest/download/...` URLs), versioned for wheel/sdist.
+  read` and check out with `persist-credentials: false`; only the publishing job in
+  `release.yml` (and `release-macos.yml`) gets `contents: write`. Build jobs therefore cannot
+  push or create tags even if a dependency's install script is malicious.
+- **GitHub Release** — `release` downloads only `desktop-*` artifacts (never the internal
+  backend binaries), writes `SHA256SUMS.txt` (`sha256sum *`), extracts the changelog section
+  and runs `gh release create <tag> artifacts/* --notes-file release-notes.md` (or
+  `upload --clobber` + `edit` on re-run). Release assets are exactly the three installers +
+  `SHA256SUMS.txt`; the macOS workflow attaches the dmg and updates the sums file.
 - **Local builds** — `./scripts/build-release.sh [--binary] [--skip-frontend]` mirrors the
-  workflow (web UI → `web_dist` → `dist/*.whl|tar.gz` → optional `dist-bin/salfa-<os>-<arch>`).
-  PyInstaller on Linux needs `objdump` (`binutils`). Build outputs (`web_dist/`, `dist/`,
-  `dist-bin/`, `build/`) are git-ignored.
+  workflow (web UI → `web_dist` → `dist/*.whl|tar.gz` → optional
+  `dist-bin/salfa-<os>-<arch>`). PyInstaller on Linux needs `objdump` (`binutils`). Build
+  outputs (`web_dist/`, `dist/`, `dist-bin/`, `build/`) are git-ignored.
 - **Legacy/source installers unchanged** — `scripts/install.sh|ps1` still create
   `backend/.venv`, `pip install -e backend`, build the UI and link `~/.local/bin/salfa`;
   packaging must not reference paths outside `backend/` (no root README in pyproject).

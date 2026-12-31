@@ -65,6 +65,16 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def is_desktop() -> bool:
+    """True when the backend runs inside the Electron desktop shell."""
+    return os.environ.get("SALFA_DESKTOP") == "1"
+
+
+def is_desktop_update() -> bool:
+    """True when updates are owned by the installed Electron shell (not dev `npm start`)."""
+    return is_desktop() and os.environ.get("SALFA_DESKTOP_PACKAGED", "1") != "0"
+
+
 # ---------------------------------------------------------------------------
 # process helpers
 # ---------------------------------------------------------------------------
@@ -121,6 +131,8 @@ def locate_repo(configured: str = "") -> Path | None:
 # ---------------------------------------------------------------------------
 
 def check_status(repo: Path | None, *, remote: str = "origin", branch: str = "", fetch: bool = True, repository: str = "") -> dict[str, Any]:
+    if is_desktop_update():
+        return check_release_status(mode="desktop", repository=repository, fetch=fetch)
     if repo is None or not (repo / ".git").exists():
         # Not a git checkout: stay connected to the GitHub repository through Releases
         # (binary installs replace the executable; wheel installs pip-upgrade the wheel).
@@ -301,6 +313,20 @@ def _version_key(v: str) -> tuple[tuple[int, int, int], int, str]:
     return (nums[0], nums[1], nums[2]), (1 if not pre else 0), pre
 
 
+def desktop_asset_for_platform(version: str, system: str | None = None, machine: str | None = None) -> str:
+    """Single desktop installer asset for a platform at ``version`` (e.g. 0.9.0)."""
+    system = (system or platform.system()).lower()
+    machine = (machine or platform.machine()).lower()
+    version = version.strip().lstrip("v")
+    if system == "windows" and machine in ("x86_64", "amd64"):
+        return f"Salfa-Setup-{version}.exe"
+    if system == "darwin" and machine in ("arm64", "aarch64"):
+        return f"Salfa-{version}-arm64.dmg"
+    if system == "linux" and machine in ("x86_64", "amd64"):
+        return f"Salfa-{version}-x86_64.AppImage"
+    return ""
+
+
 def release_asset_for_platform(system: str | None = None, machine: str | None = None) -> str:
     system = (system or platform.system()).lower()
     machine = (machine or platform.machine()).lower()
@@ -330,7 +356,7 @@ def fetch_latest_release(repository: str = "", *, timeout: float = 20.0, use_cac
 
 
 def check_release_status(*, mode: str = "binary", repository: str = "", fetch: bool = True, timeout: float = 20.0) -> dict[str, Any]:
-    """Status of a GitHub Releases install (``mode``: ``binary`` or ``package``)."""
+    """Status of a GitHub Releases install (``mode``: ``desktop``, ``binary`` or ``package``)."""
     repo = (repository or DEFAULT_REPOSITORY).strip() or DEFAULT_REPOSITORY
     out: dict[str, Any] = {
         "mode": mode, "available": True, "version": __version__, "repository": repo,
@@ -341,7 +367,7 @@ def check_release_status(*, mode: str = "binary", repository: str = "", fetch: b
         "latest_version": "", "latest_tag": "", "release_url": f"https://github.com/{repo}/releases",
         "published_at": "", "release_notes": "", "asset": "", "asset_url": "", "sha256_url": "",
         "asset_digest": "",
-        "asset_kind": "binary" if mode == "binary" else "wheel",
+        "asset_kind": "desktop" if mode == "desktop" else ("binary" if mode == "binary" else "wheel"),
         "executable": str(sys.executable), "fetched": False, "checked_at": None,
         "reason": "not_checked", "error": "", "can_update": False,
     }
@@ -368,6 +394,8 @@ def check_release_status(*, mode: str = "binary", repository: str = "", fetch: b
         }
     )
     assets = {str(a.get("name")): a for a in (rel.get("assets") or []) if isinstance(a, dict)}
+    if mode == "desktop" and not out["asset"]:
+        out["asset"] = desktop_asset_for_platform(latest)
     if not out["asset"]:
         out["asset"] = f"salfa-{latest}-py3-none-any.whl" if mode == "package" else ""
     asset_info = assets.get(out["asset"] or "")
@@ -380,10 +408,15 @@ def check_release_status(*, mode: str = "binary", repository: str = "", fetch: b
     out["behind"] = 1
     if not asset_info:
         out["reason"] = "unsupported_platform"
-        out["error"] = (
-            f"Release {tag} has no {out['asset'] or 'binary asset'} for this platform — "
-            "use the Python wheel or the source install from the Releases page."
-        )
+        if mode == "desktop":
+            out["error"] = (
+                f"Release {tag} has no desktop installer ({out['asset'] or 'unknown asset'}) for this platform."
+            )
+        else:
+            out["error"] = (
+                f"Release {tag} has no {out['asset'] or 'binary asset'} for this platform — "
+                "install the desktop app or run from a source checkout instead."
+            )
         return out
     sums = assets.get("SHA256SUMS.txt") or {}
     out["asset_url"] = str(asset_info.get("browser_download_url") or "")

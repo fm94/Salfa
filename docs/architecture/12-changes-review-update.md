@@ -152,9 +152,10 @@ shows a sidebar update badge (next to the version) and a one-time toast. Manual/
 behave the same way and update the same cache.
 
 Every install stays **connected to the repository**: a git checkout tracks its remote branch;
-a standalone binary (`sys.frozen`) or a pip wheel install (no `.git`) tracks the GitHub
-Releases of `repository`. `check_status` returns `mode: "git" | "binary" | "package"` and the
-API/UI pick the matching view.
+the installed desktop shell (`SALFA_DESKTOP=1` + `SALFA_DESKTOP_PACKAGED=1`) tracks the
+single desktop installer for its platform; legacy standalone binaries (`sys.frozen`) or a pip
+install (no `.git`) track the legacy release assets. `check_status` returns
+`mode: "git" | "desktop" | "binary" | "package"` and the API/UI pick the matching view.
 
 ### Git mode — `check_status(repo, remote="origin", branch="", fetch=True, repository="")`
 
@@ -170,7 +171,7 @@ Runs `git -C <repo> fetch <remote> [branch]` (when fetch), resolves the upstream
 Guards for `can_update`: clean tree, `behind > 0`, `ahead == 0` (fast-forward only),
 upstream known.
 
-### Release mode — `check_release_status(mode="binary"|"package", repository, fetch=True)`
+### Release mode — `check_release_status(mode="desktop"|"binary"|"package", repository, fetch=True)`
 
 Calls `GET https://api.github.com/repos/<repository>/releases/latest` (cached per repo for
 `RELEASE_CACHE_TTL` = 120 s so `fetch=False` / apply-time checks do not re-hit GitHub) and
@@ -183,13 +184,19 @@ reports the same status shape plus release fields:
  unsupported_platform | fetch_failed, error?, checked_at}
 ```
 
-- `asset` for `binary` = `release_asset_for_platform()` (`salfa-windows-x86_64.exe`,
+- `asset` for `desktop` = `desktop_asset_for_platform(latest)` — one installer per platform:
+  `Salfa-Setup-<v>.exe` (Windows x64), `Salfa-<v>-arm64.dmg` (macOS Apple Silicon),
+  `Salfa-<v>-x86_64.AppImage` (Linux x86_64); empty on other platforms;
+  for legacy `binary` = `release_asset_for_platform()` (`salfa-windows-x86_64.exe`,
   `salfa-linux-x86_64` on x86_64, `salfa-macos-arm64` on Apple Silicon; empty elsewhere);
   for `package` = `salfa-<latest_version>-py3-none-any.whl`.
 - Version comparison is semver-ish (`_version_key`: numeric triple, stable > prerelease).
 - Up to date when `latest <= __version__`; a missing asset for a newer release yields
-  `unsupported_platform` with a pointer to the wheel/source install.
+  `unsupported_platform` with a pointer to the desktop/source install.
 - Metadata (package name, installer scripts) stays server-side; credentials are never stored.
+- `POST /api/update/apply` returns **409** in desktop mode: the Electron shell owns the
+  install. The web UI calls the shell's `installUpdate` IPC with the status fields
+  (`asset`, `asset_url`, `sha256_url`, `asset_digest`, `latest_version`) instead.
 
 ### `apply_update(repo, cfg, fetch=True, run_install=True, run_build=True, repository="")`
 
@@ -242,6 +249,41 @@ temp dir, then `[sys.executable, "-m", "pip", "install", "-q", "--upgrade", <whe
 The repository slug in `update.repository` is validated as `owner/name` before calling the
 GitHub API.
 
+### Desktop whole-app update (`desktop/updater.js`)
+
+Installed Electron shell (`SALFA_DESKTOP_PACKAGED=1`) updates itself, not just its backend:
+
+1. The Update page gets the desktop-mode status (`mode: "desktop"`, single installer asset)
+   and calls `window.salfaDesktop.installUpdate(statusInfo)` — an IPC handler in
+   `desktop/main.js` (`update:install`, same-origin check, one update at a time).
+2. `updater.prepareUpdate()` accepts only `https` URLs on `github.com`,
+   `api.github.com` or `*.githubusercontent.com`, and only an installer name matching the
+   running platform (`Salfa-Setup-*.exe` / `Salfa-*.AppImage` / `Salfa-*.dmg`). It downloads
+   to a temp dir (600 MB cap), sends `{phase:"downloading", percent, received, total}` to the
+   renderer, fetches `SHA256SUMS.txt` (or the GitHub asset digest), and verifies SHA-256
+   before staging.
+3. Platform staging:
+   - **Windows** — copies a UTF-8-BOM PowerShell helper to `<userData>/logs/update-*.ps1`;
+     it waits for the Electron PID to exit, runs `Salfa-Setup-<v>.exe /S --updated` with
+     `Start-Process -Wait`, logs to `<userData>/logs/update.log`, then launches the installed
+     `Salfa.exe` (same path) again.
+   - **Linux AppImage** — copies the new AppImage beside the current `$APPIMAGE`
+     (`.<name>.update-<pid>`, 0755), spawns a detached `/bin/sh` helper that waits for the
+     PID to exit, atomically `mv -f`s it over the original AppImage and relaunches it.
+   - **macOS** — mounts the `.dmg` with `hdiutil`, copies `Salfa.app` with `ditto`, detaches;
+     the detached helper waits for the PID, moves the old bundle aside, `ditto`s the staged
+     bundle into place (restoring the old one on failure), clears the quarantine flag and
+     runs `open -n`. The old app directory must be writable.
+4. `main.js` sets `SALFA_DESKTOP_PACKAGED=1` (packaged) or `0` (dev `npm start`) for the
+   backend; then schedules `app.quit()` 450 ms after returning `{ok:true}`. The helper
+   outlives the old process and relaunches the new version. Errors are returned inline and
+   shown in the progress row; the app never quits on a failed download/checksum.
+5. The Update page renders one progress bar driven by `update:progress` events
+   (`downloading` percentage, `verifying`, `installing`) and no step log, confirmation window
+   or settings card. `desktop/updater.test.cjs` unit-tests URL/asset allowlists, checksum
+   parsing and hashing; `scripts/smoke-desktop.mjs` asserts the preload bridge exposes
+   `installUpdate` / `onUpdateProgress`.
+
 ### Restart (`spawn_restart(home, host, port, *, desktop=False, watch_parent_pid=None)`)
 
 The API handler (`POST /api/update/apply {restart}`) runs `apply_update` in a thread; if it
@@ -269,36 +311,35 @@ server was started with (`rt.serve_host_port`, remembered in `cmd_serve`). The G
 `restart_note`. The Update UI starts the update immediately (no confirmation modal) and shows
 a compact progress bar (`Updating…` → `Restarting…` → done/error).
 
-**Desktop app (`SALFA_DESKTOP=1`)**: the same in-place restart is used. The old Electron shell
-treats a clean child exit (code 0) silently, so the window stays open while the new server
-takes over the same port and the page reconnects/reloads with the new embedded UI. New shells
-also pass `SALFA_ELECTRON_PID`; for older shells `desktop_parent_pid()` walks the process
-ancestry (skipping PyInstaller's same-binary bootloader) to find the Electron main process.
-The replacement server gets `SALFA_DESKTOP=1` and `SALFA_WATCH_PARENT_PID`; the parent
-watchdog started in `Runtime.startup()` (`update.start_parent_watchdog`) polls every 2 s and
-exits the replacement when Electron is gone, so quitting the desktop app never leaves an
-orphan backend behind. Self-update only replaces the bundled backend binary; changes to the
-Electron shell itself (`desktop/main.js`, `desktop/preload.js`) ship with a new desktop
-installer.
+**Desktop app (`SALFA_DESKTOP=1`)**: whole-app updates no longer restart the backend; the
+Electron shell replaces its own installer and relaunches (above). The same in-place restart
+machinery is used by **Settings → Backend → Restart** (`POST /api/system/restart`, one
+button per server, local or remote): it calls `spawn_restart()` for the target backend on its
+own host/port, schedules `_finish_update_restart(rt)`, and the GUI waits for the health
+endpoint to drop and come back before reloading (active server) or refreshing its status
+(other servers). When the backend runs inside the desktop shell, the replacement gets
+`SALFA_DESKTOP=1` and `SALFA_WATCH_PARENT_PID` (from `SALFA_ELECTRON_PID` or ancestry
+discovery) so the parent watchdog started in `Runtime.startup()` exits it when Electron is
+gone; a clean exit (code 0) keeps the window open while the page reconnects.
 
 Tests (`test_update.py`) build scratch git repositories (`origin` bare + clones) and run
 `check_status`/`apply_update` with `run_install=False/run_build=False` or trivial custom
 commands; release tests monkeypatch `_http_get_json` / `_download_asset` / `_http_get_text` /
 `_run` to cover up-to-date, update-available, unsupported-platform, fetch failure, binary
-replacement, checksum mismatch, pip upgrade, the daily check cache, and the desktop restart
-watchdog env (spawn + PID detection).
+replacement, checksum mismatch, pip upgrade, desktop mode (`mode="desktop"` asset selection,
+`/api/update/apply` 409, `/api/system/restart` spawning with desktop watchdog), the daily
+check cache, and the restart env (spawn + PID detection).
 
 ## 4. Related GUI pieces
 
 - `FilesTab` diff mode and `DiffView` show the same unified diffs for files changed by a task.
 - `ApprovalCard` renders `write_file`/`edit_file` previews (diffs computed in
   `Runtime.build_preview`, not via `changes.py`).
-- Settings → Update (`frontend/src/pages/settings/UpdateSection.tsx`): git mode shows commit
-  badges, dirty files, commits-to-pull list and step results; release mode shows the connected
-  repository, current version, latest release tag, platform asset and release notes. Opening
-  the section paints the cached result and always fires a fresh status check; both modes share
-  the apply result table, restart note and update-settings card (`auto_check` switch included;
-  release mode swaps the git remote/branch/custom-command fields for `repository` + the
-  read-only `GitHub Releases · latest` channel).
+- Settings → Update (`frontend/src/pages/settings/UpdateSection.tsx`): only the current
+  version, the last-checked timestamp, **Check for updates**, and (when available) **Update**.
+  Opening it paints the cached result and refreshes in the background. Desktop mode uses
+  `desktopApi().installUpdate()` + `onUpdateProgress` (one progress bar, then the app closes
+  and reopens); git mode calls `/api/update/apply` and shows an indeterminate bar until the
+  backend restarts. No update settings card — config keys stay in `config.yaml`.
 
 Next: [Development guide →](13-development.md)

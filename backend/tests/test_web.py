@@ -384,7 +384,7 @@ def test_parse_worker_output():
 
 
 def _patch_web(monkeypatch: pytest.MonkeyPatch, *, search_result: dict | None = None, extract_result: dict | None = None, error: str | None = None):
-    import salfa.tools.executor as ex
+    import salfa.web as web_mod
 
     async def fake_search(query: str, *, limit=None, cfg: WebSettings):
         if error:
@@ -398,8 +398,9 @@ def _patch_web(monkeypatch: pytest.MonkeyPatch, *, search_result: dict | None = 
             raise WebError(error)
         return extract_result or {"results": [{"url": "https://e.example/", "title": "T", "content": "hello", "chars": 5, "truncated": False}]}
 
-    monkeypatch.setattr(ex, "web_search_pages", fake_search)
-    monkeypatch.setattr(ex, "web_extract_pages", fake_extract)
+    # executor imports web search/extract lazily on each tool call, so patch the source module
+    monkeypatch.setattr(web_mod, "web_search", fake_search)
+    monkeypatch.setattr(web_mod, "web_extract", fake_extract)
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
+const updater = require('./updater');
 
 const APP_NAME = 'Salfa';
 const HEALTH_TIMEOUT_MS = 45_000;
@@ -16,6 +17,7 @@ let serverProcess = null;
 let serverUrl = '';
 let serverLogPath = '';
 let quitting = false;
+let updateInProgress = false;
 
 function binaryName() {
   return process.platform === 'win32' ? 'salfa.exe' : 'salfa';
@@ -119,7 +121,13 @@ function startServer(port) {
   try { fs.chmodSync(serverLogPath, 0o600); } catch { /* best effort on Windows */ }
   log.write(`\n--- ${new Date().toISOString()} ${bin} ${args.join(' ')} ---\n`);
   const child = spawn(bin, args, {
-    env: { ...process.env, SALFA_NO_OPEN: '1', SALFA_DESKTOP: '1', SALFA_ELECTRON_PID: String(process.pid) },
+    env: {
+      ...process.env,
+      SALFA_NO_OPEN: '1',
+      SALFA_DESKTOP: '1',
+      SALFA_DESKTOP_PACKAGED: app.isPackaged ? '1' : '0',
+      SALFA_ELECTRON_PID: String(process.pid),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     // own process group on POSIX so quitting can terminate the PyInstaller bootloader + child
@@ -159,6 +167,7 @@ function stopServer() {
 }
 
 function createWindow(url) {
+  const isMac = process.platform === 'darwin';
   const win = new BrowserWindow({
     width: 1360,
     height: 900,
@@ -171,6 +180,9 @@ function createWindow(url) {
     // Frameless on every platform: the web UI's DesktopTitleBar draws the title strip and
     // minimize / maximize / close controls (no OS title bar, icon or window frame anywhere).
     frame: false,
+    // Belt and braces: on Windows/Linux hide the title bar explicitly; on macOS the traffic
+    // lights are hidden below with win.setWindowButtonVisibility(false).
+    ...(isMac ? {} : { titleBarStyle: 'hidden', titleBarOverlay: false }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -182,6 +194,10 @@ function createWindow(url) {
       spellcheck: false,
     },
   });
+  win.setMenuBarVisibility(false);
+  if (isMac && typeof win.setWindowButtonVisibility === 'function') {
+    try { win.setWindowButtonVisibility(false); } catch { /* older Electron */ }
+  }
   win.once('ready-to-show', () => win.show());
   const sendMaximized = () => {
     if (!win.isDestroyed()) win.webContents.send('window:maximized-changed', win.isMaximized());
@@ -211,6 +227,12 @@ function createWindow(url) {
 
 function buildMenu() {
   const isMac = process.platform === 'darwin';
+  if (!isMac) {
+    // Frameless windows on Windows/Linux must not show a native menu bar (Alt would
+    // otherwise reveal one). The web UI carries every action.
+    Menu.setApplicationMenu(null);
+    return;
+  }
   const template = [
     ...(isMac ? [{ role: 'appMenu' }] : []),
     {
@@ -245,6 +267,37 @@ function buildMenu() {
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function registerUpdateIpc() {
+  ipcMain.handle('update:install', async (event, info) => {
+    if (!isAppUrl(event.sender.getURL())) return { ok: false, error: 'Unexpected page origin.' };
+    if (updateInProgress) return { ok: false, error: 'An update is already in progress.' };
+    updateInProgress = true;
+    try {
+      const plan = await updater.prepareUpdate(info || {}, {
+        platform: process.platform,
+        execPath: process.execPath,
+        appImage: process.env.APPIMAGE || '',
+        tmpRoot: app.getPath('temp'),
+        userData: app.getPath('userData'),
+        logDir: logsDir(),
+        pid: process.pid,
+        send: (progress) => {
+          if (!event.sender.isDestroyed()) event.sender.send('update:progress', progress);
+        },
+      });
+      updater.launchHelper(plan);
+      setTimeout(() => {
+        quitting = true;
+        app.quit();
+      }, 450);
+      return { ok: true };
+    } catch (err) {
+      updateInProgress = false;
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
 }
 
 function registerWindowIpc() {
@@ -288,6 +341,7 @@ if (!gotLock) {
   });
   app.whenReady().then(async () => {
     registerWindowIpc();
+    registerUpdateIpc();
     // The UI only needs clipboard writes; deny camera, mic, geolocation, notifications, etc.
     try {
       const allowed = new Set(['clipboard-sanitized-write']);

@@ -187,7 +187,7 @@ async def test_pricing_catalog_refresh_fetches_models_dev_and_compacts(tmp_path,
             seen["url"] = url
             return FakeResp()
 
-    monkeypatch.setattr("salfa.pricing.httpx.AsyncClient", FakeClient)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
     cat = PricingCatalog(tmp_path / "models_dev.json")
     assert await cat.refresh() is True
     assert seen["url"] == "https://models.dev/api.json"
@@ -214,7 +214,7 @@ async def test_pricing_catalog_refresh_failure_keeps_old_cache(tmp_path, monkeyp
         async def __aexit__(self, *a):
             return False
 
-    monkeypatch.setattr("salfa.pricing.httpx.AsyncClient", BoomClient)
+    monkeypatch.setattr(httpx, "AsyncClient", BoomClient)
     cat = PricingCatalog(path)
     assert cat.stale() is True
     assert await cat.refresh() is False

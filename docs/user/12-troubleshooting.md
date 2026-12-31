@@ -22,15 +22,11 @@ database, config, frontend build, token and reports readable answers.
 - **macOS says “Apple could not verify this is free of malware” / “cannot be opened”** — the
   builds are ad-hoc signed but not Apple-notarized (notarization needs a paid Apple Developer
   ID certificate), so Gatekeeper asks for confirmation on files downloaded through a browser.
-  Fix it once for the CLI binary:
-  `xattr -d com.apple.quarantine ~/.local/bin/salfa` (or `./salfa-macos-arm64` before running
-  it) — the `curl … install.sh | sh` one-liner does this automatically. On macOS 15+ you can
-  also approve it under **System Settings → Privacy & Security → Open Anyway**. For the desktop
-  app: drag `Salfa.app` to Applications, run
+  For the desktop app: drag `Salfa.app` to Applications, run
   `xattr -dr com.apple.quarantine /Applications/Salfa.app`, then open it (or approve it under
-  System Settings → Privacy & Security). On Windows, SmartScreen’s *“Windows protected your
-  PC”* → **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not found`, your distro
-  is older than Ubuntu 22.04 / Debian 12 — use the wheel or build from source.
+  System Settings → Privacy & Security → *Open Anyway*). On Windows, SmartScreen’s *“Windows
+  protected your PC”* → **More info → Run anyway**. On Linux, if you see `GLIBC_2.xx not
+  found`, your distro is older than Ubuntu 22.04 / Debian 12 — build from source instead.
 - **Desktop app won’t open / shows the wrong app name** — Windows SmartScreen → *More info →
   Run anyway*; macOS: clear quarantine once as above (`xattr -dr com.apple.quarantine
   /Applications/Salfa.app`) or approve under System Settings → Privacy & Security. Logs live in
@@ -40,21 +36,20 @@ database, config, frontend build, token and reports readable answers.
   quits the app (macOS: ⌘Q) and stops its backend; a second launch focuses the existing window.
 - **Update says “No such git remote” / “not a git checkout”** — git self-update needs a checkout
   with a configured remote (`git remote add origin <url>`); local-only checkouts have nothing
-  to pull. Binaries and wheels update from GitHub Releases instead (custom `update.repository`
-  for forks).
+  to pull. The desktop app updates itself from the single GitHub Release installer for its
+  platform.
 - **Settings → Update can’t reach GitHub Releases** — check that the machine can reach
-  `api.github.com` and `github.com` (proxy/VPN); the panel shows the exact HTTP error. The
-  repository can be changed in Settings → Update (`update.repository`) for forks. A binary in
-  a read-only location (e.g. a mounted AppImage) cannot replace itself — download the new
-  asset or re-run the installer; `~/.salfa` stays intact.
-- **`install.sh` fails with “checksum verification failed” or “could not download SHA256SUMS.txt”** — the download was truncated or a proxy altered it, or the release is missing its checksum file; Salfa installers refuse to install without verification. Re-run; if it persists, download the asset and `SHA256SUMS.txt` manually from the Releases page and verify with `sha256sum -c`. The same fail-closed check applies to self-update (Settings → Update shows the step and error): a release with neither `SHA256SUMS.txt` nor a GitHub asset digest is refused.
-- **PowerShell refuses `.\install.ps1` (“not digitally signed” / “running scripts is disabled”)** —
-  Windows blocks unsigned downloaded scripts by default. Use the one-liner (`irm … | iex`), the
-  `install.cmd` wrapper from the release, or run the downloaded file once with
-  `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` (or
-  `Unblock-File .\install.ps1` after checking its Properties).
-- **Binary download blocked (corporate proxy)** — mirror the release assets and point the
-  installer at the mirror: `SALFA_DOWNLOAD_BASE=https://mirror.example/salfa/… sh install.sh`.
+  `api.github.com` and `github.com` (proxy/VPN); the page shows the exact HTTP error. The
+  repository can be changed in `config.yaml` (`update.repository`) for forks. An AppImage in
+  a folder you cannot write to cannot replace itself — move it somewhere writable and retry.
+- **Update fails with “checksum verification failed”** — the download was truncated or a
+  proxy altered it, or the release is missing `SHA256SUMS.txt`; Salfa refuses to install an
+  unverified update. Check `SHA256SUMS.txt` on the Releases page (`sha256sum -c`). Desktop
+  update logs go to `<userData>/logs/update.log`.
+- **Windows terminal shows a blinking cursor and no prompt** — fixed by using ConPTY
+  (`pywinpty`, bundled in the desktop app). If you run from source, make sure the Windows
+  dependency is installed (`pip install -e backend` pulls `pywinpty` on Windows); restart the
+  backend after updating.
 
 ## Starting and connecting
 
@@ -80,17 +75,19 @@ database, config, frontend build, token and reports readable answers.
   *Reconnecting…*, the backend is unreachable over REST — check the URL/token and firewall.
   (Loopback GUI origins are accepted by a remote backend's WebSocket handshake.)
 - **Update not detected / settings or remote servers missing after an update** — opening
-  Settings → Update now always performs a fresh check, and the app checks once a day in the
-  background. Remote server profiles moved to `~/.salfa/servers.json` on the local backend
-  (`0600`) so a desktop update/restart on a new local port no longer loses them; other
-  settings live in `~/.salfa/config.yaml` and tasks/memory in `~/.salfa/state.db` as before.
-  After a self-update the backend restarts itself on the same port; the page waits and
-  reloads automatically, and the Update card shows a small progress bar instead of a
-  confirmation dialog. On Windows the replacement process now starts with a clean
-  PyInstaller environment and waits for the old port to close, so the restart no longer
-  times out (`<home>/logs/restart.log` records each attempt). If the desktop window still has
-  an OS title bar/frame, the installed Electron shell is older than the backend: install the
-  current desktop package once — Settings → Update only replaces the bundled backend binary.
+  Settings → Update always performs a fresh check, and the app checks once a day in the
+  background. Remote server profiles live in `~/.salfa/servers.json` on the local backend
+  (`0600`) so a restart on a new local port no longer loses them; other settings live in
+  `~/.salfa/config.yaml` and tasks/memory in `~/.salfa/state.db`. The desktop app update
+  downloads one installer, verifies it and then closes and reopens automatically (there is
+  no step log or confirmation window). If the desktop window still shows an OS title bar or
+  frame, the installed Electron shell is older than this fix: install the current desktop
+  package once — later updates replace the whole app.
+- **Startup memory looks high (around 200 MB)** — that is the normal Electron footprint
+  (main process + renderer + GPU/utility processes) plus the Python backend; the backend
+  loads providers, web access and pricing lazily so an idle server stays around 55–65 MB.
+  Browser tabs add much more; prefer the desktop window or close unused tasks if memory is
+  tight.
 
 ## Providers and models
 
@@ -352,10 +349,14 @@ database, config, frontend build, token and reports readable answers.
 
 - **Update says “uncommitted local changes”** — commit or stash them in the checkout, or
   point `update.repo_dir` at a clean clone. Updates are fast-forward only.
-- **Update failed at install/build** — read the step output on the card (pip/npm errors); fix
+- **Update failed at install/build** — read the error on the card (pip/npm errors); fix
   the environment (network, node version) and retry. The repository is fast-forwarded before
   install, so a failed build leaves the checkout updated but the UI possibly stale — re-run
   the build manually.
+- **Desktop update stuck?** — desktop updates run in the Electron shell, not the backend:
+  download + verify happen in the app, the window then quits, the helper installs the new
+  installer and relaunches. See `<userData>/logs/update.log`; if the app is from 0.8.0 or
+  older, install the current release once manually.
 - **Server didn't come back after restart** — the restarted process logs to the same terminal
   if you started Salfa from one; check `<home>/logs/`. Start manually with `salfa serve`; a
   running task that was interrupted shows **Resume**.

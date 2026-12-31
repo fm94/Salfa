@@ -7,6 +7,43 @@ for prereleases. The version has a single source of truth — `__version__` in
 `backend/salfa/__init__.py` — bumped with `python3 scripts/bump_version.py` (see
 [RELEASING.md](docs/RELEASING.md)).
 
+## [Unreleased]
+
+### Added
+
+- **Restart any backend** — every server row in Settings → Backend (local and remote) has a
+  **Restart** button backed by `POST /api/system/restart`; the backend respawns itself on the
+  same host/port, the GUI waits for the health down→up cycle, then reloads (active server) or
+  refreshes its status (other servers).
+- **Whole-app desktop updates** — one installer per platform on the Releases page
+  (`Salfa-Setup-<v>.exe`, `Salfa-<v>-arm64.dmg`, `Salfa-<v>-x86_64.AppImage`). The Electron
+  shell downloads it from GitHub over HTTPS, verifies `SHA256SUMS.txt`, streams a real
+  progress bar, installs and relaunches automatically; the Update page now shows only the
+  current version, last-checked time, **Check for updates** and **Update**.
+
+### Fixed
+
+- **Windows terminal frozen on PowerShell** — Windows task terminals now use a real ConPTY
+  pseudo-console via `pywinpty` (bundled in the binary) instead of a pipe shell, restoring
+  prompt, PSReadLine editing, colours and Enter handling.
+- **Frameless window on Windows and macOS** — `titleBarStyle: "hidden"` / no title-bar
+  overlay on Windows/Linux and `setWindowButtonVisibility(false)` on macOS remove the native
+  title bar and traffic lights; only the custom dark title strip with close/minimize/maximize
+  remains.
+- **PR titles for every host** — Bitbucket `/pull-requests/123`, Gitea `/pulls/123`,
+  GitLab `/merge_requests/123` and Azure `/pullrequest/123` now infer `#123` (previously the
+  domain name); existing wrongly titled PR links are repaired on startup.
+- **Cleaner new-task empty state** — the task chat shows only the `@` reference hint, and the
+  composer placeholder is `Type @ to reference a file or function…`.
+
+### Changed
+
+- **Releases are one download per platform** — standalone CLI binaries, `.deb`, `.zip`,
+  wheel/sdist and install scripts are no longer attached to GitHub Releases; the update page
+  dropped its settings card (config keys stay in `config.yaml`).
+- **Lower idle backend memory** — provider clients (httpx), web access and the pricing
+  catalogue are imported lazily so an idle backend stays lean at startup.
+
 ## [0.8.0] - 2026-12-31
 
 ### Added

@@ -86,6 +86,70 @@ async def test_file_raw_image_preview_and_mime(home: Path, repo: Path):
         assert "default-src 'none'" in r.headers.get("content-security-policy", "")
 
 
+async def test_windows_terminal_uses_conpty_pty(monkeypatch):
+    import types
+
+    calls: dict[str, object] = {}
+
+    class FakePty:
+        def __init__(self) -> None:
+            self.alive = True
+            self.writes: list[str] = []
+            self.sizes: list[tuple[int, int]] = []
+
+        def isalive(self) -> bool:
+            return self.alive
+
+        def read(self, size: int) -> str:
+            if not getattr(self, "_sent", False):
+                self._sent = True
+                return "PS C:\\> "
+            raise EOFError
+
+        def write(self, data: str) -> None:
+            self.writes.append(data)
+
+        def setwinsize(self, rows: int, cols: int) -> None:
+            self.sizes.append((rows, cols))
+
+        def terminate(self, force: bool = False) -> None:
+            calls["force"] = force
+            self.alive = False
+
+        exitstatus = 0
+
+    fake = FakePty()
+
+    def spawn(argv, **kwargs):
+        calls["argv"] = argv
+        calls["cwd"] = kwargs.get("cwd")
+        calls["dimensions"] = kwargs.get("dimensions")
+        return fake
+
+    fake_mod = types.ModuleType("winpty")
+    fake_mod.PtyProcess = types.SimpleNamespace(spawn=spawn)
+    monkeypatch.setitem(sys.modules, "winpty", fake_mod)
+    monkeypatch.setattr("salfa.server.terminal._HAS_PTY", False)
+    monkeypatch.setattr("salfa.server.terminal.shutil.which", lambda name: "C:\\Windows\\System32\\powershell.exe" if name == "powershell.exe" else None)
+
+    session = TerminalSession(Path.cwd())
+    session.start()
+    try:
+        assert session.shell_name.lower().endswith("powershell.exe")
+        argv = calls["argv"]
+        assert isinstance(argv, list) and argv[0].endswith("powershell.exe")
+        assert "-NoLogo" in argv and "-NoProfile" in argv and "-Command" not in argv
+        assert calls["cwd"] == str(Path.cwd())
+        session.write("echo hi\r")
+        session.resize(100, 30)
+        assert fake.writes == ["echo hi\r"]
+        assert fake.sizes == [(30, 100)]
+        assert session.exit_code() is None
+    finally:
+        session.close()
+    assert calls["force"] is True
+
+
 @pytest.mark.skipif(sys.platform.startswith("win"), reason="PTY terminal test runs on POSIX only")
 async def test_terminal_session_runs_in_task_directory(repo: Path):
     session = TerminalSession(repo)

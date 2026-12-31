@@ -28,53 +28,25 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Two modes — quick chats and tasks** — quick chats stay context-free with only web search/extraction and support image/file attachments; tasks keep a workspace, agent tools, the workflow plan and change-review/PR machinery, plus a real xterm.js terminal with tab completion inside the task view.
 - **Image, file & screenshot support in chat** — the composer paperclip opens *Insert image* / *Insert file* (paste/drop also work) in quick chats and tasks; images go to the model as native multimodal parts, text files are inlined into the message; `MEDIA:/path` answers and screenshot paths from tools render inline in the transcript. User prompt bubbles have a copy icon, and files in the Files tab have a right-click menu (rename, duplicate, copy path/contents, delete).
 - **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
-- **Self-update everywhere** — desktop app, standalone binaries and wheels check the latest GitHub Release, verify checksums and update in place; git checkouts pull, rebuild and restart.
+- **One-click updates** — the desktop app checks the latest GitHub Release, downloads the single installer for its platform, verifies SHA-256, closes and reopens on the new version. Source checkouts pull, rebuild and restart.
 - **Native desktop app** — Electron shell with a frameless window on every platform; the app draws its own minimize/maximize/close chrome and the bundled binary starts its own local backend with the SPA loading the injected local token.
-- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
+- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, restart any backend from its row, switch the default from the sidebar chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
 
 ## Install
 
-Get the installer or binary for your platform from the **[Releases page](https://github.com/fm94/Salfa/releases)**.
+One download per platform from the **[Releases page](https://github.com/fm94/Salfa/releases)**:
 
-### Desktop app (Windows, macOS, Linux)
-
-| Platform | Installer | On first launch |
+| Platform | Download | On first launch |
 | --- | --- | --- |
-| Windows x86_64 | `Salfa-Setup-<version>.exe` | SmartScreen → *More info → Run anyway* |
-| macOS Apple Silicon | `Salfa-<version>-arm64.dmg` (or `.zip`) | Drag `Salfa.app` to Applications, then clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
-| Linux x86_64 | `Salfa-<version>-amd64.deb` or `Salfa-<version>-x86_64.AppImage` | `sudo apt install ./Salfa-*.deb` adds the applications-menu entry; AppImage: `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
+| Windows x86_64 | `Salfa-Setup-<version>.exe` | Run the installer; SmartScreen → *More info → Run anyway* |
+| macOS Apple Silicon | `Salfa-<version>-arm64.dmg` | Drag `Salfa.app` to Applications, then clear quarantine once: `xattr -dr com.apple.quarantine /Applications/Salfa.app` (or System Settings → Privacy & Security → *Open Anyway*) |
+| Linux x86_64 | `Salfa-<version>-x86_64.AppImage` | `chmod +x Salfa-*.AppImage && ./Salfa-*.AppImage` |
 
-The desktop app starts the bundled backend on a free local port, opens Salfa in its own window (Start menu / dock / taskbar) and stops the backend when you close it. The CLI and browser UI keep working against the same `~/.salfa`.
+The desktop app starts the bundled backend on a free local port, opens Salfa in its own frameless window (Start menu / dock / taskbar) and stops the backend when you close it. Updates happen inside the app: Settings → Update shows the current version, the last check, and one **Update** button — the app downloads the new installer, closes and reopens on the new version.
 
-### CLI binary (one line, no Python or Node needed)
-
-```bash
-# Linux x86_64 / macOS (Apple Silicon)
-curl -fsSL https://github.com/fm94/Salfa/releases/latest/download/install.sh | sh
-salfa serve              # -> http://127.0.0.1:8788
-```
-
-```powershell
-# Windows (PowerShell) — installs to %LOCALAPPDATA%\Programs\Salfa and adds it to PATH
-irm https://github.com/fm94/Salfa/releases/latest/download/install.ps1 | iex
-salfa serve
-```
-
-If PowerShell refuses a downloaded `install.ps1` (“not digitally signed” / scripts disabled), use the one-liner above, double-click `install.cmd` from the release, or run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`.
-Manual download: `chmod +x salfa-*`, on macOS run `xattr -d com.apple.quarantine ./salfa-macos-arm64`, then `./salfa-… serve`. (Intel Macs: use the wheel or install from source.)
-
-### Python package (wheel, Python 3.11+)
-
-The wheel bundles the backend, web UI and built-in skills; download `salfa-<version>-py3-none-any.whl` (or the `.tar.gz` sdist) from the latest release:
-
-```bash
-pip install salfa-<version>-py3-none-any.whl
-salfa serve
-```
-
-### From source (git clone)
+### From source (git clone, Python 3.11+)
 
 ```bash
 git clone https://github.com/fm94/Salfa.git salfa && cd salfa
@@ -97,10 +69,10 @@ backend/.venv/bin/salfa serve --port 8788             # terminal 1 -> http://127
 cd frontend && npm run dev                            # terminal 2 -> http://127.0.0.1:5173
 
 # checks
-env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 299 tests
+env -u PYTHONPATH backend/.venv/bin/python -m pytest backend/tests -q    # 306 tests
 ruff check backend --output-format concise
 cd frontend && npm run typecheck && npm run build
-cd e2e && npx playwright test                         # 57 Playwright specs, isolated backend + git fixture
+cd e2e && npx playwright test                         # 58 Playwright specs, isolated backend + git fixture
 
 # builds (see docs/RELEASING.md)
 ./scripts/build-release.sh --binary                   # standalone binary -> dist-bin/

@@ -17,7 +17,7 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Context & learning | Context injection, standards, memory, skills, learning |
 | Appearance | Theme, accent, density, status bar |
 | Backend | Backends & connections |
-| Update | Pull, rebuild, restart |
+| Update | Check and install the latest version |
 | About | Version, home, platform, tools & providers |
 
 ## General — defaults for new tasks
@@ -247,10 +247,14 @@ compaction summary and error/retry cards are visible in every mode.
   (optional), URL (e.g. `http://192.168.1.20:8788`) and access token (`~/.salfa/token` on the
   server host). *Add & connect* verifies the URL + token immediately and adds the server to
   the list; **Escape** closes the modal without changing anything. Each row shows an
-  online/offline dot, the server version, a *local*/*default* badge, *Use as default* for the
-  other servers, **Modify** for remote servers (opens the same modal prefilled to edit its
-  name/URL/token and reconnect) and *Remove* (remote servers only). *Check connections*
-  re-pings every server. Profiles (including remote tokens) are saved in
+  online/offline dot, the server version, a *local*/*default* badge, **Restart** (all
+  servers), *Use as default* for the other servers, **Modify** for remote servers (opens the
+  same modal prefilled to edit its name/URL/token and reconnect) and *Remove* (remote servers
+  only). **Restart** calls `POST /api/system/restart` on that backend, waits for it to go
+  down and come back on the same port, then reloads the page when it is the active server
+  (other servers refresh their status). Running tasks on that backend are interrupted and
+  can be resumed. *Check connections* re-pings every server. Profiles (including remote
+  tokens) are saved in
   `~/.salfa/servers.json` on the default backend (`0600`) and mirrored in localStorage, so
   desktop restarts/updates (which change the local port) keep the list and the active server.
   The default server is switched from the sidebar's `Live · <server>` chip. When creating a task you can pick any
@@ -264,30 +268,29 @@ compaction summary and error/retry cards are visible in every mode.
 
 ## Update
 
-- **Update Salfa** — always connected to the repository. Git checkouts show the current commit,
-  branch, commits behind the remote and dirty state (which blocks the update); standalone
-  binaries and pip wheel installs show the connected GitHub repository, current version and
-  the latest release tag. Opening the section always refreshes the status; *Check for updates*
-  refreshes from GitHub again. With **Check for updates automatically** on (default), the
-  backend also checks about once a day in the background (result cached in
-  `<home>/cache/update_status.json`, shown as a download badge next to the version in the
-  sidebar and a one-time toast). **Update / Update & restart** starts immediately (no
-  confirmation window) and shows a compact progress bar: *Updating…* → *Restarting…* → done
-  (or the error message). It downloads the release asset, verifies its SHA-256 and replaces
-  the binary / runs `pip install --upgrade`, then restarts the backend on the same port
-  (desktop app included: the window reconnects and reloads with the new version).
-- **Desktop shell updates:** Settings → Update replaces the bundled backend binary and the
-  web UI it serves. Changes to the Electron shell itself (for example the frameless window
-  chrome) ship with a new desktop installer — run it once to update the installed shell;
-  your data in `~/.salfa` is untouched.
-- **Update settings** — `update.enabled`, `update.repository` (GitHub `<owner>/<repo>` for
-  release-based updates, default `fm94/Salfa`), `update.auto_check` (daily background check),
-  and for git checkouts `update.repo_dir`
-  (empty = auto-detect the checkout Salfa runs from), `update.remote` (origin), `update.branch`
-  (empty = current), `update.install_command` (empty = auto: editable install of `backend/`),
-  `update.build_command` (empty = auto: `npm install && npm run build` in `frontend/`),
-  `update.restart` (restart the server after a successful update). Release installs show the
-  repository + a read-only `GitHub Releases · latest` channel instead of the git fields.
+The page is deliberately small: it shows the **current version** and **when the update was
+last checked**, plus **Check for updates**. When a newer release exists it offers **Update**.
+Clicking Update shows one progress bar (download → verify → install); the desktop app then
+closes and reopens automatically on the new version. There is no confirmation window, no
+step log and no settings card on this page.
+
+- **Desktop app:** Settings → Update downloads the single installer for the platform
+  (`Salfa-Setup-<version>.exe`, `Salfa-<version>-arm64.dmg` or
+  `Salfa-<version>-x86_64.AppImage`), verifies it against `SHA256SUMS.txt` (or the GitHub
+  asset digest) and hands the swap to a helper that waits for Salfa to exit, installs the
+  new version and launches it again. An update in progress reports singleton events to the
+  renderer (`update:progress`: downloading/verifying/installing) so the bar is real.
+- **Source checkout:** the same button checks the configured git remote, fast-forwards and
+  rebuilds, then restarts the backend and reloads the page.
+- **Background check:** with `update.auto_check` on (default) the backend checks about once
+  a day; the result is cached in `<home>/cache/update_status.json` and surfaces as a
+  download badge next to the version in the sidebar plus a one-time toast.
+- **Config keys** (still editable in `config.yaml` via API; no longer shown in the UI):
+  `update.enabled`, `update.repository` (GitHub `<owner>/<repo>`, default `fm94/Salfa`),
+  `update.auto_check`, and for git checkouts `update.repo_dir` (empty = auto-detect),
+  `update.remote` (origin), `update.branch` (empty = current), `update.install_command`
+  (empty = auto: editable install of `backend/`), `update.build_command` (empty = auto:
+  `npm install && npm run build` in `frontend/`), `update.restart`.
 
 ## About
 

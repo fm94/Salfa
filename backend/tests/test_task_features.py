@@ -11,6 +11,7 @@ import yaml
 from conftest import mock_runtime
 from salfa.config import DEFAULT_STATUS_ITEMS, SettingsManager
 from salfa.paths import Paths
+from salfa.runtime import Runtime
 from test_api import H, make_client
 
 
@@ -118,6 +119,37 @@ async def test_task_lifecycle_and_pr_links_api(home: Path, repo: Path, tmp_path:
         qid = r.json()["task"]["id"]
         r = await c.post(f"/api/tasks/{qid}/prs", headers=H, json={"root": "", "url": "https://github.com/acme/repo/pull/1"})
         assert r.status_code == 400
+
+
+def test_pr_title_from_url_handles_all_hosts():
+    cases = {
+        "https://github.com/acme/repo/pull/42": "#42",
+        "https://github.com/acme/repo/pull/42/": "#42",
+        "https://github.com/acme/repo/pull/42/files?w=1": "#42",
+        "https://bitbucket.org/team/repo/pull-requests/123": "#123",
+        "https://bitbucket.org/team/repo/pull-requests/123/overview": "#123",
+        "https://gitlab.com/group/proj/-/merge_requests/45": "#45",
+        "https://gitea.example.org/org/repo/pulls/9": "#9",
+        "https://dev.azure.com/org/proj/_git/repo/pullrequest/77": "#77",
+        "https://example.com/some/page": "example.com PR",
+    }
+    for url, expected in cases.items():
+        assert Runtime._pr_default_title(url) == expected, url
+
+
+def test_pr_title_backfill_fixes_existing_links(tmp_path: Path, repo: Path):
+    rt = mock_runtime(tmp_path)
+    task = rt.create_task(workdir=str(repo), title="Backfill")
+    rt.db.update_task(
+        task["id"],
+        prs=[{"id": "pr_1", "root": "repo", "url": "https://bitbucket.org/team/repo/pull-requests/88", "title": "bitbucket.org PR"}],
+    )
+    rt._refresh_pr_titles()
+    saved = rt.db.get_task(task["id"])
+    assert saved and saved["prs"][0]["title"] == "#88"
+    # idempotent and leaves custom/non-PR entries alone
+    rt._refresh_pr_titles()
+    assert rt.db.get_task(task["id"])["prs"][0]["title"] == "#88"
 
 
 async def test_task_notes_api(home: Path, repo: Path):

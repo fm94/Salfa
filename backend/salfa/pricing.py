@@ -16,13 +16,13 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any
-
-import httpx
+from typing import TYPE_CHECKING, Any
 
 from .config import is_commandcode_provider
 from .providers.base import ProviderConfig
-from .tls import httpx_verify
+
+if TYPE_CHECKING:  # httpx is imported lazily so an idle server does not load it at startup
+    import httpx
 
 logger = logging.getLogger("salfa.pricing")
 
@@ -148,6 +148,10 @@ class PricingCatalog:
     # --- refresh -----------------------------------------------------------
     async def refresh(self, *, client: httpx.AsyncClient | None = None) -> bool:
         """Fetch models.dev and rewrite the compact cache. Never raises; keeps the old cache on failure."""
+        import httpx
+
+        from .tls import httpx_verify
+
         try:
             if client is None:
                 async with httpx.AsyncClient(timeout=20.0, verify=httpx_verify()) as c:
