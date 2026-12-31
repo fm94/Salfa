@@ -257,12 +257,6 @@ class ReviewService:
                 )
         return self._store(key, base)
 
-    def _working_copy(self, root: str) -> tuple[list[dict[str, Any]], bool]:
-        rc, out, _ = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-        if rc != 0 or not out:
-            return [], False
-        return _parse_working_copy(out)
-
     # --- diffs -----------------------------------------------------------
     def diff(
         self, path: str, mode: str, *, base: str | None = None, head: str | None = None, ref: str | None = None,

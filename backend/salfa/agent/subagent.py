@@ -17,37 +17,16 @@ from typing import Any
 from ..approval import add_rule, needs_approval, remember_rule_for
 from ..providers.base import ChatRequest, ProviderError, empty_usage
 from ..providers.registry import get_client
-from ..tools.executor import execute_builtin
+from ..tools.executor import _err, execute_builtin
 from ..tools.repair import repair_tool_call
 from ..tools.schemas import SUBAGENT_EXCLUDED_TOOLS, READ_ONLY_TOOLS, tools_for_subagent
-from ..util import new_id
+from ..util import new_id, normalize_tool_calls
 from .think import ThinkSplitter
 
 SUBAGENT_MAX_STEPS = 40
 MAX_DESCRIPTION_CHARS = 120
 MAX_PROMPT_CHARS = 60_000
 MAX_RESULT_CHARS = 16_000
-
-
-def _err(content: str, **meta: Any) -> dict[str, Any]:
-    return {"ok": False, "content": content, "meta": meta}
-
-
-def _normalize_tool_calls(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for tc in raw:
-        if not isinstance(tc, dict) or not tc.get("name"):
-            continue
-        tid = str(tc.get("id") or "")
-        if not tid or tid in seen:
-            tid = new_id("call", 4)
-        seen.add(tid)
-        args = tc.get("arguments")
-        if not isinstance(args, str):
-            args = json.dumps(args if args is not None else {}, ensure_ascii=False)
-        out.append({"id": tid, "name": str(tc["name"]), "arguments": args})
-    return out
 
 
 def _parse_call(tc: dict[str, str]) -> tuple[str, dict[str, Any], str | None]:
@@ -102,7 +81,7 @@ async def _call_model(
                 done = {"finish_reason": "stop", "usage": empty_usage(), "tool_calls": []}
             usage = done.get("usage") or empty_usage()
             rt.record_usage(task, usage, purpose="subagent", latency_ms=latency_ms, model=model)
-            tool_calls = _normalize_tool_calls(done.get("tool_calls") or [])
+            tool_calls = normalize_tool_calls(done.get("tool_calls") or [])
             finish = str(done.get("finish_reason") or "stop")
             return "".join(text_parts), "".join(reasoning_parts), tool_calls, usage, finish, latency_ms
         except ProviderError as exc:

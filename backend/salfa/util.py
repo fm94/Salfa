@@ -35,6 +35,24 @@ def loads(text: str | None, default: Any = None) -> Any:
         return default
 
 
+def normalize_tool_calls(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Clean provider tool calls: unique ids and string JSON arguments (deterministic)."""
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for tc in raw:
+        if not isinstance(tc, dict) or not tc.get("name"):
+            continue
+        tid = str(tc.get("id") or "")
+        if not tid or tid in seen:
+            tid = new_id("call", 4)
+        seen.add(tid)
+        args = tc.get("arguments")
+        if not isinstance(args, str):
+            args = dumps(args if args is not None else {})
+        out.append({"id": tid, "name": str(tc["name"]), "arguments": args})
+    return out
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

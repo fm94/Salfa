@@ -61,7 +61,7 @@ from .tools.schemas import (
     subagent_max_parallel,
     subagents_enabled_for,
 )
-from .util import atomic_write_text, dumps, ensure_within, new_id, now, sha256_text
+from .util import atomic_write_text, dumps, ensure_within, new_id, normalize_tool_calls, now, sha256_text
 
 logger = logging.getLogger("salfa.runtime")
 
@@ -567,7 +567,7 @@ class TaskSession:
             done = {"finish_reason": "stop", "usage": empty_usage(), "tool_calls": []}
         latency_ms = int((time.time() - started) * 1000)
         usage = done.get("usage") or empty_usage()
-        tool_calls = self._normalize_tool_calls(done.get("tool_calls") or [])
+        tool_calls = normalize_tool_calls(done.get("tool_calls") or [])
         content = "".join(text_parts)
         reasoning = "".join(reasoning_parts) or None
         meta = {
@@ -628,23 +628,6 @@ class TaskSession:
                     rt.emit(task_id, "message.completed", {"message": m})
             else:
                 await self._run_tool_batch(task, agent, tool_calls)
-
-    @staticmethod
-    def _normalize_tool_calls(raw: list[dict[str, Any]]) -> list[dict[str, str]]:
-        out: list[dict[str, str]] = []
-        seen: set[str] = set()
-        for tc in raw:
-            if not isinstance(tc, dict) or not tc.get("name"):
-                continue
-            tid = str(tc.get("id") or "")
-            if not tid or tid in seen:
-                tid = new_id("call", 4)
-            seen.add(tid)
-            args = tc.get("arguments")
-            if not isinstance(args, str):
-                args = dumps(args if args is not None else {})
-            out.append({"id": tid, "name": str(tc["name"]), "arguments": args})
-        return out
 
     # ------------------------------------------------------------------
     # tool batch: parallel read-only runs + serial barriers (writes, approvals, ask_user…)

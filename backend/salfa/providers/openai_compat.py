@@ -23,6 +23,7 @@ from .base import (
     empty_usage,
     extract_copilot_cost,
     normalize_openai_usage,
+    openai_headers,
 )
 
 
@@ -151,16 +152,10 @@ class OpenAICompatClient:
         base = (self.cfg.base_url or "").rstrip("/")
         return f"{base}/chat/completions"
 
-    def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
-        if self.cfg.api_key:
-            headers["Authorization"] = f"Bearer {self.cfg.api_key}"
-        headers.update(self.cfg.extra_headers or {})
-        return headers
-
     async def stream_chat(self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
         body = build_body(self.cfg, model, req)
-        capture_request(capture, url=self._url(), headers=self._headers(), body=body)
+        headers = openai_headers(self.cfg)
+        capture_request(capture, url=self._url(), headers=headers, body=body)
         timeout = httpx.Timeout(connect=20.0, read=float(self.cfg.timeout_s or 600), write=60.0, pool=20.0)
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -172,7 +167,7 @@ class OpenAICompatClient:
 
         try:
             async with httpx.AsyncClient(timeout=timeout, transport=self._transport, verify=httpx_verify()) as client:
-                async with client.stream("POST", self._url(), headers=self._headers(), json=body) as resp:
+                async with client.stream("POST", self._url(), headers=headers, json=body) as resp:
                     http_status = resp.status_code
                     if resp.status_code >= 400:
                         raw = (await resp.aread()).decode("utf-8", errors="replace")

@@ -27,6 +27,7 @@ from .base import (
     empty_usage,
     extract_copilot_cost,
     normalize_openai_usage,
+    openai_headers,
 )
 
 # Salfa effort -> Responses ``reasoning.effort``.
@@ -153,18 +154,11 @@ class ResponsesClient:
         base = (self.cfg.base_url or "").rstrip("/")
         return f"{base}/responses"
 
-    def _headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
-        if self.cfg.api_key:
-            headers["Authorization"] = f"Bearer {self.cfg.api_key}"
-        headers.update(self.cfg.extra_headers or {})
-        return headers
-
     async def stream_chat(
         self, model: dict[str, Any], req: ChatRequest, *, capture: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         body = build_body(self.cfg, model, req)
-        headers = self._headers()
+        headers = openai_headers(self.cfg)
         capture_request(capture, url=self._url(), headers=headers, body=body)
         timeout = httpx.Timeout(connect=20.0, read=float(self.cfg.timeout_s or 600), write=60.0, pool=20.0)
         text_parts: list[str] = []

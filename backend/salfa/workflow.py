@@ -39,7 +39,6 @@ MAX_GOAL = 400
 MAX_HISTORY = 300
 
 STEP_STATUSES = ("pending", "in_progress", "done", "skipped", "blocked")
-ORIGINS = ("planned", "added")
 _STATUS_ALIASES = {
     "active": "in_progress",
     "in-progress": "in_progress",

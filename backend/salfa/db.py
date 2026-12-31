@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_task ON messages(task_id, seq);
 CREATE INDEX IF NOT EXISTS idx_messages_active ON messages(task_id, active, seq);
+CREATE INDEX IF NOT EXISTS idx_tasks_updated ON tasks(updated_at DESC);
 CREATE TABLE IF NOT EXISTS attachments (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL,
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS approvals (
   created_at REAL NOT NULL,
   decided_at REAL
 );
+CREATE INDEX IF NOT EXISTS idx_approvals_task ON approvals(task_id, status);
 CREATE TABLE IF NOT EXISTS questions (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL,
@@ -113,6 +115,7 @@ CREATE TABLE IF NOT EXISTS questions (
   created_at REAL NOT NULL,
   answered_at REAL
 );
+CREATE INDEX IF NOT EXISTS idx_questions_task ON questions(task_id, status);
 CREATE TABLE IF NOT EXISTS usage_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id TEXT,
@@ -126,6 +129,8 @@ CREATE TABLE IF NOT EXISTS usage_log (
   latency_ms INTEGER,
   created_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_usage_task ON usage_log(task_id, created_at);
 CREATE TABLE IF NOT EXISTS accepted_hunks (
   task_id TEXT NOT NULL,
   path TEXT NOT NULL,
@@ -145,6 +150,7 @@ CREATE TABLE IF NOT EXISTS learnings (
   created_at REAL NOT NULL,
   resolved_at REAL
 );
+CREATE INDEX IF NOT EXISTS idx_learnings_status ON learnings(status, id DESC);
 CREATE TABLE IF NOT EXISTS memory_history (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   target TEXT NOT NULL,
@@ -446,16 +452,6 @@ class Database:
     def get_attachment(self, attachment_id: str) -> dict[str, Any] | None:
         row = self._one("SELECT * FROM attachments WHERE id = ?", (str(attachment_id),))
         return dict(row) if row else None
-
-    def list_attachments(self, task_id: str, *, message_seq: int | None = None) -> list[dict[str, Any]]:
-        if message_seq is None:
-            rows = self._query("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC, id ASC", (task_id,))
-        else:
-            rows = self._query(
-                "SELECT * FROM attachments WHERE task_id = ? AND message_seq = ? ORDER BY created_at ASC, id ASC",
-                (task_id, int(message_seq)),
-            )
-        return [dict(r) for r in rows]
 
     def bind_attachments(self, attachment_ids: list[str], message_seq: int) -> None:
         for aid in attachment_ids:

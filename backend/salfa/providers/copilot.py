@@ -65,8 +65,6 @@ COPILOT_PROFILES: dict[str, dict[str, str]] = {
         "X-GitHub-Api-Version": "2026-08-01",
     },
 }
-COPILOT_HEADERS: dict[str, str] = COPILOT_PROFILES["cli"]
-
 # gh_token -> (copilot_token, expires_at_epoch, base_url)
 _token_cache: dict[str, tuple[str, float, str]] = {}
 # gh_token -> user dict (login/name/avatar_url), to avoid hitting api.github.com on every status check

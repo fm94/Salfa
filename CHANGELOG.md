@@ -62,6 +62,11 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ### Changed
 
+- **Cleanup + performance sweep** — removed dead database/review helpers and unused
+  constants, deduplicated tool-call normalisation (`util.normalize_tool_calls`) and
+  OpenAI-compatible request headers (`providers.base.openai_headers`), and added SQLite
+  indexes for task ordering, usage statistics, pending approvals/questions and learnings so
+  large histories stay snappy.
 - **Settings cleanup** — About shows only the version card (four facts; removed the tagline
   and the *What makes it fast* block); Models & auxiliary dropped the
   *Why route auxiliary work separately?* card; Backend keeps only the Servers card — **Add

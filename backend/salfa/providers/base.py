@@ -75,6 +75,15 @@ class ProviderError(Exception):
         }
 
 
+def openai_headers(cfg: ProviderConfig, *, accept: str = "text/event-stream") -> dict[str, str]:
+    """JSON + bearer auth headers shared by OpenAI-compatible providers."""
+    headers = {"Content-Type": "application/json", "Accept": accept}
+    if cfg.api_key:
+        headers["Authorization"] = f"Bearer {cfg.api_key}"
+    headers.update(cfg.extra_headers or {})
+    return headers
+
+
 def resolve_reasoning_mode(provider_type: str, model_id: str, setting: str = "auto") -> str:
     """Map a model to a reasoning dialect: deepseek | openai | none."""
     if setting and setting != "auto":
