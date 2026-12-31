@@ -42,8 +42,8 @@ frontend/src/
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, **Enable subagents** checkbox (`new-task-subagents`, checked by default; disabled/off when `settings.subagents.enabled` is false), title (tasks only — quick chats never open a dialog)
 │   ├── DirBrowser.tsx    server-side folder picker backed by /api/fs/browse + /api/fs/recent; **New folder** button creates inline via /api/fs/mkdir (focus/select name, Enter create, Esc cancel, inline duplicate error) and enters the fresh folder; stale-response guard + dirty path input so an in-flight initial browse never clobbers a typed path
-│   ├── TerminalPane.tsx  collapsible bottom task terminal backed by xterm.js (`@xterm/xterm` + `FitAddon`; the library and its CSS are dynamically imported on first open, keeping xterm out of the initial task bundle): multi-tab bar (`terminal-tab`, `terminal-tab-close`, `terminal-new-tab`, `terminal-rail`/`terminal-open` with tab count), drag-resize handle (`terminal-resize`, height persisted in `localStorage 'salfa.terminal.height'`), hidden-but-alive pane (`terminal-pane`, one `terminal-session` per tab with `terminal-host`, xterm `.xterm-rows`; inactive tabs are `display:none` but keep their WebSocket/xterm alive), header (`terminal-clear`/`terminal-restart` for the active tab, `terminal-collapse`), raw keystrokes → `{type:"input", data}` over /api/tasks/{id}/terminal/ws (Tab completion, Ctrl+C, arrows and colours handled by the shell/readline), resize frames from FitAddon + ResizeObserver, panel/tabs kept alive while collapsed (`localStorage` `salfa.terminal.open`); closing a tab unmounts it and closes its shell, closing the last tab collapses the panel
-│   ├── ModelPicker.tsx   provider/model dropdown in the composer footer (popover opens upward; `POST /tasks/{tid}/model`)
+│   ├── TerminalPane.tsx  collapsible bottom task terminal backed by xterm.js (`@xterm/xterm` + `FitAddon`; the library and its CSS are dynamically imported on first open, keeping xterm out of the initial task bundle): multi-tab bar (`terminal-tab` with `terminal-tab-name` — double-click to rename inline via `terminal-tab-rename-input` (Enter/Esc/blur); right-click opens `terminal-tab-menu` with Rename/Close; `terminal-tab-close`, `terminal-new-tab`, `terminal-rail`/`terminal-open` with tab count), drag-resize handle (`terminal-resize`, height persisted in `localStorage 'salfa.terminal.height'`), hidden-but-alive pane (`terminal-pane`, one `terminal-session` per tab with `terminal-host`, xterm `.xterm-rows`; inactive tabs are `display:none` but keep their WebSocket/xterm alive), header (`terminal-clear`/`terminal-restart` for the active tab, `terminal-collapse`), raw keystrokes → `{type:"input", data}` over /api/tasks/{id}/terminal/ws (Tab completion, Ctrl+C, arrows and colours handled by the shell/readline), resize frames from FitAddon + ResizeObserver, panel/tabs kept alive while collapsed (`localStorage` `salfa.terminal.open`); closing a tab unmounts it and closes its shell, closing the last tab collapses the panel
+│   ├── ModelPicker.tsx   provider-model accordion in the composer footer (popover opens upward; providers start collapsed, one open at a time; `model-provider-toggle` / `model-provider-models`; `POST /tasks/{tid}/model`)
 │   ├── EffortPicker.tsx  reasoning-effort chip in the composer footer (default/Off/Low/High/Max) → PATCH /tasks/{tid} reasoning_effort (no epoch bump)
 │   ├── CodeView.tsx      CodeMirror 6: read-only or editable, VS Code-like highlight, Ctrl+F search panel, goto-line, Mod-s save
 │   ├── DiffView.tsx      unified diff renderer (line classes add/del/ctx/hunk) used by Changes, Files diff, Review, approvals
@@ -542,9 +542,10 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   `settings/StatsSection.tsx` renders the Statistics section; providers live in
   `settings/ProvidersSettings.tsx` (cards, modal editor, preset grid → prefill including
   preset `extra_headers` / `extra_body`, **Test**, **Discover models** with a filterable
-  picker and merge into the draft's `models` including each model's `api` route (shown as a
-  `responses` / `messages` badge when non-chat), Copilot connect panel with device-code
-  display, copy button, polling, status and disconnect). **Connect GitHub account** works on a
+  picker, **Select all** (`discover-select-all`) / **Deselect all** (`discover-deselect-all`)
+  buttons for the discovered list, and merge into the draft's `models` including each model's
+  `api` route (shown as a `responses` / `messages` badge when non-chat), Copilot connect
+  panel with device-code display, copy button, polling, status and disconnect). **Connect GitHub account** works on a
   new unsaved Copilot draft: `CopilotAuth` auto-saves the provider (`onEnsureSaved`), keeps
   polling across the draft becoming saved, updates its panel directly from a successful poll,
   then the parent auto-discovers the full model catalog and imports all models in one step
@@ -574,9 +575,12 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   `new-quick-chat`, `copy-user-message`, `file-context-menu`, `file-menu-rename`,
   `file-menu-duplicate`, `file-menu-copy-path`, `file-menu-copy-contents`, `file-menu-delete`,
   `rename-file-input`, `rename-file-confirm`, `confirm-delete-file`, `terminal-rail`,
-  `terminal-open`, `terminal-pane`, `terminal-resize`, `terminal-tab`, `terminal-tab-close`,
+  `terminal-open`, `terminal-pane`, `terminal-resize`, `terminal-tab`, `terminal-tab-name`,
+  `terminal-tab-rename-input`, `terminal-tab-menu`, `terminal-tab-menu-rename`,
+  `terminal-tab-menu-close`, `terminal-tab-close`,
   `terminal-new-tab`, `terminal-session`, `terminal-host`, `terminal-clear`,
-  `terminal-restart`, `terminal-collapse`, `task-agent-chip`, `desktop-titlebar`,
+  `terminal-restart`, `terminal-collapse`, `task-agent-chip`, `model-provider-toggle`,
+  `model-provider-models`, `discover-select-all`, `discover-deselect-all`, `desktop-titlebar`,
   `window-minimize`, `window-maximize`, `window-close`.
 - Attachment test ids: `composer-attach`,
   `composer-attach-menu`, `composer-insert-image`, `composer-insert-file`,

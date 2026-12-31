@@ -86,7 +86,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 59 specs, ~2.5 min (serial, 1 worker)
+npx playwright test                  # 60 specs, ~2.5 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -387,9 +387,12 @@ in [docs/RELEASING.md](../RELEASING.md). The implementation facts:
   - **Whole-app updater** (`desktop/updater.js` + IPC `update:install` in `main.js`,
     preload bridge `installUpdate` / `onUpdateProgress`): validates GitHub-only HTTPS URLs and
     one installer per platform, streams download progress to the renderer, verifies
-    `SHA256SUMS.txt` or the asset digest, stages the swap and spawns a detached platform
-    helper that waits for Electron to exit, installs and relaunches (PowerShell NSIS `/S
-    --updated` on Windows, atomic AppImage replace on Linux, dmg mount + bundle swap on macOS).
+    `SHA256SUMS.txt` or the asset digest, stages the swap and launches the platform installer:
+    on Windows the NSIS installer is spawned directly with `--updated /S --force-run` (it
+    waits for Electron, installs silently and starts the new version itself — no PowerShell
+    script); Linux/macOS use a detached `/bin/sh` helper that waits for Electron to exit and
+    atomically replaces the AppImage / .app bundle. Download progress is throttled to ~1%
+    steps and truncated downloads are rejected.
     `desktop/updater.test.cjs` covers pure helpers; smoke test asserts the preload bridge.
   - `package.json` + `build/` icons drive electron-builder: Windows NSIS
     (`Salfa-Setup-<v>.exe`, Start menu + desktop shortcut, per-user), macOS arm64 dmg

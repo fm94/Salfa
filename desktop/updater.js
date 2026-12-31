@@ -17,6 +17,17 @@ const { spawn, spawnSync } = require('node:child_process');
 const MAX_ASSET_BYTES = 600 * 1024 * 1024;
 const MAX_SUMS_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 5;
+// electron-builder NSIS flags: silent, mark as an update (skip pages / allow app exit) and
+// launch the freshly installed app when the installer finishes.
+const WINDOWS_INSTALLER_ARGS = ['--updated', '/S', '--force-run'];
+
+function logLine(logPath, message) {
+  if (!logPath) return;
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${message}\n`, 'utf8');
+  } catch { /* logging must never break the update */ }
+}
 
 function isAllowedUrl(raw) {
   let url;
@@ -119,6 +130,8 @@ async function downloadAsset(url, dest, { onProgress } = {}) {
   }
   const hash = crypto.createHash('sha256');
   let received = 0;
+  let lastPercent = -1;
+  let lastSentAt = 0;
   const out = fs.createWriteStream(dest, { mode: 0o600 });
   const finished = new Promise((resolve, reject) => {
     out.on('finish', resolve);
@@ -135,7 +148,17 @@ async function downloadAsset(url, dest, { onProgress } = {}) {
           out.once('error', reject);
         });
       }
-      if (onProgress) onProgress(received, declared);
+      if (onProgress) {
+        // Throttle to ~1% steps / 120 ms: flooding IPC with one event per chunk made the
+        // progress bar lag behind and freeze around 60% right before the window closed.
+        const percent = declared > 0 ? Math.max(0, Math.min(99, Math.floor((received / declared) * 100))) : 0;
+        const now = Date.now();
+        if (percent !== lastPercent || now - lastSentAt >= 120) {
+          lastPercent = percent;
+          lastSentAt = now;
+          onProgress(received, declared);
+        }
+      }
     }
     out.end();
     await finished;
@@ -144,6 +167,11 @@ async function downloadAsset(url, dest, { onProgress } = {}) {
     await fs.promises.rm(dest, { force: true }).catch(() => {});
     throw err;
   }
+  if (declared > 0 && received !== declared) {
+    await fs.promises.rm(dest, { force: true }).catch(() => {});
+    throw new Error(`Update download was incomplete (${received} of ${declared} bytes).`);
+  }
+  if (onProgress) onProgress(received, declared || received);
   return { size: received, sha256: hash.digest('hex') };
 }
 
@@ -151,9 +179,6 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
-function psQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
 
 function writeHelper(dir, name, content, mode) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -165,40 +190,24 @@ function writeHelper(dir, name, content, mode) {
   return file;
 }
 
-function stageWindows(info, workDir, dest, opts) {
+function stageWindows(info, workDir, dest, opts = {}) {
   const logDir = opts.logDir || path.join(opts.userData || os.tmpdir(), 'logs');
   fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
-  const stamp = Date.now();
-  const logPath = path.join(logDir, 'update.log');
-  const helperPath = path.join(logDir, `update-${stamp}.ps1`);
-  const appExe = opts.execPath;
-  if (!appExe) throw new Error('Cannot determine the installed Salfa executable.');
-  const script = [
-    "$ErrorActionPreference = 'Continue'",
-    `$log = ${psQuote(logPath)}`,
-    `$pidToWait = ${Number(opts.pid || process.pid)}`,
-    'while (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 250 }',
-    'Start-Sleep -Milliseconds 900',
-    'try {',
-    `  $p = Start-Process -FilePath ${psQuote(dest)} -ArgumentList '/S','--updated' -Wait -PassThru -ErrorAction Stop`,
-    '  "installer exit: $($p.ExitCode)" | Out-File -FilePath $log -Append -Encoding utf8',
-    '} catch {',
-    '  "installer error: $_" | Out-File -FilePath $log -Append -Encoding utf8',
-    `  try { Start-Process -FilePath ${psQuote(appExe)} | Out-Null } catch {}`,
-    '  exit 1',
-    '}',
-    'Start-Sleep -Milliseconds 500',
-    'try {',
-    `  Start-Process -FilePath ${psQuote(appExe)} | Out-Null`,
-    '} catch {',
-    '  "launch error: $_" | Out-File -FilePath $log -Append -Encoding utf8',
-    '}',
-    `try { Remove-Item -Recurse -Force ${psQuote(workDir)} -ErrorAction SilentlyContinue } catch {}`,
-    '',
-  ].join('\r\n');
-  // Windows PowerShell 5.1 treats BOM-less files as ANSI; the BOM keeps non-ASCII paths intact.
-  writeHelper(logDir, path.basename(helperPath), `\ufeff${script}`);
-  return { kind: 'windows', helperPath, dest, logPath };
+  const logPath = opts.logPath || path.join(logDir, 'update.log');
+  if (!fs.existsSync(dest)) throw new Error('Downloaded Windows installer is missing.');
+  if (opts.execPath) {
+    try {
+      fs.accessSync(path.dirname(opts.execPath), fs.constants.W_OK);
+    } catch {
+      throw new Error(`No write permission to update ${opts.execPath}. Re-run Salfa as administrator or reinstall it for the current user.`);
+    }
+  }
+  // Modern approach (same as electron-updater): spawn the NSIS installer directly and let
+  // it wait for / take over the running app (`--updated`), install silently (`/S`) and start
+  // the new version when done (`--force-run`). No PowerShell helper script is involved, so
+  // execution-policy / AV script blocking cannot break the update.
+  logLine(logPath, `Windows installer staged: ${dest} (${fs.statSync(dest).size} bytes)`);
+  return { kind: 'windows', installerPath: dest, workDir, logPath };
 }
 
 function stageLinux(info, workDir, dest, opts) {
@@ -302,7 +311,9 @@ async function prepareUpdate(info, opts = {}) {
   const workDir = await fs.promises.mkdtemp(path.join(tmpRoot, 'salfa-update-'));
   const dest = path.join(workDir, path.basename(asset));
   const send = typeof opts.send === 'function' ? opts.send : () => {};
+  const logPath = opts.logPath || (opts.logDir ? path.join(opts.logDir, 'update.log') : '');
   try {
+    logLine(logPath, `downloading ${asset} (${info.version || 'unknown version'}) from ${assetUrl}`);
     send({ phase: 'downloading', percent: 0 });
     const result = await downloadAsset(assetUrl, dest, {
       onProgress: (received, total) => {
@@ -310,6 +321,7 @@ async function prepareUpdate(info, opts = {}) {
         send({ phase: 'downloading', percent, received, total });
       },
     });
+    logLine(logPath, `downloaded ${result.size} bytes`);
     send({ phase: 'verifying', percent: 100 });
     let wanted = '';
     if (info.sha256_url) {
@@ -320,31 +332,47 @@ async function prepareUpdate(info, opts = {}) {
     if (!wanted) throw new Error('SHA256SUMS.txt does not list this installer.');
     const actual = await sha256File(dest);
     if (actual !== wanted) throw new Error('The downloaded update failed checksum verification.');
+    logLine(logPath, `checksum verified (${actual})`);
     send({ phase: 'installing', percent: 100 });
-    if (platform === 'win32') return stageWindows(info, workDir, dest, opts);
+    if (platform === 'win32') return stageWindows(info, workDir, dest, { ...opts, logPath });
     if (platform === 'linux') return stageLinux(info, workDir, dest, opts);
     if (platform === 'darwin') return stageMac(info, workDir, dest, opts);
     throw new Error('Unsupported platform for desktop updates.');
   } catch (err) {
+    logLine(logPath, `update failed: ${err && err.message ? err.message : String(err)}`);
     await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
     throw err;
   }
 }
 
 function launchHelper(plan) {
-  if (!plan || !plan.helperPath) throw new Error('No update helper was prepared.');
+  if (!plan) return Promise.reject(new Error('No update helper was prepared.'));
   let child;
   if (plan.kind === 'windows') {
-    child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', plan.helperPath],
-      { detached: true, stdio: 'ignore', windowsHide: true },
-    );
+    if (!plan.installerPath) return Promise.reject(new Error('No Windows installer was prepared.'));
+    logLine(plan.logPath, `starting Windows installer ${plan.installerPath} ${WINDOWS_INSTALLER_ARGS.join(' ')}`);
+    child = spawn(plan.installerPath, WINDOWS_INSTALLER_ARGS, { detached: true, stdio: 'ignore', windowsHide: true });
   } else {
+    if (!plan.helperPath) return Promise.reject(new Error('No update helper was prepared.'));
+    logLine(plan.logPath, `starting helper ${plan.helperPath}`);
     child = spawn('/bin/sh', [plan.helperPath], { detached: true, stdio: 'ignore' });
   }
-  child.on('error', () => {});
-  child.unref();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      try { child.unref(); } catch { /* best effort */ }
+      resolve(child.pid);
+    });
+    child.once('error', (err) => {
+      logLine(plan.logPath, `could not start update process: ${err.message}`);
+      if (!settled) {
+        settled = true;
+        reject(new Error(`Could not start the update installer: ${err.message}`));
+      }
+    });
+  });
 }
 
 module.exports = {
@@ -355,6 +383,8 @@ module.exports = {
   sha256File,
   prepareUpdate,
   launchHelper,
+  windowsInstallerArgs: () => WINDOWS_INSTALLER_ARGS.slice(),
   _stageLinux: stageLinux,
   _stageWindows: stageWindows,
+  _logLine: logLine,
 };

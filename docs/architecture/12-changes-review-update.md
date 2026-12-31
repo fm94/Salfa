@@ -269,14 +269,18 @@ Installed Electron shell (`SALFA_DESKTOP_PACKAGED=1`) updates itself, not just i
 2. `updater.prepareUpdate()` accepts only `https` URLs on `github.com`,
    `api.github.com` or `*.githubusercontent.com`, and only an installer name matching the
    running platform (`Salfa-Setup-*.exe` / `Salfa-*.AppImage` / `Salfa-*.dmg`). It downloads
-   to a temp dir (600 MB cap), sends `{phase:"downloading", percent, received, total}` to the
-   renderer, fetches `SHA256SUMS.txt` (or the GitHub asset digest), and verifies SHA-256
-   before staging.
+   to a temp dir (600 MB cap), throttles progress events to ~1% steps (so the bar stays in
+   sync instead of lagging behind the close), rejects truncated downloads (`received !=
+   Content-Length`), fetches `SHA256SUMS.txt` (or the GitHub asset digest), and verifies
+   SHA-256 before staging. Phases are appended to `<userData>/logs/update.log`.
 3. Platform staging:
-   - **Windows** — copies a UTF-8-BOM PowerShell helper to `<userData>/logs/update-*.ps1`;
-     it waits for the Electron PID to exit, runs `Salfa-Setup-<v>.exe /S --updated` with
-     `Start-Process -Wait`, logs to `<userData>/logs/update.log`, then launches the installed
-     `Salfa.exe` (same path) again.
+   - **Windows** — spawns the downloaded `Salfa-Setup-<v>.exe` directly (detached) with
+     `--updated /S --force-run` (the same contract as electron-updater): the NSIS installer
+     waits for / takes over the running Salfa.exe, installs silently without a PowerShell
+     helper, and starts the new version itself when finished. The main process awaits the
+     `spawn` event before scheduling `app.quit()` 450 ms later, so a spawn failure keeps the
+     window open and shows the error. Stale `%TEMP%\salfa-update-*` dirs older than 10 min are
+     removed on the next launch.
    - **Linux AppImage** — copies the new AppImage beside the current `$APPIMAGE`
      (`.<name>.update-<pid>`, 0755), spawns a detached `/bin/sh` helper that waits for the
      PID to exit, atomically `mv -f`s it over the original AppImage and relaunches it.
@@ -285,9 +289,10 @@ Installed Electron shell (`SALFA_DESKTOP_PACKAGED=1`) updates itself, not just i
      bundle into place (restoring the old one on failure), clears the quarantine flag and
      runs `open -n`. The old app directory must be writable.
 4. `main.js` sets `SALFA_DESKTOP_PACKAGED=1` (packaged) or `0` (dev `npm start`) for the
-   backend; then schedules `app.quit()` 450 ms after returning `{ok:true}`. The helper
-   outlives the old process and relaunches the new version. Errors are returned inline and
-   shown in the progress row; the app never quits on a failed download/checksum.
+   backend; then schedules `app.quit()` 450 ms after the installer was spawned. The POSIX
+   helper (or the Windows NSIS installer with `--force-run`) outlives the old process and
+   relaunches the new version. Errors before launch are returned inline and shown in the
+   progress row; the app never quits on a failed download/checksum/spawn.
 5. The Update page renders one progress bar driven by `update:progress` events
    (`downloading` percentage, `verifying`, `installing`) and no step log, confirmation window
    or settings card. `desktop/updater.test.cjs` unit-tests URL/asset allowlists, checksum

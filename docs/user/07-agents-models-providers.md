@@ -66,7 +66,8 @@ sometimes more expensive upstream, and costs follow that upstream's rates.
 - **Discover models** — asks the provider for its model list (for providers without a
   `/models` endpoint, or when a key is missing, you get a clear error), enriches entries with
   context window, max output, capability flags and a detected **reasoning mode**, and lets
-  you pick which ones to add to the provider with checkboxes (search/filter box included).
+  you pick which ones to add to the provider with checkboxes (search/filter box included,
+  plus **Select all** / **Deselect all** buttons for the discovered list).
   Works on an unsaved provider draft too — pick models before saving.
 - **Fetch models / Add model manually** — add a model id by hand (and edit context window,
   max output, reasoning mode, pricing fields per model in the provider editor).
@@ -138,11 +139,12 @@ Settings → **Models & auxiliary**:
 
 ## Models available per task
 
-The **model picker** in the task header lists every enabled provider and its models (with
-context window and capability hints) plus a reasoning-effort selector. Choosing a different
-model for a task switches provider/model for the next request and rebuilds the prompt epoch
-(the system prompt is re-sent, so caches warm up again). “Inherit” reverts to the agent's
-default.
+The **model picker** in the composer footer lists every enabled provider, but providers start
+**collapsed**: click a provider row to show its models (opening one collapses the others,
+clicking the open provider again collapses it; the current provider shows its model name and
+model count on the row). Choosing a different model for a task switches provider/model for
+the next request and rebuilds the prompt epoch (the system prompt is re-sent, so caches warm
+up again). “Inherit” reverts to the agent's default.
 
 ## Quick reference: adding a provider
 
@@ -150,7 +152,8 @@ default.
 2. Click a preset card (or Custom). Set name/type/base URL.
 3. Paste the API key (or, for Copilot: click **Connect GitHub account** — it saves the
    provider, signs in and imports the available models for you).
-4. **Discover models** → tick the models you want → add → **Save** (not needed for Copilot's
+4. **Discover models** → tick the models you want (or use **Select all** / **Deselect all**) →
+   add → **Save** (not needed for Copilot's
    automatic first import; *Discover models* remains available to refresh later).
 5. Settings → Models & auxiliary → set **Default model** (or an agent's model).
 6. Optional: **Test**.

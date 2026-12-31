@@ -111,7 +111,9 @@ The composer below the chat holds the message tools: the paperclip attachment bu
 **Queue / Steer** toggle on the left; the **model picker** and **effort chip** on the right,
 just before Stop / Send.
 
-- **Model picker** — switch provider/model for *this task*. A new model starts a fresh
+- **Model picker** — switch provider/model for *this task*. Providers start collapsed in the
+  picker: click a provider to expand its models, click another to switch (only one provider is
+  open at a time), and click the open one again to collapse it. A new model starts a fresh
   prompt epoch (the next request re-sends the system prompt; caches warm up again). You can
   also set “inherit from agent”.
 - **Effort chip** (`effort: default | Off | Low | High | Max`) — change the **reasoning
@@ -180,6 +182,9 @@ interactive programs — the same as a native terminal.
 - **Tabs** — open as many shells as you need with **+**; each tab has its own independent
   session, scrollback and cursor. Click a tab to switch (both sessions keep running), and close
   a tab with its **✕** (closing the last tab collapses the panel).
+- **Rename a tab** — double-click its title and type a name (Enter saves, Esc cancels), or
+  right-click the tab and choose **Rename**. Empty names fall back to `Terminal N`; custom
+  names survive collapsing/reopening the panel. The right-click menu also offers **Close**.
 - **Collapsible** — the chevron hides the panel back to the bottom bar while every shell stays
   alive; reopening restores the tabs, scrollback and cursor.
 - **Clear** and **Restart** act on the active tab; Restart starts a fresh shell in the same

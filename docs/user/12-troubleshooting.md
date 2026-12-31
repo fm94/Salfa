@@ -353,10 +353,14 @@ database, config, frontend build, token and reports readable answers.
   the environment (network, node version) and retry. The repository is fast-forwarded before
   install, so a failed build leaves the checkout updated but the UI possibly stale — re-run
   the build manually.
-- **Desktop update stuck?** — desktop updates run in the Electron shell, not the backend:
-  download + verify happen in the app, the window then quits, the helper installs the new
-  installer and relaunches. See `<userData>/logs/update.log`; if the app is from 0.8.0 or
-  older, install the current release once manually.
+- **Desktop update stuck / closes but stays on the old version?** — desktop updates run in the
+  Electron shell, not the backend: download + verify happen in the app, then the shell quits
+  and the installer takes over. On Windows the NSIS installer is spawned directly with
+  `--updated /S --force-run` (no PowerShell script), installs silently and relaunches Salfa.
+  Check `<userData>/logs/update.log` (Windows: `%APPDATA%\Salfa\logs\update.log`); it records
+  the download size, checksum, installer launch and any pre-launch error. Updates fixed in a
+  newer release only take effect after installing that release once manually — apps from
+  0.8.0/0.9.0/0.10.0 carry the old updater.
 - **Server didn't come back after restart** — the restarted process logs to the same terminal
   if you started Salfa from one; check `<home>/logs/`. Start manually with `salfa serve`; a
   running task that was interrupted shows **Resume**.

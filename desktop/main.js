@@ -269,12 +269,31 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function cleanupOldUpdateDirs() {
+  // Remove stale `salfa-update-*` temp dirs left by earlier desktop update attempts (once
+  // they are a few minutes old, so an install that is still finishing is never disturbed).
+  try {
+    const tmp = app.getPath('temp');
+    const cutoff = Date.now() - 10 * 60_000;
+    for (const name of fs.readdirSync(tmp)) {
+      if (!name.startsWith('salfa-update-')) continue;
+      const dir = path.join(tmp, name);
+      try {
+        const st = fs.statSync(dir);
+        if (st.mtimeMs < cutoff) fs.rmSync(dir, { recursive: true, force: true });
+      } catch { /* in use or already gone */ }
+    }
+  } catch { /* temp unavailable */ }
+}
+
 function registerUpdateIpc() {
   ipcMain.handle('update:install', async (event, info) => {
     if (!isAppUrl(event.sender.getURL())) return { ok: false, error: 'Unexpected page origin.' };
     if (updateInProgress) return { ok: false, error: 'An update is already in progress.' };
     updateInProgress = true;
+    const logPath = path.join(logsDir(), 'update.log');
     try {
+      updater._logLine(logPath, `update requested for ${info?.version || '?'} (${info?.asset || '?'}) from app ${app.getVersion()}`);
       const plan = await updater.prepareUpdate(info || {}, {
         platform: process.platform,
         execPath: process.execPath,
@@ -282,20 +301,24 @@ function registerUpdateIpc() {
         tmpRoot: app.getPath('temp'),
         userData: app.getPath('userData'),
         logDir: logsDir(),
+        logPath,
         pid: process.pid,
         send: (progress) => {
           if (!event.sender.isDestroyed()) event.sender.send('update:progress', progress);
         },
       });
-      updater.launchHelper(plan);
+      await updater.launchHelper(plan);
+      updater._logLine(logPath, 'update process started; closing Salfa');
       setTimeout(() => {
         quitting = true;
         app.quit();
       }, 450);
       return { ok: true };
     } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      updater._logLine(logPath, `update failed before launch: ${msg}`);
       updateInProgress = false;
-      return { ok: false, error: err && err.message ? err.message : String(err) };
+      return { ok: false, error: msg };
     }
   });
 }
@@ -340,6 +363,7 @@ if (!gotLock) {
     }
   });
   app.whenReady().then(async () => {
+    cleanupOldUpdateDirs();
     registerWindowIpc();
     registerUpdateIpc();
     // The UI only needs clipboard writes; deny camera, mic, geolocation, notifications, etc.

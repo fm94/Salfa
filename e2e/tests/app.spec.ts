@@ -153,9 +153,34 @@ test('task terminal: bottom tabbed collapsible shell opens in the task directory
   await expect(host.locator('.xterm-rows')).toContainText('RESTARTED_OK');
   await expect(host.locator('.xterm-rows')).not.toContainText('TAB_TWO_OK');
 
+  // rename a tab by double-clicking its title, and another via the right-click menu
+  await page.getByTestId('terminal-tab').nth(0).getByTestId('terminal-tab-name').dblclick();
+  const renameInput = page.getByTestId('terminal-tab-rename-input');
+  await expect(renameInput).toBeVisible();
+  await expect(renameInput).toHaveValue('Terminal 1');
+  await renameInput.fill('Build');
+  await renameInput.press('Enter');
+  await expect(page.getByTestId('terminal-tab').nth(0).getByTestId('terminal-tab-name')).toHaveText('Build');
+
+  await page.getByTestId('terminal-tab').nth(1).getByTestId('terminal-tab-name').click({ button: 'right' });
+  await expect(page.getByTestId('terminal-tab-menu')).toBeVisible();
+  await page.getByTestId('terminal-tab-menu-rename').click();
+  await expect(renameInput).toBeVisible();
+  await renameInput.fill('Logs');
+  await renameInput.press('Enter');
+  await expect(page.getByTestId('terminal-tab').nth(1).getByTestId('terminal-tab-name')).toHaveText('Logs');
+
+  // custom names survive collapsing and reopening the panel
+  await page.getByTestId('terminal-collapse').click();
+  await expect(page.getByTestId('terminal-pane')).toBeHidden();
+  await page.getByTestId('terminal-open').click();
+  await expect(page.getByTestId('terminal-tab').nth(0).getByTestId('terminal-tab-name')).toHaveText('Build');
+  await expect(page.getByTestId('terminal-tab').nth(1).getByTestId('terminal-tab-name')).toHaveText('Logs');
+
   // closing a tab removes only that shell; closing the last tab collapses the panel
   await page.getByTestId('terminal-tab').nth(1).locator('[data-testid="terminal-tab-close"]').click();
   await expect(page.getByTestId('terminal-tab')).toHaveCount(1);
+  await expect(page.getByTestId('terminal-tab').nth(0).getByTestId('terminal-tab-name')).toHaveText('Build');
   await expect(host.locator('.xterm-rows')).toContainText('RESTARTED_OK');
   await page.getByTestId('terminal-tab').nth(0).locator('[data-testid="terminal-tab-close"]').click();
   await expect(page.getByTestId('terminal-pane')).toBeHidden();
@@ -515,6 +540,19 @@ test('Ctrl+Shift+P quick-opens a file by name', async ({ page }) => {
 
 test('provider editor discovers models and adds the selected one', async ({ page }) => {
   await boot(page);
+  await page.route('**/api/providers/discover', async (route) => {
+    await route.fulfill({
+      json: {
+        models: [
+          { id: 'mock', context_window: 128000, max_tokens: 8000, reasoning: 'none' },
+          { id: 'mock-mini', context_window: 64000, max_tokens: 4000, reasoning: 'none' },
+          { id: 'mock-pro', context_window: 256000, max_tokens: 16000, reasoning: 'openai' },
+        ],
+        count: 3,
+        provider: '',
+      },
+    });
+  });
   await page.locator('.navitem', { hasText: 'Settings' }).click();
   await page.getByTestId('settings-nav-providers').click();
   await page.getByTestId('add-provider').click();
@@ -522,14 +560,68 @@ test('provider editor discovers models and adds the selected one', async ({ page
   await page.getByTestId('provider-type').selectOption('mock');
   await page.getByTestId('provider-name').fill('E2E Discovered');
   await page.getByTestId('discover-models').click();
-  await expect(page.getByTestId('discover-check')).toHaveCount(1);
-  await expect(page.locator('.discover-row')).toContainText('mock');
+  await expect(page.getByTestId('discover-check')).toHaveCount(3);
+  await expect(page.locator('.discover-row').first()).toContainText('mock');
+  await expect(page.getByTestId('discover-add')).toContainText('Add selected (3)');
+  // select / deselect all controls
+  await expect(page.getByTestId('discover-select-all')).toBeDisabled();
+  await expect(page.getByTestId('discover-deselect-all')).toBeEnabled();
+  await page.getByTestId('discover-deselect-all').click();
+  await expect(page.getByTestId('discover-add')).toBeDisabled();
+  await expect(page.getByTestId('discover-select-all')).toBeEnabled();
+  await page.getByTestId('discover-select-all').click();
+  await expect(page.getByTestId('discover-add')).toContainText('Add selected (3)');
+  await page.getByTestId('discover-deselect-all').click();
+  await page.getByTestId('discover-check').first().check();
   await expect(page.getByTestId('discover-add')).toContainText('Add selected (1)');
   await page.getByTestId('discover-add').click();
   await expect(page.getByTestId('model-id-input')).toHaveValue('mock');
   await page.getByTestId('save-provider').click();
   await expect(page.locator('.toast', { hasText: 'Provider saved' })).toBeVisible();
   await expect(page.locator('[data-testid="provider-row"][data-provider="my-provider"]')).toContainText('E2E Discovered');
+});
+
+test('composer model picker collapses providers and expands only one at a time', async ({ page }) => {
+  await boot(page);
+  const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
+  const headers = { 'x-salfa-token': token };
+  const settingsRes = await page.request.get('/api/settings', { headers });
+  const settings = await settingsRes.json();
+  const baseProvider = settings.providers.mock || Object.values(settings.providers)[0];
+  const providers = {
+    ...settings.providers,
+    'e2e-alt': {
+      ...baseProvider,
+      name: 'E2E Alt Provider',
+      models: [{ id: 'alt-model', context_window: 128000, max_tokens: 8000, reasoning: 'none' }],
+      enabled: true,
+    },
+  };
+  const patch = await page.request.patch('/api/settings', { headers, data: { providers } });
+  expect(patch.ok()).toBe(true);
+  await boot(page);
+  await createTask(page, 'E2E model picker');
+  await page.getByTestId('model-picker').click();
+  const toggles = page.getByTestId('model-provider-toggle');
+  await expect(toggles.nth(0)).toBeVisible();
+  expect(await toggles.count()).toBeGreaterThanOrEqual(2);
+  // every provider starts collapsed
+  await expect(page.getByTestId('model-provider-models')).toHaveCount(0);
+  const mockToggle = page.locator('[data-testid="model-provider-toggle"][data-provider="mock"]');
+  const altToggle = page.locator('[data-testid="model-provider-toggle"][data-provider="e2e-alt"]');
+  await mockToggle.click();
+  await expect(mockToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('model-provider-models')).toHaveCount(1);
+  // opening another provider collapses the previous one
+  await altToggle.click();
+  await expect(altToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(mockToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('model-provider-models')).toHaveCount(1);
+  await expect(page.getByTestId('model-provider-models')).toContainText('alt-model');
+  // clicking the open provider again collapses all providers
+  await altToggle.click();
+  await expect(altToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('model-provider-models')).toHaveCount(0);
 });
 
 test('settings update section reports the checkout status', async ({ page }) => {

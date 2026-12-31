@@ -67,7 +67,7 @@ test('linux helper swaps the AppImage after the app exits and relaunches it', as
       pid: sleeper.pid,
       logDir: path.join(dir, 'logs'),
     });
-    updater.launchHelper(plan);
+    await updater.launchHelper(plan);
     await exited;
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline && !fs.existsSync(marker)) await new Promise((r) => setTimeout(r, 100));
@@ -79,22 +79,33 @@ test('linux helper swaps the AppImage after the app exits and relaunches it', as
   }
 });
 
-test('windows helper runs the installer silently, waits, then relaunches the app', () => {
+test('windows update spawns the NSIS installer directly with silent/updated/force-run', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'salfa-updater-win-'));
   try {
-    const setup = path.join(dir, "Salfa's Setup.exe");
-    fs.writeFileSync(setup, 'setup');
-    const plan = updater._stageWindows({}, dir, setup, {
-      execPath: 'C:\\Users\\O\'Brien\\AppData\\Local\\Programs\\Salfa\\Salfa.exe',
-      pid: 12345,
-      logDir: path.join(dir, 'logs'),
-    });
-    const script = fs.readFileSync(plan.helperPath, 'utf8');
-    assert.equal(script.charCodeAt(0), 0xfeff);
-    assert.match(script, /Start-Process -FilePath '[^']*Salfa''s Setup\.exe' -ArgumentList '\/S','--updated' -Wait -PassThru/);
-    assert.match(script, /Start-Process -FilePath 'C:\\Users\\O''Brien\\[^']*Salfa\.exe'/);
-    assert.match(script, /Start-Sleep -Milliseconds 900/);
-    assert.match(script, /\$pidToWait = 12345/);
+    const marker = path.join(dir, 'args.txt');
+    const fakeInstaller = path.join(dir, 'Salfa-Setup-0.10.0.sh');
+    fs.writeFileSync(fakeInstaller, `#!/bin/sh\nprintf '%s\\n' "$@" > '${marker}'\n`);
+    fs.chmodSync(fakeInstaller, 0o755);
+    const plan = updater._stageWindows({}, dir, fakeInstaller, { logDir: path.join(dir, 'logs') });
+    assert.equal(plan.kind, 'windows');
+    assert.equal(plan.installerPath, fakeInstaller);
+    assert.deepEqual(updater.windowsInstallerArgs(), ['--updated', '/S', '--force-run']);
+    assert.match(fs.readFileSync(plan.logPath, 'utf8'), /Windows installer staged/);
+    await updater.launchHelper(plan);
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && !fs.existsSync(marker)) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(fs.readFileSync(marker, 'utf8').trim().split('\n').join(' '), '--updated /S --force-run');
+    assert.doesNotMatch(fs.readFileSync(plan.logPath, 'utf8'), /PowerShell|\.ps1/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stageWindows refuses a missing installer; launchHelper rejects missing helper', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'salfa-updater-win-missing-'));
+  try {
+    assert.throws(() => updater._stageWindows({}, dir, path.join(dir, 'missing.exe'), { logDir: path.join(dir, 'logs') }), /missing/);
+    await assert.rejects(() => updater.launchHelper({ kind: 'windows' }), /No Windows installer/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

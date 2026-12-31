@@ -72,10 +72,11 @@ desktop installers — neither is attached to the GitHub Release. PyPI is not us
   [12-changes-review-update.md](architecture/12-changes-review-update.md)): the shell checks
   `releases/latest` via the backend (`mode: "desktop"`, `desktop_asset_for_platform()` in
   `update.py`), downloads the single installer for its platform over HTTPS from GitHub only,
-  verifies `SHA256SUMS.txt` (or the asset digest), stages it and spawns a detached helper that
-  waits for the app to exit, installs and relaunches:
-  - Windows: PowerShell helper runs `Salfa-Setup-<v>.exe /S --updated`, then launches the
-    installed `Salfa.exe`.
+  verifies `SHA256SUMS.txt` (or the asset digest), stages it and launches the installer,
+  which waits for the app to exit, installs and relaunches:
+  - Windows: spawns `Salfa-Setup-<v>.exe` directly with `--updated /S --force-run`; the NSIS
+    installer waits for the old app, installs silently and launches the new version itself
+    (no PowerShell helper).
   - Linux: helper atomically replaces the `$APPIMAGE` file and relaunches it.
   - macOS: helper mounts the `.dmg` with `hdiutil`, stages `Salfa.app` with `ditto`, swaps
     the bundle and `open -n`s it, restoring the old bundle on failure.

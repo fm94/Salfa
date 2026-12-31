@@ -174,6 +174,7 @@ def test_desktop_shell_is_frameless_and_ships_updater():
     assert "setWindowButtonVisibility(false)" in main
     assert "update:install" in main and "update:install" in preload
     assert "onUpdateProgress" in preload and "prepareUpdate" in updater
+    assert "--force-run" in updater and "Start-Process" not in updater and ".ps1" not in updater
     # One download per platform: installer, AppImage, dmg (no deb/zip/standalone CLI assets).
     build = package["build"]
     assert [t["target"] for t in build["win"]["target"]] == ["nsis"]

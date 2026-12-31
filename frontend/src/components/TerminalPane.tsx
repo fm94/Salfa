@@ -18,9 +18,13 @@ const MIN_HEIGHT = 140;
 
 type TermStatus = 'idle' | 'connecting' | 'ready' | 'closed' | 'error';
 
-interface TerminalTab { id: string; label: string; nonce: number }
+interface TerminalTab { id: string; number: number; name: string; nonce: number }
 interface TabMeta { status: TermStatus; cwd: string; shell: string }
 export interface TerminalSessionHandle { clear(): void; focus(): void; fit(): void }
+
+function tabLabel(tab: TerminalTab): string {
+  return tab.name || `Terminal ${tab.number}`;
+}
 
 function readOpenPreference(): boolean {
   try {
@@ -314,14 +318,69 @@ const TerminalSession = forwardRef<TerminalSessionHandle, SessionProps>(function
 
 export function TerminalPane({ task }: { task: Task }) {
   const [open, setOpen] = useState(readOpenPreference);
-  const [tabs, setTabs] = useState<TerminalTab[]>(() => (open ? [{ id: 'term-1', label: 'Terminal 1', nonce: 0 }] : []));
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => (open ? [{ id: 'term-1', number: 1, name: '', nonce: 0 }] : []));
   const [activeId, setActiveId] = useState<string>(() => (open ? 'term-1' : ''));
   const nextNumRef = useRef(open ? 2 : 1);
   const [meta, setMeta] = useState<Record<string, TabMeta>>({});
   const [height, setHeight] = useState(readHeightPreference);
   const sessionRefs = useRef<Record<string, TerminalSessionHandle | null>>({});
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const skipBlurRef = useRef(false);
+
+  useEffect(() => {
+    if (!editingId) return;
+    const input = renameInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [editingId]);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const close = () => setTabMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTabMenu(null); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [tabMenu]);
+
+  const startRename = (tab: TerminalTab) => {
+    setTabMenu(null);
+    skipBlurRef.current = false;
+    setEditingId(tab.id);
+    setEditName(tabLabel(tab));
+  };
+
+  const cancelRename = () => {
+    skipBlurRef.current = true;
+    setEditingId(null);
+    setEditName('');
+  };
+
+  const commitRename = () => {
+    if (skipBlurRef.current) {
+      skipBlurRef.current = false;
+      return;
+    }
+    if (!editingId) return;
+    const id = editingId;
+    const name = editName.trim().slice(0, 40);
+    skipBlurRef.current = false;
+    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, name } : t)));
+    setEditingId(null);
+    setEditName('');
+  };
 
   useEffect(() => {
     try { localStorage.setItem(LS_HEIGHT, String(height)); } catch { /* private mode */ }
@@ -329,7 +388,7 @@ export function TerminalPane({ task }: { task: Task }) {
 
   const addTab = useCallback(() => {
     const n = nextNumRef.current++;
-    const tab: TerminalTab = { id: `term-${n}`, label: `Terminal ${n}`, nonce: 0 };
+    const tab: TerminalTab = { id: `term-${n}`, number: n, name: '', nonce: 0 };
     setTabs((prev) => [...prev, tab]);
     setActiveId(tab.id);
     setOpen(true);
@@ -352,6 +411,8 @@ export function TerminalPane({ task }: { task: Task }) {
     if (idx < 0) return;
     const next = tabs.filter((t) => t.id !== id);
     setTabs(next);
+    if (editingId === id) cancelRename();
+    setTabMenu(null);
     setMeta((prev) => {
       if (!(id in prev)) return prev;
       const copy = { ...prev };
@@ -436,22 +497,58 @@ export function TerminalPane({ task }: { task: Task }) {
             {tabs.map((tab) => {
               const selected = open && tab.id === activeId;
               const tabMeta = meta[tab.id];
+              const label = tabLabel(tab);
+              const editing = editingId === tab.id;
               return (
                 <div
                   key={tab.id}
                   role="tab"
                   aria-selected={selected}
-                  className={cls('terminal-tab', selected && 'is-active')}
-                  title={`${tab.label} — ${tabMeta?.cwd || task.workdir}${tabMeta?.shell ? ` (${tabMeta.shell})` : ''}`}
-                  onClick={() => { setActiveId(tab.id); sessionRefs.current[tab.id]?.focus(); }}
+                  className={cls('terminal-tab', selected && 'is-active', editing && 'is-editing')}
+                  title={`${label} — ${tabMeta?.cwd || task.workdir}${tabMeta?.shell ? ` (${tabMeta.shell})` : ''} · double-click to rename, right-click for options`}
+                  onClick={() => { if (!editing) { setActiveId(tab.id); sessionRefs.current[tab.id]?.focus(); } }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setTabMenu({
+                      id: tab.id,
+                      x: Math.max(6, Math.min(e.clientX, window.innerWidth - 160)),
+                      y: Math.max(6, Math.min(e.clientY, window.innerHeight - 84)),
+                    });
+                  }}
                   data-testid="terminal-tab" data-tab-id={tab.id} data-active={selected ? '1' : '0'}
                 >
                   <TerminalIcon size={12} />
-                  <span className="terminal-tab__label">{tab.label}</span>
+                  {editing ? (
+                    <input
+                      ref={renameInputRef}
+                      className="terminal-tab__rename"
+                      value={editName}
+                      maxLength={40}
+                      aria-label={`Rename ${label}`}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setEditName(e.target.value)}
+                      onBlur={commitRename}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+                        else if (e.key === 'Escape') { e.preventDefault(); skipBlurRef.current = true; cancelRename(); }
+                      }}
+                      data-testid="terminal-tab-rename-input"
+                    />
+                  ) : (
+                    <span
+                      className="terminal-tab__label"
+                      onDoubleClick={(e) => { e.stopPropagation(); startRename(tab); }}
+                      data-testid="terminal-tab-name"
+                    >
+                      {label}
+                    </span>
+                  )}
                   {tabMeta?.status === 'closed' && <span className="terminal-tab__state" title="Session ended" />}
                   <button
                     type="button" className="terminal-tab__close"
-                    title={`Close ${tab.label}`} aria-label={`Close ${tab.label}`}
+                    title={`Close ${label}`} aria-label={`Close ${label}`}
                     onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
                     data-testid="terminal-tab-close"
                   >
@@ -516,6 +613,34 @@ export function TerminalPane({ task }: { task: Task }) {
           ))}
         </div>
       </aside>
+      {tabMenu && (
+        <div
+          className="terminal-ctxmenu"
+          style={{ left: tabMenu.x, top: tabMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+          role="menu"
+          data-testid="terminal-tab-menu"
+        >
+          <button
+            type="button" role="menuitem" className="terminal-ctxmenu__item"
+            autoFocus
+            onClick={() => {
+              const tab = tabs.find((t) => t.id === tabMenu.id);
+              if (tab) startRename(tab);
+            }}
+            data-testid="terminal-tab-menu-rename"
+          >
+            Rename
+          </button>
+          <button
+            type="button" role="menuitem" className="terminal-ctxmenu__item is-danger"
+            onClick={() => closeTab(tabMenu.id)}
+            data-testid="terminal-tab-menu-close"
+          >
+            Close
+          </button>
+        </div>
+      )}
     </>
   );
 }

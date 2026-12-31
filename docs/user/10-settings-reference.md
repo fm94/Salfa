@@ -277,9 +277,11 @@ step log and no settings card on this page.
 - **Desktop app:** Settings → Update downloads the single installer for the platform
   (`Salfa-Setup-<version>.exe`, `Salfa-<version>-arm64.dmg` or
   `Salfa-<version>-x86_64.AppImage`), verifies it against `SHA256SUMS.txt` (or the GitHub
-  asset digest) and hands the swap to a helper that waits for Salfa to exit, installs the
-  new version and launches it again. An update in progress reports singleton events to the
-  renderer (`update:progress`: downloading/verifying/installing) so the bar is real.
+  asset digest) and swaps to the new version, closes and relaunches automatically. On Windows
+  the NSIS installer is started directly with `/S --updated --force-run`: it waits for the
+  old app to exit, installs silently and starts the new version. An update in progress reports
+  throttled events to the renderer (`update:progress`: downloading/verifying/installing) so
+  the bar is real; details go to `<userData>/logs/update.log`.
 - **Source checkout:** the same button checks the configured git remote, fast-forwards and
   rebuilds, then restarts the backend and reloads the page.
 - **Background check:** with `update.auto_check` on (default) the backend checks about once

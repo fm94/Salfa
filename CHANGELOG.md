@@ -9,6 +9,30 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **Rename terminal tabs** — double-click a terminal tab title to rename it inline (Enter
+  saves, Esc cancels, empty reverts to `Terminal N`), or right-click the tab and choose
+  **Rename** (the menu also has **Close**). Custom names survive collapsing/reopening the
+  panel.
+- **Select / deselect all discovered models** — the provider editor's *Discover models*
+  dialog now has **Select all** and **Deselect all** buttons next to the filter for the
+  whole discovered list.
+- **Collapsible providers in the model picker** — the composer's model picker now shows
+  providers as collapsed rows (current model + model count); clicking one provider expands
+  its models, opening another closes the previous one, and clicking the open provider again
+  collapses all.
+
+### Fixed
+
+- **Windows desktop self-update** — the shell now spawns the downloaded NSIS installer
+  directly with `--updated /S --force-run` instead of running a PowerShell helper script
+  (which could be blocked by policy and left the app closed on the old version). The NSIS
+  installer waits for the old app, installs silently and launches the new version. Download
+  progress updates are throttled to ~1% steps (the bar no longer lags/freezes around 60%
+  before the window closes), truncated downloads are rejected, a missing installer fails
+  before the app quits, and the whole flow logs to `<userData>/logs/update.log`.
+
 ## [0.10.0] - 2026-12-31
 
 ### Added

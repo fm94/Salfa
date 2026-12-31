@@ -264,6 +264,17 @@ export function ProvidersSettings() {
   };
 
   const pickedCount = found ? found.filter((m) => picked[m.id] && !(draft?.models || []).some((x) => x.id.trim() === m.id)).length : 0;
+  const foundIds = new Set((draft?.models || []).map((x) => x.id.trim()));
+  const selectableFound = (found || []).filter((m) => !foundIds.has(m.id));
+  const allFoundPicked = selectableFound.length > 0 && selectableFound.every((m) => !!picked[m.id]);
+  const anyFoundPicked = selectableFound.some((m) => !!picked[m.id]);
+  const setAllFoundPicked = (value: boolean) => {
+    setPicked((prev) => {
+      const next = { ...prev };
+      for (const m of selectableFound) next[m.id] = value;
+      return next;
+    });
+  };
   const fmtLim = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
   const updateModel = (i: number, patch: Partial<ModelDraft>) => {
@@ -459,7 +470,23 @@ export function ProvidersSettings() {
       >
         {found && (
           <>
-            <Input placeholder="Filter models…" value={discoverFilter} onChange={(e) => setDiscoverFilter(e.target.value)} data-testid="discover-filter" />
+            <div className="row discover-tools" style={{ gap: 8, marginBottom: 8 }}>
+              <Input className="grow" placeholder="Filter models…" value={discoverFilter} onChange={(e) => setDiscoverFilter(e.target.value)} data-testid="discover-filter" />
+              <Button
+                size="sm" variant="secondary" onClick={() => setAllFoundPicked(true)}
+                disabled={selectableFound.length === 0 || allFoundPicked}
+                data-testid="discover-select-all"
+              >
+                Select all
+              </Button>
+              <Button
+                size="sm" variant="secondary" onClick={() => setAllFoundPicked(false)}
+                disabled={selectableFound.length === 0 || !anyFoundPicked}
+                data-testid="discover-deselect-all"
+              >
+                Deselect all
+              </Button>
+            </div>
             {found.length === 0 && (
               <div className="muted" style={{ fontSize: 12.5 }}>The provider returned no models. Add a model id manually or check the base URL / key.</div>
             )}
@@ -467,7 +494,7 @@ export function ProvidersSettings() {
               {found
                 .filter((m) => !discoverFilter.trim() || m.id.toLowerCase().includes(discoverFilter.trim().toLowerCase()))
                 .map((m) => {
-                  const have = (draft?.models || []).some((x) => x.id.trim() === m.id);
+                  const have = foundIds.has(m.id);
                   const on = have || !!picked[m.id];
                   return (
                     <label key={m.id} className={cls('discover-row', on && 'is-on', have && 'is-have')}>
