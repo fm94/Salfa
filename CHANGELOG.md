@@ -28,9 +28,10 @@ for prereleases. The version has a single source of truth — `__version__` in
   batched and the plan is closed out before the final answer. This removes a forced extra turn
   and repeated bookkeeping calls from quick tasks while keeping the Workflow tab for planning.
 - **Leaner agent guidance** — prompt rules now ask for proportionate effort (stop once the
-  deliverable and its natural checks pass, avoid unrelated optional side-chases), canonical
-  library/default APIs, consistent parser normalization, detached background services, and
-  inspecting screenshots with `vision_analyze` instead of pixel heuristics.
+  deliverable and its natural checks pass, avoid unrelated optional side-chases or extra
+  diagnostic harnesses), canonical library/default APIs, consistent parser normalization,
+  detached background services, and inspecting screenshots with `vision_analyze` instead of
+  pixel heuristics.
 
 ### Fixed
 

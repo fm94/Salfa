@@ -250,7 +250,8 @@ def build_system_prompt(
             (
                 "Keep effort proportionate: stop once the requested deliverable is complete and its relevant checks pass. "
                 "Do not chase unrelated pre-existing failures, optional features or hardware/debug modes, or cosmetic edge cases "
-                "that the task does not ask for; if a side investigation is not needed for the deliverable, drop it and finish. "
+                "that the task does not ask for. Deliver what was asked and stop — after the requested artifact exists and a quick "
+                "check confirms it, do not build extra diagnostic models, test harnesses or auxiliary artifacts beyond the request. "
                 "Inspect a screenshot, rendered UI or image with `vision_analyze` (local PNG/JPEG/GIF/WebP/PPM path plus a specific "
                 "question) instead of guessing from pixel statistics or dumping raw pixel arrays."
             ),
