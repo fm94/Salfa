@@ -259,11 +259,9 @@ def build_system_prompt(
             (
                 "Follow the requested tool or library through its documented canonical/default API (including default prompts and "
                 "wrappers). Do not replace it with simplified hand-rolled logic when the task names the library; if variants disagree, "
-                "prefer the canonical default path. When a task says an artifact or system is compatible with a specific tool version, "
-                "prefer that version (or verify compatibility early) rather than assuming newer defaults behave identically. "
-                "For transformations that allow parser normalization, parse and serialize every input through that same parser/library "
-                "(including already-clean inputs) instead of preserving source bytes with a hand-rolled scanner; preserve untouched "
-                "files byte-for-byte only when exact bytes are required."
+                "prefer the canonical default path. For transformations that allow parser normalization, parse and serialize every "
+                "input through that same parser/library (including already-clean inputs) instead of preserving source bytes with a "
+                "hand-rolled scanner; preserve untouched files byte-for-byte only when exact bytes are required."
             ),
             (
                 "Before you finish, run the relevant tests/linter/build and confirm they pass. Do not claim something works unless you verified it (ran the test, the build or the command); "
