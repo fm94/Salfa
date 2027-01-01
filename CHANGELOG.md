@@ -29,8 +29,7 @@ for prereleases. The version has a single source of truth — `__version__` in
   and repeated bookkeeping calls from quick tasks while keeping the Workflow tab for planning.
 - **Leaner agent guidance** — prompt rules now ask for proportionate effort (stop once the
   deliverable and its natural checks pass, avoid unrelated optional side-chases or extra
-  diagnostic harnesses, avoid rerunning or tuning long computations once the requested
-  artifacts exist), canonical library/default APIs (including parser-based normalization
+  diagnostic harnesses), canonical library/default APIs (including parser-based normalization
   over hand-rolled scanners), fully detached background services, treating task inputs as
   read-only until copied to scratch, and inspecting screenshots with `vision_analyze` instead
   of pixel heuristics.
