@@ -1425,6 +1425,19 @@ test('assistant replies stream progressively and thinking is collapsed until exp
   await expect(tt).toHaveAttribute('data-open', '0');
   await expect(tt.getByTestId('turn-thinking-body')).toHaveCount(0);
   await expect(tt).toContainText('Thinking');
+  // collapsed header: icon + label must be laid out as a flex row with a real gap and the
+  // small thinking font (a missing .reasoning__head rule glued the brain SVG to "Thought").
+  const collapsedHeader = await tt.getByTestId('turn-thinking-toggle').evaluate((el) => {
+    const s = getComputedStyle(el);
+    const icon = el.querySelector('svg');
+    const label = el.querySelector('.reasoning__label');
+    const gap = icon && label ? label.getBoundingClientRect().left - icon.getBoundingClientRect().right : -1;
+    return { display: s.display, gap: parseFloat(s.gap), fontSize: parseFloat(s.fontSize), iconGap: gap };
+  });
+  expect(collapsedHeader.display).toBe('flex');
+  expect(collapsedHeader.gap).toBeGreaterThanOrEqual(5);
+  expect(collapsedHeader.fontSize).toBeLessThanOrEqual(12);
+  expect(collapsedHeader.iconGap).toBeGreaterThanOrEqual(4);
   await tt.getByTestId('turn-thinking-toggle').click();
   await expect(tt).toHaveAttribute('data-open', '1');
   await expect(tt.getByTestId('turnstep-reasoning').last()).toContainText('Thinking about the request.');
