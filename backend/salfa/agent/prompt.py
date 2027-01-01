@@ -270,6 +270,12 @@ def build_system_prompt(
                 "Never run destructive commands (git reset --hard, git checkout --, rm -rf on broad paths) unless the user clearly asked; if the target or scope is unclear, ask first. "
                 "Prefer non-interactive commands."
             ),
+            (
+                "Treat task inputs and existing user files as read-only unless the task explicitly asks to change them. "
+                "Before any operation that can modify, checkpoint, normalize or delete an input — opening an SQLite database that has a "
+                "WAL/journal, mounting or extracting an archive, in-place converters — copy it to a scratch path and work on the copy; "
+                "never overwrite or delete originals while investigating."
+            ),
             "When you are genuinely blocked or need a decision only the user can make, call `ask_user`. Otherwise proceed with sensible defaults and state the choice you made.",
             (
                 "Show images inline when they matter to the user: when you create or inspect an image file "

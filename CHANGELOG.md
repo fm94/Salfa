@@ -30,8 +30,8 @@ for prereleases. The version has a single source of truth — `__version__` in
 - **Leaner agent guidance** — prompt rules now ask for proportionate effort (stop once the
   deliverable and its natural checks pass, avoid unrelated optional side-chases or extra
   diagnostic harnesses), canonical library/default APIs, consistent parser normalization,
-  detached background services, and inspecting screenshots with `vision_analyze` instead of
-  pixel heuristics.
+  detached background services, treating task inputs as read-only until copied to scratch,
+  and inspecting screenshots with `vision_analyze` instead of pixel heuristics.
 
 ### Fixed
 
