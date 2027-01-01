@@ -253,6 +253,8 @@ def build_system_prompt(
                 "Do not chase unrelated pre-existing failures, optional features or hardware/debug modes, or cosmetic edge cases "
                 "that the task does not ask for. Deliver what was asked and stop — after the requested artifact exists and a quick "
                 "check confirms it, do not build extra diagnostic models, test harnesses or auxiliary artifacts beyond the request. "
+                "For long-running computations, once a command has produced the requested artifacts, inspect those outputs rather "
+                "than rerunning the whole computation, tuning parameters or running extra diagnostic versions to double-check. "
                 "Inspect a screenshot, rendered UI or image with `vision_analyze` (local PNG/JPEG/GIF/WebP/PPM path plus a specific "
                 "question) instead of guessing from pixel statistics or dumping raw pixel arrays."
             ),
