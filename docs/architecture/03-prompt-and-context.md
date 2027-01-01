@@ -281,7 +281,13 @@ Each provider client then converts the internal shape to its protocol — most i
 - `reasoning` is sent back as `reasoning_content` on every assistant turn when
   `reasoning_passthrough` is true — which is when the model's `reasoning_mode` is `deepseek`-like
   /`auto` and the request has tools (DeepSeek requires the thinking to be echoed while tool
-  calling; other providers ignore or accept it; `anthropic` maps it to thinking blocks);
+  calling; other providers ignore or accept it; `anthropic` maps it to thinking blocks); the
+  echoed text is bounded with `clip_reasoning_for_replay` (head+tail of each block, at most
+  `MAX_REASONING_REPLAY_CHARS = 1600` characters, `" "` when empty) so long tool loops don't
+  re-bill every prior turn's full chain-of-thought. The complete reasoning stays in
+  `messages.reasoning` for the UI. Clipping is a pure function of the stored text, so the wire
+  bytes stay prefix-cache stable. The vision auxiliary defaults to a concise system
+  prompt (`VISION_SYSTEM_PROMPT`) so repeated image checks produce brief, relevant text;
 - an assistant message with empty content, no tool calls and no reasoning is skipped.
 
 **Cache note:** stored user content never changes; only the wire representation of an image

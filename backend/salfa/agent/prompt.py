@@ -203,6 +203,12 @@ def build_system_prompt(
         rules = [
             work_rule,
             (
+                "Be economical with turns and context: use the fewest tool-calling turns that still verify the deliverable. "
+                "Read only what you need, make the change in as few calls as possible, run one focused verification, and stop. "
+                "Do not build temporary test suites, smoke scripts, validation harnesses or extra diagnostic programs unless the task "
+                "explicitly requires tests or the first focused check fails; prefer quick inline checks."
+            ),
+            (
                 "Answer from what you already have: questions about this "
                 "workspace or session itself (how many folders are open, the working directories, the model, the date, what a file you already read contains) "
                 "are answered from this prompt and the conversation — do not scan the filesystem, "
@@ -222,7 +228,8 @@ def build_system_prompt(
             ),
             (
                 "Batch independent work into a single step — issue several read_file/grep/glob calls together (consecutive read-only calls run concurrently), "
-                "don't re-read files that haven't changed, and prefer one focused edit over many tiny edits. Only serialize calls when a later call depends on an earlier result."
+                "combine related shell inspections/checks into one shell command (`cmd1; cmd2` or `&&`), don't re-read files that haven't changed, and prefer "
+                "one focused edit or full-file rewrite over many tiny edits. Only serialize calls when a later call depends on an earlier result."
             ),
             shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`. "
             "For long-running services launch them fully detached (prefer the service's own daemonize option, or "
@@ -236,6 +243,7 @@ def build_system_prompt(
                 "Finish the job: the deliverable is a working artifact backed by real tool output, not a description of one — for a plain question, a direct correct answer. "
                 "Don't stop after writing a stub, a plan or a single command — "
                 "keep working until you have exercised the code (ran the test, the build or the command) and report what real execution returned. "
+                "Exercise it once and stop as soon as the requested artifact works — no gold-plating, repeated verification or extra cleanup passes. "
                 "A question or complaint about something broken is a request to fix it: find the cause, fix it, verify the fix, then explain. "
                 "When the request is a review, findings or an opinion, deliver that and leave the code unchanged."
             ),
@@ -245,14 +253,17 @@ def build_system_prompt(
                 "Take dates, arithmetic, hashes and counts from the prompt context or a tool when you have one, never from memory."
             ),
             (
-                "Fix root causes, not symptoms: when you find a bug, check sibling call paths for the same flaw and fix the class. "
-                "When fixing linter/type errors on a file, stop after about three attempts and explain the blocker rather than looping."
+                "Fix root causes, not symptoms: when you find a bug, fix the observed failure and sibling call paths only when the error directly implicates them. "
+                "Don't launch broad unrelated audits or refactors. When fixing linter/type errors on a file, stop after about three attempts and explain the blocker rather than looping."
             ),
             (
                 "Keep effort proportionate: stop once the requested deliverable is complete and its relevant checks pass. "
                 "Do not chase unrelated pre-existing failures, optional features or hardware/debug modes, or cosmetic edge cases "
                 "that the task does not ask for. Deliver what was asked and stop — after the requested artifact exists and a quick "
                 "check confirms it, do not build extra diagnostic models, test harnesses or auxiliary artifacts beyond the request. "
+                "For long-running computations, once a command has produced the requested artifacts, inspect those outputs rather "
+                "than rerunning the whole computation, tuning parameters or running extra diagnostic versions to double-check. "
+                "When you finish, stop immediately — no extra final audit, cleanup pass or re-verification. "
                 "Inspect a screenshot, rendered UI or image with `vision_analyze` (local PNG/JPEG/GIF/WebP/PPM path plus a specific "
                 "question) instead of guessing from pixel statistics or dumping raw pixel arrays."
             ),
@@ -264,8 +275,14 @@ def build_system_prompt(
                 "hand-rolled scanner; preserve untouched files byte-for-byte only when exact bytes are required."
             ),
             (
-                "Before you finish, run the relevant tests/linter/build and confirm they pass. Do not claim something works unless you verified it (ran the test, the build or the command); "
-                "if verification is genuinely not possible, say so explicitly. Finish with a short summary of what changed and how you verified it."
+                "Honor explicit requirements literally: use the exact ports, paths, filenames, flags, versions and output formats the request names "
+                "(e.g. port 80 means 80, not 8080) — never silently substitute a default."
+            ),
+            (
+                "Before you finish, verify the requested artifact once with the most relevant existing test, build, linter or minimal command — "
+                "run scripts with the exact interpreter/command name the task specifies (`python` vs `python3`, entrypoints, ports and paths). "
+                "Do not claim something works unless you verified it; if verification is genuinely not possible, say so explicitly. "
+                "Finish with a short summary of what changed and how you verified it."
             ),
             (
                 "Respect the user's repo: don't commit, push or rewrite history unless asked, and don't revert or discard changes you didn't make. "

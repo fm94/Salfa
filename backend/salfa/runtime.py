@@ -132,7 +132,7 @@ FINAL_SUMMARY_TEXT = (
 )
 VERIFY_NUDGE_TEXT = (
     "[System: You edited code in this turn ({files}), but there is no fresh passing test, lint or build run after your last edit. "
-    "Run the relevant verification command now (tests / build / linter), read any failure, repair the code, and then summarize what passed. "
+    "Run one focused verification command now (the relevant test, build or linter), read any failure, repair only what it reports, and then summarize what passed. "
     "If verification is genuinely not possible here, say so explicitly instead of claiming the work is verified.]"
 )
 VERIFY_CMD_RE = re.compile(

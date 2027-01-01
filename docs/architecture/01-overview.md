@@ -220,9 +220,11 @@ from the task's `last_usage`/`context_snapshot`.
   inactive rows (queued messages, compacted head, deleted pending messages) while the model
   only sees `active=1` rows in `seq` order. Compaction and promotion both work by flipping
   `active` and appending, never by rewriting history.
-- **Reasoning kept separately** — `messages.reasoning` is stored and (for DeepSeek-style
+- **Reasoning kept separately** — `messages.reasoning` is stored in full and (for DeepSeek-style
   providers, when tools are present) echoed back as `reasoning_content`, as those APIs require
-  for tool calling with thinking mode.
+  for tool calling with thinking mode. The echoed text is bounded to a head+tail window
+  (`clip_reasoning_for_replay`, ≤1,600 chars) so prior chain-of-thought stays out of the
+  per-request token bill while the UI keeps the full reasoning.
 - **Fixed tool set + CLI bridge** — keeps cache & tokens lean and approvals uniform (any
   `salfa tool call …` is a shell command).
 - **Files vs DB** — anything a human might want to edit or version (memory, skills, agents,

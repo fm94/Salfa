@@ -33,6 +33,17 @@ for prereleases. The version has a single source of truth — `__version__` in
   over hand-rolled scanners), fully detached background services, treating task inputs as
   read-only until copied to scratch, and inspecting screenshots with `vision_analyze` instead
   of pixel heuristics.
+- **Turn-budget prompt + bounded reasoning replay** — the prompt now leads with an economical
+  turn rule (batch shell checks, prefer full-file writes, one focused verification, no extra
+  harnesses or cleanup passes, honor literal ports/paths and the exact script interpreter,
+  stop once the artifact works) and the verify nudge asks for a single focused check. On
+  DeepSeek-style thinking providers, replayed `reasoning_content` is deterministically clipped
+  to a head+tail window (`MAX_REASONING_REPLAY_CHARS = 1600`, never empty) instead of echoing
+  each turn's full chain-of-thought; the full reasoning stays stored for the UI and wire bytes
+  stay prefix-cache stable, cutting input tokens on long tool loops.
+- **Concise vision analysis** — vision helper calls now default to a concise system prompt
+  (`VISION_SYSTEM_PROMPT`, at most three short sentences / brief bullets) so repeated
+  screenshot checks return actionable text instead of long descriptions.
 
 ### Fixed
 

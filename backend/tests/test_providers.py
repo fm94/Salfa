@@ -17,7 +17,14 @@ from salfa.providers.base import (
     normalize_openai_usage,
     resolve_reasoning_mode,
 )
-from salfa.providers.openai_compat import OpenAICompatClient, build_body, effort_for, to_wire_messages
+from salfa.providers.openai_compat import (
+    MAX_REASONING_REPLAY_CHARS,
+    OpenAICompatClient,
+    build_body,
+    clip_reasoning_for_replay,
+    effort_for,
+    to_wire_messages,
+)
 
 
 def make_cfg(**kw) -> ProviderConfig:
@@ -65,6 +72,30 @@ def test_wire_messages_echo_reasoning_only_with_tools():
     assert "reasoning_content" not in no_tools[2]
     # non-deepseek passthrough disabled
     assert "reasoning_content" not in to_wire_messages(req(), reasoning_passthrough=False)[2]
+    # replayed reasoning is never empty (DeepSeek v4 rejects empty reasoning_content)
+    missing = to_wire_messages(req(messages=[{"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "shell", "arguments": "{}"}]}]), reasoning_passthrough=True)
+    assert missing[-1]["reasoning_content"] == " "
+
+
+def test_wire_messages_clip_long_reasoning_for_replay():
+    long_reasoning = "PLAN-HEAD-" + ("reasoning " * 1000) + "-CONCLUSION-TAIL"
+    msgs = to_wire_messages(
+        req(messages=[{"role": "assistant", "content": "", "reasoning": long_reasoning, "tool_calls": [{"id": "c1", "name": "shell", "arguments": "{}"}]}]),
+        reasoning_passthrough=True,
+    )
+    wire_reasoning = msgs[-1]["reasoning_content"]
+    assert len(wire_reasoning) <= MAX_REASONING_REPLAY_CHARS + len("\n…[reasoning truncated]…\n")
+    assert wire_reasoning.startswith("PLAN-HEAD-")
+    assert wire_reasoning.endswith("-CONCLUSION-TAIL")
+    assert "…[reasoning truncated]…" in wire_reasoning
+    # deterministic / prefix-cache stable: same stored text -> identical wire bytes
+    assert clip_reasoning_for_replay(long_reasoning) == wire_reasoning
+    # original message dict is untouched (full reasoning remains available for UI/storage)
+    original = req(messages=[{"role": "assistant", "content": "", "reasoning": long_reasoning, "tool_calls": [{"id": "c1", "name": "shell", "arguments": "{}"}]}])
+    to_wire_messages(original, reasoning_passthrough=True)
+    assert original.messages[0]["reasoning"] == long_reasoning
+    # short reasoning is preserved verbatim
+    assert clip_reasoning_for_replay("short thought") == "short thought"
 
 
 def test_build_body_deepseek_effort_and_temperature():

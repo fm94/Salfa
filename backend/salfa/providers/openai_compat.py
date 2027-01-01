@@ -27,6 +27,28 @@ from .base import (
 )
 
 
+MAX_REASONING_REPLAY_CHARS = 1600
+REASONING_TRUNCATION_MARKER = "\n…[reasoning truncated]…\n"
+
+
+def clip_reasoning_for_replay(reasoning: str | None, max_chars: int = MAX_REASONING_REPLAY_CHARS) -> str:
+    """Bound how much prior reasoning is echoed back on the wire.
+
+    DeepSeek-family thinking routes require a non-empty ``reasoning_content`` on replayed
+    tool-call assistant turns, but replaying the full chain-of-thought of every turn makes
+    the prompt grow quadratically across long tool loops. Keep the opening plan and final
+    conclusion of each stored block and drop the middle. The full reasoning stays in the
+    DB/UI, and the clipped value is a pure function of the stored text so wire bytes stay
+    prefix-cache stable.
+    """
+    text = reasoning or ""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    head = max_chars // 3
+    tail = max_chars - head
+    return text[:head] + REASONING_TRUNCATION_MARKER + text[-tail:]
+
+
 def effort_for(provider_mode: str, effort: str | None) -> dict[str, Any]:
     """Translate a Salfa reasoning effort into wire parameters.
 
@@ -100,9 +122,12 @@ def to_wire_messages(req: ChatRequest, *, reasoning_passthrough: bool) -> list[d
                     for tc in tcs
                 ]
             if passthrough:
-                # DeepSeek requires reasoning_content echoed back on every assistant turn
-                # when the request carries tools (thinking mode).
-                msg["reasoning_content"] = reasoning or ""
+                # DeepSeek/Kimi thinking routes require reasoning_content echoed back on
+                # replayed tool-call turns (an empty string is rejected by DeepSeek v4).
+                # Bound the echoed chain-of-thought: the full text stays stored for the UI,
+                # but only a head+tail window rides the wire so long tool loops do not
+                # re-bill every turn's complete reasoning on every request.
+                msg["reasoning_content"] = clip_reasoning_for_replay(reasoning) or " "
             out.append(msg)
         elif role == "tool":
             out.append(

@@ -7,12 +7,18 @@ from pathlib import Path
 import pytest
 
 from conftest import mock_runtime, wait_idle
+from salfa.auxiliary import VISION_SYSTEM_PROMPT
 from salfa.tools.schemas import BUILTIN_TOOL_NAMES, SAFE_TOOLS, SUBAGENT_EXCLUDED_TOOLS, tools_for_subagent
 from salfa.tools.vision import VisionImageError, decode_ppm, encode_png, fit_rgb, load_image_for_vision
 
 PNG_1X1 = encode_png(1, 1, bytes([255, 0, 0]))
 PPM_P6 = b"P6\n2 2\n255\n" + bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255])
 PPM_P3 = b"P3\n# comment\n1 2\n255\n255 0 0 0 255 0\n"
+
+
+def test_vision_default_system_prompt_is_concise():
+    assert "at most three short sentences" in VISION_SYSTEM_PROMPT
+    assert "do not transcribe unrelated text" in VISION_SYSTEM_PROMPT.lower()
 
 
 def test_png_encoder_and_ppm_decoders():

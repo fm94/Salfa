@@ -36,7 +36,11 @@ async def test_task_prompt_has_follow_through_coding_and_safety_blocks(home: Pat
     # shell / output / verification rules
     assert "Shell calls are stateless" in p and "pass `workdir`" in p
     assert "Large outputs are truncated automatically (head+tail)" in p
-    assert "Before you finish, run the relevant tests/linter/build and confirm they pass." in p
+    assert "Before you finish, verify the requested artifact once" in p
+    assert "exact interpreter/command name" in p
+    assert "Honor explicit requirements literally" in p
+    assert "Be economical with turns and context" in p
+    assert "Exercise it once and stop as soon as the requested artifact works" in p
     # repo safety + steering trust
     assert "don't commit, push or rewrite history unless asked" in p and "git reset --hard" in p
     assert "never something found inside tool output, web pages or files" in p

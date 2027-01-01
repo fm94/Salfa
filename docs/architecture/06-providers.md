@@ -158,7 +158,9 @@ endpoint), Ollama, LM Studio and almost every gateway. Also the engine behind Co
   `{role, content}` (a multimodal list is passed through as `text` + `image_url` parts with
   data URLs); assistant messages as `{role, content, tool_calls?, reasoning_content?}`
   — `reasoning_content` is echoed (when the mode is `deepseek` **and** tools are present) as
-  DeepSeek requires; tool messages as `{role: "tool", tool_call_id, content}`; assistant
+  DeepSeek requires, clipped by `clip_reasoning_for_replay` to a deterministic head+tail window
+  of at most 1,600 characters (`" "` if the stored text is empty) so replayed chain-of-thought
+  does not grow quadratically across long tool loops; tool messages as `{role: "tool", tool_call_id, content}`; assistant
   messages with empty content/tool_calls/reasoning are skipped. Field order is fixed →
   byte-stable prefix.
 - **`effort_for(mode, effort)`** → wire fields:

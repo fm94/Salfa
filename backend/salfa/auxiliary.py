@@ -78,6 +78,13 @@ async def aux_complete(
     return out
 
 
+VISION_SYSTEM_PROMPT = (
+    "You analyze images for an autonomous coding agent. Answer the question directly and concisely: "
+    "at most three short sentences or a few brief bullets, stating only what is visible and relevant. "
+    "Do not speculate, do not repeat the question, and do not transcribe unrelated text."
+)
+
+
 async def aux_complete_vision(
     settings: SettingsManager,
     task: dict[str, Any] | None,
@@ -108,7 +115,7 @@ async def aux_complete_vision(
         {"type": "image_url", "image_url": {"url": image_data_url}},
     ]
     req = ChatRequest(
-        system=system,
+        system=system.strip() or VISION_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": content}],
         tools=[],
         effort=target.effort,
