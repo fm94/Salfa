@@ -312,7 +312,7 @@ provider/model and approval policy, but starts with an empty message list:
   workflow plan). Child messages are kept only in memory — nothing is persisted in the
   parent transcript except the final `subagent` tool result.
 - Child tools: `tools_for_subagent(agent, web_enabled=…)` = the parent agent's allowed
-  builtins minus `ask_user`, `memory` and all workflow tools, and never `subagent` itself —
+  builtins minus `ask_user`, `memory`, `vision_analyze` and all workflow tools, and never `subagent` itself —
   no recursion, no user questions, no global memory edits. Consecutive read-only child calls
   run concurrently too; child writes/shell are sequential.
 - Child tool approvals: `needs_approval` uses the parent task's `approval_mode`; when an
@@ -384,6 +384,7 @@ finish(ok, content, meta={}) =
     emit message.completed {message}
 
 1. name == "workflow_plan" → _handle_workflow_plan(...); name == "workflow_update" → _handle_workflow_update(...)   (see 08)
+1b. name == "vision_analyze" → _handle_vision_analyze(...)   (image path → auxiliary vision call → text analysis)
 2. name not in BUILTIN_TOOL_NAMES → finish(False, "Unknown tool … use the salfa CLI …")
 2b. name in WEB_TOOL_NAMES (web_search | web_extract) and not settings.web.enabled
        → finish(False, "Web access is disabled — enable it in Settings …")
@@ -421,7 +422,7 @@ finish(ok, content, meta={}) =
 
 ```python
 MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                 # approval.py
-SAFE_TOOLS     = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory",
+SAFE_TOOLS     = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "vision_analyze",
                   "workflow_plan", "workflow_update", "web_search", "web_extract"}
 READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}   # tools/schemas.py
 

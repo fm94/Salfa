@@ -77,8 +77,10 @@ reference.
 
 - **Default model for new tasks** — provider + model selects.
 - **Auxiliary model routing** — for *Title generation*, *Context compaction*, *Reflection
-  (learning)*: enabled toggle, provider, model, reasoning effort. Empty provider/model = follow
-  the task's model. Defaults: title effort `off`, compaction `low`, reflection `low`.
+  (learning)* and *Vision (image analysis)*: enabled toggle, provider, model, reasoning
+  effort. Empty provider/model = follow the task's model. Defaults: title effort `off`,
+  compaction `low`, reflection `low`, vision `low`. The vision target backs the
+  `vision_analyze` tool (screenshots/rendered UIs/images).
 
 ## Agent & compaction
 

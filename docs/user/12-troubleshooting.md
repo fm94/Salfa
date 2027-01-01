@@ -165,10 +165,11 @@ database, config, frontend build, token and reports readable answers.
   the work into smaller requests, raise the limit, or let the agent plan with the
   [Workflow](06-workflows.md) tab to keep it focused.
 - **The Workflow tab stays on “Waiting for the agent to plan this task”** — the agent did not
-  call `workflow_plan` (older prompt epochs allowed skipping the plan for simple-looking
-  tasks). Click **Ask agent to create plan** in the empty Workflow tab, or press *Reload
-  context* to rebuild the task's prompt epoch with the current mandatory plan-first
-  instructions. New tasks call `workflow_plan` before any other tool.
+  call `workflow_plan`. Planning is optional, so this is normal on quick single-deliverable
+  tasks; click **Ask agent to create plan** in the empty Workflow tab to request one, or send
+  a message asking the agent to plan multi-step work. Older prompt epochs may have the former
+  mandatory plan-first wording; press *Reload context* to rebuild the task's prompt epoch with
+  the current instructions.
 - **The agent keeps ending right after editing without running tests** — the verify nudge
   (`agent.verify_nudge`, on by default) usually catches this; if the model still skips tests,
   mention the exact test command in your request. Verification detection covers pytest,
@@ -249,11 +250,12 @@ database, config, frontend build, token and reports readable answers.
 
 ## Workflows (task plan)
 
-- **The Workflow tab says the agent is waiting to plan** — the first agent turn creates the
-  plan with `workflow_plan`. If your task was created before 0.6.0 and its existing prompt
-  epoch has no workflow instructions, start a new task (or use *Reload context*) so the agent
-  gets them; otherwise check the chat for a tool error (plan already exists → the agent must
-  use `workflow_update`; quick chats cannot have a plan).
+- **The Workflow tab says the agent is waiting to plan** — planning is optional and used for
+  multi-step tasks; on small tasks the empty tab offers **Ask agent to create plan** to send
+  one short turn asking for `workflow_plan`. If your task was created before 0.6.0 and its
+  existing prompt epoch has no workflow instructions, start a new task (or use *Reload
+  context*) so the agent gets them; otherwise check the chat for a tool error (plan already
+  exists → the agent must use `workflow_update`; quick chats cannot have a plan).
 - **A step stays "in progress"** — the agent updates the plan with `workflow_update`. You can
   steer it: “mark the current workflow step done and continue”. Marking a step `done` or
   `skipped` starts the next pending one automatically.

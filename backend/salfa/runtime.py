@@ -35,7 +35,7 @@ from .agent.subagent import run_subagent
 from .agent.refs import extract_symbols, find_symbol_block, parse_refs
 from .agent.think import ThinkSplitter
 from .approval import add_rule, needs_approval, remember_rule_for
-from .auxiliary import aux_complete
+from .auxiliary import aux_complete, aux_complete_vision
 from .changes import ChangeTracker
 from .client_servers import ClientServerStore
 from .config import SettingsManager
@@ -51,8 +51,9 @@ from .providers.registry import get_client
 from .review import ReviewService
 from .skills.store import SkillStore
 from .tools.custom import CustomToolStore, run_custom_tool
-from .tools.executor import ToolContext, execute_builtin
+from .tools.executor import ToolContext, execute_builtin, resolve_tool_path
 from .tools.repair import repair_tool_call
+from .tools.vision import VisionImageError, load_image_for_vision
 from .tools.schemas import (
     BUILTIN_TOOL_NAMES,
     BUILTIN_TOOLS,
@@ -817,6 +818,89 @@ class TaskSession:
     # ------------------------------------------------------------------
     # workflow plan (workflow_plan / workflow_update tools, stored on the task)
     # ------------------------------------------------------------------
+    async def _handle_vision_analyze(self, task: dict[str, Any], args: dict[str, Any], finish) -> None:
+        """Analyze a local image file with the auxiliary vision model and return text."""
+        rt = self.rt
+        raw_path = args.get("image_url")
+        if raw_path is None:
+            raw_path = args.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            await finish(False, "vision_analyze requires `image_url` as a path to an image file inside the workspace.")
+            return
+        raw_path = raw_path.strip()
+        question = str(args.get("question") or "").strip()
+        if not question:
+            question = (
+                "Describe this image concisely and accurately (under ~200 words unless more detail is requested). "
+                "Transcribe visible text verbatim when it matters (window titles, dialogs, labels, error messages), "
+                "describe the layout and current state, and note anything relevant to the task."
+            )
+        ctx = rt.tool_context(task)
+        resolved = resolve_tool_path(ctx, raw_path, must_exist=True)
+        if isinstance(resolved, str):
+            await finish(False, resolved)
+            return
+        started = time.time()
+        try:
+            payload = await asyncio.to_thread(load_image_for_vision, resolved)
+        except VisionImageError as exc:
+            await finish(False, str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            await finish(False, f"vision_analyze could not read the image: {exc}")
+            return
+        capture = rt.debug_capture(task, "vision")
+        try:
+            out = await aux_complete_vision(
+                rt.sm, task, image_data_url=payload.data_url, question=question, capture=capture,
+            )
+            latency_ms = int((time.time() - started) * 1000)
+            rt.finish_debug(capture, status="ok", latency_ms=latency_ms)
+        except asyncio.CancelledError:
+            rt.finish_debug(capture, status="cancelled", error="cancelled", latency_ms=int((time.time() - started) * 1000))
+            raise
+        except ProviderError as exc:
+            latency_ms = int((time.time() - started) * 1000)
+            rt.finish_debug(capture, status="error", error=exc.message, latency_ms=latency_ms)
+            await finish(False, f"vision_analyze failed: {exc.message}")
+            return
+        except Exception as exc:  # noqa: BLE001
+            latency_ms = int((time.time() - started) * 1000)
+            rt.finish_debug(capture, status="error", error=str(exc), latency_ms=latency_ms)
+            await finish(False, f"vision_analyze failed: {exc}")
+            return
+        usage = out.get("usage") or empty_usage()
+        model_spec = None
+        try:
+            cfg = rt.sm.get_provider_config(str(out.get("provider_id") or ""))
+            if cfg is not None:
+                model_spec = cfg.model(str(out.get("model_id") or ""))
+        except Exception:  # noqa: BLE001
+            model_spec = None
+        rt.record_usage(task, usage, purpose="vision", latency_ms=latency_ms, model=model_spec)
+        text = str(out.get("text") or "").strip()
+        if not text:
+            await finish(
+                False,
+                "The vision model returned no description for this image; try a more specific question or a clearer image.",
+                {"vision_empty": True},
+            )
+            return
+        dims = f"{payload.width}x{payload.height}" if payload.width and payload.height else "size unknown"
+        body = text[:20_000] + ("\n... [analysis truncated]" if len(text) > 20_000 else "")
+        await finish(
+            True,
+            f"Image analysis of {raw_path} ({dims}, {payload.mime}):\n{body}",
+            {
+                "vision": True,
+                "image_url": raw_path,
+                "mime": payload.mime,
+                "width": payload.width,
+                "height": payload.height,
+                "sent_bytes": payload.sent_bytes,
+            },
+        )
+
     async def _handle_workflow_plan(self, task: dict[str, Any], args: dict[str, Any], finish) -> None:
         rt = self.rt
         db = rt.db
@@ -956,6 +1040,15 @@ class TaskSession:
             return
         if str(task.get("kind") or "task") == "quick" and name not in WEB_TOOL_NAMES:
             await finish(False, f"Tool `{name}` is not available in quick chats.")
+            return
+        if name == "vision_analyze":
+            sig = self._tool_sig(name, args)
+            blocked = self._guardrail_block(name, sig)
+            if blocked:
+                self._count_blocked(sig)
+                await finish(False, blocked, {"guardrail": True})
+                return
+            await self._handle_vision_analyze(task, args, finish)
             return
         if name == "ask_user":
             question = str(args.get("question") or "").strip()
@@ -2477,7 +2570,7 @@ class Runtime:
             fn = t["function"]
             if agent is not None and not agent.allows_tool(fn["name"]):
                 continue
-            out.append({"name": fn["name"], "description": fn["description"], "source": "builtin", "read_only": fn["name"] in READ_ONLY_TOOLS, "input_schema": fn["parameters"]})
+            out.append({"name": fn["name"], "description": fn["description"], "source": "builtin", "read_only": fn["name"] in READ_ONLY_TOOLS or fn["name"] == "vision_analyze", "input_schema": fn["parameters"]})
         for ct in self.custom_tools.list():
             if agent is not None and not agent.allows_custom_tool(ct["name"]):
                 continue

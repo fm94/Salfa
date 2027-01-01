@@ -4,12 +4,12 @@
 
 | Goal | How the architecture serves it |
 | --- | --- |
-| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`, `<attachments>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (11 builtins + task-only `workflow_plan` / `workflow_update`; quick chats use only the two web tools); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
+| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`, `<attachments>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (12 core builtins including `vision_analyze`, web tools while enabled, optional `workflow_plan` / `workflow_update`; quick chats use only the two web tools); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
 | **Own agent loop, no framework** | `runtime.py` implements the loop directly on top of provider clients (`providers/*`). This gives control over the exact wire bytes (prefix stability), reasoning passthrough (`reasoning_content` echo), approvals, steering, streaming, usage/cache accounting and error retries — things third-party loops abstract away or fight against. |
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 310 backend tests + 60 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 316 backend tests + 60 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -44,7 +44,7 @@ backend/salfa/
 ├── pricing.py                 models.dev pricing catalog (CommandCode / Copilot cost estimates, 24 h cache)
 ├── events.py                  EventBus (subscriber queues + persistence hook)
 ├── approval.py                needs_approval policy, remember rules, previews helpers (with runtime)
-├── auxiliary.py               auxiliary routing (title / compaction / reflection)
+├── auxiliary.py               auxiliary routing (title / compaction / reflection / vision)
 ├── agents.py                  Agent profiles (markdown files in agents/)
 ├── memory/store.py            MEMORY.md / USER.md store with budgets + history
 ├── skills/store.py, assist.py skills store (+ builtin_skills/), skill-creator assistant
@@ -70,7 +70,7 @@ backend/salfa/
 │   ├── responses.py           OpenAI Responses API streaming client (Copilot Responses-only models)
 │   ├── mock.py                deterministic test provider (mock:… directives)
 │   └── registry.py            get_client, model resolution, discovery
-├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), output.py (head+tail cap + spill), repair.py (call repair), custom.py (YAML tools)
+├── tools/                     schemas.py (fixed tool defs), executor.py (builtins), vision.py (image loading/PPM→PNG), output.py (head+tail cap + spill), repair.py (call repair), custom.py (YAML tools)
 ├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
 ├── server/                    app.py (FastAPI app, WS, terminal WS, SPA), api.py (all REST handlers), terminal.py (POSIX PTY / Windows ConPTY shell sessions for the task terminal)
 ├── builtin_skills/            6 read-only SKILL.md packages

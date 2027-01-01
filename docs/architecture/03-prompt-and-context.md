@@ -119,15 +119,14 @@ Every section is deterministic given its inputs. Order and gates:
 | 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
 | 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
 | 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
-| 10 | `# Execution plan (Workflow tab)` + static instructions for `workflow_plan` / `workflow_update` (mandatory first action for regular tasks) | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats); the live plan is NOT in the epoch |
+| 10 | `# Execution plan (Workflow tab)` + static guidance for optional `workflow_plan` / `workflow_update` (recommended for multi-step tasks, skippable for quick single-deliverable requests) | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats); the live plan is NOT in the epoch |
 
 The order is fixed: identity → profile → rules → standards → memory → skills → custom
 instructions → environment → location → execution plan. It is **cache-friendly**: stable
 identity and rules first, then project context, and the volatile tail (host name, working
 directory, date, git branch) at the end so a date rollover or workdir move only invalidates
-the smallest possible prefix; the execution-plan rule is deliberately the very last section so
-the model reads the mandatory `workflow_plan`-first instruction last. Within one prompt epoch
-the bytes are frozen at epoch build. The stronger cache invariants (unchanged prefix across
+the smallest possible prefix; the execution-plan guidance is deliberately the very last section
+so the model reads it last. Within one prompt epoch the bytes are frozen at epoch build. The stronger cache invariants (unchanged prefix across
 requests, frozen tool list, tail-only appends on memory edits, manual reload bumps the epoch)
 are listed in §7.
 

@@ -64,7 +64,7 @@ export interface McpServerConfig {
 export interface SettingsData {
   server: { host: string; port: number };
   model: { provider: string | null; model: string | null };
-  auxiliary: { title: AuxTask; compaction: AuxTask; reflection: AuxTask };
+  auxiliary: { title: AuxTask; compaction: AuxTask; reflection: AuxTask; vision: AuxTask };
   providers: Record<string, ProviderSettings>;
   agent: {
     max_steps: number;

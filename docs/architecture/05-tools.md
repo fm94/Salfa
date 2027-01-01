@@ -25,10 +25,16 @@ flowchart LR
 
 `tools/schemas.py` defines `BUILTIN_TOOLS` in a fixed order (`BUILTIN_TOOL_NAMES`):
 
-`shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ask_user`, `memory`,
-`skill_view`, `web_search`, `web_extract` — the web pair is filtered out whenever
+`shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `vision_analyze`, `ask_user`,
+`memory`, `skill_view`, `web_search`, `web_extract` — the web pair is filtered out whenever
 `settings.web.enabled` is false (`WEB_TOOL_NAMES`) — plus `WORKFLOW_TOOLS` (`workflow_plan`,
 `workflow_update`), appended last for every regular task.
+
+`vision_analyze` looks at a local image inside the workspace (PNG/JPEG/GIF/WebP/PPM; PPM is
+converted to PNG with a stdlib-only encoder in `tools/vision.py`) by calling the auxiliary
+`vision` target (default: the task model) with an OpenAI-style `image_url` data URL and
+returning only the text analysis; usage is logged under purpose `vision`. It sits in
+`SAFE_TOOLS` (never triggers approval) and is excluded from subagent tool sets.
 
 `grep` (regex/literal content search with `include` glob filters) and `glob` (path search) are
 first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozens of
@@ -36,8 +42,8 @@ first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozen
 (`.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, …), cap previews at 2 000
 chars per line and are auto-approved in *auto* mode because they sit in `READ_ONLY_TOOLS`.
 
-**Why the file tools stay (token budget).** The eleven base schemas serialise to ~8.0 KB of
-JSON; with the two workflow tools the full set is ~11–12 KB (≈ 3k tokens) — identical bytes on
+**Why the file tools stay (token budget).** The core schemas serialise to ~9 KB of JSON;
+with the two workflow tools the full set is ~11.4 KB (≈ 3k tokens) — identical bytes on
 every request, so it is a cache hit;
 `read_file` + `write_file` + `edit_file` + `grep` + `glob` are ~5.7 KB. Dropping the file tools
 in favour of shell would save only a cached prefix slice while costing more in practice: every
@@ -88,13 +94,13 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
   regular tasks. `subagents_enabled_for(task, agent, settings)` is true only when
   `kind=="task"`, `settings.subagents.enabled`, `task.subagents_enabled` and
   `agent.allows_tool("subagent")`; quick chats never get it. `tools_for_subagent` exposes the
-  agent-filtered builtins minus `{subagent, ask_user, memory, workflow_plan, workflow_update}`.
+  agent-filtered builtins minus `{subagent, ask_user, memory, workflow_plan, workflow_update, vision_analyze}`.
   The desktop/new-task checkbox and Settings → Subagents feed `task.subagents_enabled` and
   `settings.subagents.max_parallel` (clamped 1–10, default 3).
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the base schemas are ~10.6 KB of JSON (~2.6k tokens, counted once in the cached
+- **Size**: the base schemas are ~11 KB of JSON (~2.7k tokens, counted once in the cached
   prefix); adding `subagent` adds ~1.5 KB when the feature is on. MCP/custom tools never enter the schema list (their existence is mentioned in the
   operating rules, and the agent calls them through the `shell` tool using the CLI).
 
@@ -384,6 +390,13 @@ parsing/403/non-JSON, auto fallback order, worker envelope parsing, executor JSO
 disabled-setting errors, schema/approval/prompt gating. Live-network behaviour was verified
 manually (real ddgs search + docs.python.org extraction).
 
+### `vision_analyze`
+
+Handled by `TaskSession._handle_vision_analyze` (runtime.py): validates the image path inside
+the workspace, encodes it (`tools/vision.py`), calls `auxiliary.aux_complete_vision` with the
+`auxiliary.vision` target (defaults to the task model), logs usage under purpose `vision`, and
+returns the analysis text. Images never enter the conversation history.
+
 ### `workflow_plan` / `workflow_update`
 
 Handled by `TaskSession._handle_workflow_plan` / `_handle_workflow_update` (see
@@ -405,7 +418,7 @@ tabs reload.
 ```python
 MUTATING_TOOLS = {"write_file", "edit_file", "shell"}                       # approval.py
 # both sets live in tools/schemas.py (imported by approval.py and server/api.py):
-SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory",
+SAFE_TOOLS = {"read_file", "skill_view", "ask_user", "memory", "vision_analyze",
               "workflow_plan", "workflow_update", "web_search", "web_extract"}             # never ask
 READ_ONLY_TOOLS = {"read_file", "skill_view", "web_search", "web_extract"}  # auto mode lets these through
 needs_approval(settings, mode, tool, args, read_only=…)

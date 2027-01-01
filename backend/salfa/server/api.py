@@ -397,7 +397,7 @@ async def list_tools(request: Request, task_id: str | None = None) -> dict[str, 
         fn = t["function"]
         builtin.append({
             "name": fn["name"], "description": fn["description"], "source": "builtin",
-            "read_only": fn["name"] in READ_ONLY_TOOLS,
+            "read_only": fn["name"] in READ_ONLY_TOOLS or fn["name"] == "vision_analyze",
             "safe": fn["name"] in SAFE_TOOLS,
             "input_schema": fn["parameters"],
         })

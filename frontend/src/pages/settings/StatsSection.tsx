@@ -22,6 +22,7 @@ const PURPOSE_LABEL: Record<string, string> = {
   title: 'Title generation',
   compaction: 'Context compaction',
   reflection: 'Reflection (learning)',
+  vision: 'Vision (images)',
   skill_assist: 'Skill assistant',
   review: 'Review',
 };

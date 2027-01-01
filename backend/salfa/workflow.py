@@ -369,7 +369,7 @@ def status_text(plan: dict[str, Any] | None) -> str:
         + (f", {counts['in_progress']} in progress" if counts["in_progress"] else "")
         + (f", {counts['added']} added later" if counts["added"] else ""),
         *status_lines(plan, note_limit=120),
-        "Keep the Workflow tab current: mark the active step done with a short note via workflow_update, and use add_steps for work outside the plan.",
+        "Update the plan at milestones: mark the active step done with a short note via workflow_update, and use add_steps for work outside the plan.",
         "</workflow-status>",
     ]
     return "\n".join(lines)
@@ -394,8 +394,8 @@ def plan_result_text(plan: dict[str, Any], prefix: str = "") -> str:
 
 
 # Static instructions stamped into the task's system prompt epoch (never rebuilt mid-task).
-PROMPT_INSTRUCTIONS = """You maintain the task's live execution plan, shown to the user as a diagram in the Workflow tab.
-- REQUIRED FIRST ACTION: for every regular task — including small single-file scripts like games, utilities or one-file web pages — call `workflow_plan` as your very first tool call, BEFORE any shell, read_file, write_file or edit_file call, with a short goal and 2-8 clear, verifiable ordered steps. The Workflow tab stays empty until you do, and there is no exception for tasks that look simple. (Pure conversation and quick chats never use this tool.)
-- As you work, keep the plan current with `workflow_update`: mark the step you are doing `in_progress` (planned steps start in order automatically) and mark a step `done` with a one-line `note` as soon as it is finished. Use `skipped` with the reason if you drop a step and `blocked` if something prevents it.
-- If you get stuck, change approach, or discover work that was not in your original plan, call `workflow_update` with `add_steps` (optionally `insert_after` an existing step id); added steps are recorded as "added" so the user can tell them apart from the initial plan.
-- The plan is the user's progress view: update it before every final answer, never leave a finished step in progress, and in your final summary mention what was planned vs added later."""
+PROMPT_INSTRUCTIONS = """You can keep a live execution plan for the user in the Workflow tab.
+- `workflow_plan` is optional: use it when the task has several distinct phases or will take many steps, and skip it for quick single-deliverable requests — start working directly instead. It is never required first and is not a substitute for doing the work.
+- Once a plan exists, keep it current with `workflow_update` at meaningful milestones: mark the active step `in_progress` and a finished step `done` with a short outcome `note`; use `skipped`/`blocked` with a reason when needed. Batch updates instead of updating after every command.
+- If you discover work outside the plan, call `workflow_update` with `add_steps` (optionally `insert_after` an existing step id); added steps are recorded as "added".
+- Before your final answer close out the plan so no completed step is left in progress; if a plan exists, briefly mention what was planned vs added later."""

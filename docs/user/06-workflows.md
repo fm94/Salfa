@@ -30,30 +30,30 @@ executed** and **Timeline** — with the same progress summary available in the 
   planned from the beginning and what changed along the way. Its tab shows the event count.
 
 The tab is read-only: the plan is the agent's record of intent and progress. It updates live
-while the task runs and survives reloads and restarts (it is stored on the task). The agent is
-instructed to make `workflow_plan` its **very first tool call** on every regular task — even a
-small single-file script — so the Workflow tab fills in immediately. If a task was started
-before that rule (or the model ignored it), the empty tab explains this and offers **Ask agent
-to create plan**, which sends one short turn asking the agent to call `workflow_plan`; the
-diagram appears as soon as the tool call lands.
+while the task runs and survives reloads and restarts (it is stored on the task). Planning is
+optional: the agent is told to use `workflow_plan` for tasks with several distinct phases (and
+to skip it for quick single-deliverable requests), so the Workflow tab may stay empty on small
+tasks. The empty tab explains this and offers **Ask agent to create plan**, which sends one
+short turn asking the agent to call `workflow_plan`; the diagram appears as soon as the tool
+call lands.
 
 ## How the agent plans and updates
 
 When a task starts, the agent receives two built-in tools (they are not offered to quick
-chats):
+chats; using them is optional and recommended for multi-step work):
 
 | Tool | Purpose |
 | --- | --- |
-| `workflow_plan(goal, steps)` | Create the initial plan once at the beginning of the task: an ordered list of clear steps (`title`, optional `description`). The first step starts as *in progress*. |
-| `workflow_update(step_id?, status?, note?, add_steps?, insert_after?)` | Keep the plan current: mark the current step `in_progress` or `done` with a short note, `skipped`/`blocked` with a reason, or add steps discovered during execution (`add_steps`, optionally after an existing step id). |
+| `workflow_plan(goal, steps)` | Create the plan once for a multi-step task: an ordered list of clear steps (`title`, optional `description`). The first step starts as *in progress*. |
+| `workflow_update(step_id?, status?, note?, add_steps?, insert_after?)` | Keep the plan current at milestones: mark the current step `in_progress` or `done` with a short note, `skipped`/`blocked` with a reason, or add steps discovered during execution (`add_steps`, optionally after an existing step id). |
 
 - When a step is marked `done` or `skipped`, the next pending step automatically becomes
   *in progress* so the diagram keeps showing where the agent is.
 - If the agent gets stuck or needs a new approach, it calls `workflow_update` with
   `add_steps`; the new steps get ids (`s4`, …), are labelled **Added later** and are inserted
   after the chosen step (or appended at the end).
-- The agent is instructed to update the workflow before every final answer and to mention
-  planned vs. added work in its summary.
+- The agent is instructed to close out the plan before its final answer if a plan exists and
+  to mention planned vs. added work in its summary.
 - Each subsequent user message carries a compact `<workflow-status>` block with the current
   plan at its tail (cache-safe — the system prompt is not rebuilt mid-task). The agent's tool
   reply also returns the updated plan and the next step to work on.

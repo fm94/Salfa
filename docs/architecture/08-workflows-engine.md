@@ -1,8 +1,9 @@
 # 8. Task workflow plans
 
-Every regular task carries its own execution plan in `tasks.workflow` (JSON). The agent
-creates it at the start with the `workflow_plan` tool and keeps it current with
-`workflow_update`. There is no global workflow store, no `workflows.json`, no stage palette and
+Every regular task carries its own execution plan in `tasks.workflow` (JSON). Planning is
+optional: the agent can create a plan with the `workflow_plan` tool when a task has several
+distinct phases, and keeps it current with `workflow_update`; quick single-deliverable tasks
+may run without a plan. There is no global workflow store, no `workflows.json`, no stage palette and
 no `workflow_complete` tool anymore — those were removed in 0.6.0.
 
 - Pure plan logic: `backend/salfa/workflow.py` (creation, updates, validation, rendering).
@@ -114,7 +115,7 @@ Progress: 2/4 done, 1 in progress, 1 added later
 [s2] ✓ Implement
 [s3] ○ Run tests
 [s4] ○ Fix flaky test [added]
-Keep the Workflow tab current: mark the active step done with a short note via workflow_update, and use add_steps for work outside the plan.
+Update the plan at milestones: mark the active step done with a short note via workflow_update, and use add_steps for work outside the plan.
 </workflow-status>
 ```
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3, Bot, Brain, Check, Cpu, GitFork, Info, KeyRound, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
+  BarChart3, Bot, Brain, Check, Cpu, Eye, GitFork, Info, KeyRound, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
@@ -121,13 +121,14 @@ function GeneralSection() {
 
 /* ----------------------------------------------------------- models & aux */
 
-const AUX_ROWS: { purpose: 'title' | 'compaction' | 'reflection'; label: string; icon: typeof Info; desc: string }[] = [
+const AUX_ROWS: { purpose: 'title' | 'compaction' | 'reflection' | 'vision'; label: string; icon: typeof Info; desc: string }[] = [
   { purpose: 'title', label: 'Title generation', icon: Info, desc: 'Names a new task from its first message. Runs once per task.' },
   { purpose: 'compaction', label: 'Context compaction', icon: Info, desc: 'Summarizes earlier messages into a handoff note when the context fills.' },
   { purpose: 'reflection', label: 'Reflection (learning)', icon: Brain, desc: 'Reviews a finished turn and proposes memory updates and new skills.' },
+  { purpose: 'vision', label: 'Vision (image analysis)', icon: Eye, desc: 'Analyzes screenshots and images passed to the vision_analyze tool.' },
 ];
 
-function AuxRow({ purpose, label, desc, icon: Icon }: { purpose: 'title' | 'compaction' | 'reflection'; label: string; desc: string; icon: typeof Info }) {
+function AuxRow({ purpose, label, desc, icon: Icon }: { purpose: 'title' | 'compaction' | 'reflection' | 'vision'; label: string; desc: string; icon: typeof Info }) {
   const settings = useStore((s) => s.settings)!;
   const toast = useStore((s) => s.toast);
   const aux: AuxTask = settings.auxiliary[purpose];

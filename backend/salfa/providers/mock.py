@@ -165,6 +165,14 @@ class MockClient:
 
         if "[reflection]" in (req.system or ""):
             text = _reflection_json(req)
+        elif req.purpose == "vision":
+            has_img = any(
+                isinstance(m.get("content"), list)
+                and any(isinstance(p, dict) and p.get("type") == "image_url" for p in m["content"])
+                for m in req.messages
+            )
+            detail = re.sub(r"\s+", " ", last_user).strip()[:160]
+            text = f"Mock vision analysis ({'image received' if has_img else 'no image'}): {detail}"
         elif "[compaction]" in (req.system or ""):
             # structured checkpoint template (see agent/compact.py COMPACT_SYSTEM)
             text = (
@@ -291,6 +299,18 @@ class MockClient:
                 tool_calls = [{"id": new_id("call", 4), "name": "shell", "arguments": dumps({"command": "python3 -m compileall -q ."})}]
             else:
                 text = "Implemented and verified."
+        elif last.get("role") == "user" and last_user.startswith("mock:vision "):
+            rest = last_user[len("mock:vision ") :].split("<workflow-status>")[0].strip()
+            path, _, question = rest.partition("::")
+            tool_args: dict[str, Any] = {"image_url": path.strip()}
+            if question.strip():
+                tool_args["question"] = question.strip()
+            tool_calls = [{"id": new_id("call", 4), "name": "vision_analyze", "arguments": dumps(tool_args)}]
+        elif last.get("role") == "tool" and last.get("tool_name") == "vision_analyze" and "mock:vision " in str(
+            ("\n".join(user_texts))
+        ):
+            preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:240]
+            text = f"Vision result used: {preview}"
         elif last.get("role") == "tool":
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
             text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"

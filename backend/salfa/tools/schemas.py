@@ -7,15 +7,14 @@ from typing import Any
 from ..tool_sets import WEB_TOOL_NAMES, WORKFLOW_TOOL_NAMES
 
 # Tools that never need approval and are auto-allowed in every mode.
-SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_plan", "workflow_update", "web_search", "web_extract"}
+SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "workflow_plan", "workflow_update", "web_search", "web_extract", "vision_analyze"}
 # Tools that only read state (no side effects on the machine or project).
 READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}
 
 # Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
 # Task workflow tools: appended to every regular task (never offered in quick chats).
-
 BUILTIN_TOOL_NAMES = [
-    "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
+    "shell", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
     "web_search", "web_extract", "workflow_plan", "workflow_update",
 ]
 
@@ -115,6 +114,21 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
         ["pattern"],
     ),
     _fn(
+        "vision_analyze",
+        (
+            "Look at an image and return a detailed text analysis (visible text, dialogs, layout, state) "
+            "from the configured vision model. Use it for screenshots, QEMU/VNC screendumps, rendered UIs and "
+            "diagrams instead of guessing from file heuristics or dumping raw pixels. Accepts local PNG, JPEG, "
+            "GIF, WebP or PPM files inside the workspace (PPM is converted automatically). Ask a specific "
+            "question when you need one detail; images are not kept in the conversation, only the analysis text."
+        ),
+        {
+            "image_url": {"type": "string", "description": "Path to the image file (relative to the working directory, or absolute inside the workspace)."},
+            "question": {"type": "string", "description": "Optional specific question about the image (default: describe it in detail, including all text)."},
+        },
+        ["image_url"],
+    ),
+    _fn(
         "ask_user",
         "Ask the user a question when you need a decision or missing information. Blocks until they answer. Optionally offer choices.",
         {
@@ -196,11 +210,10 @@ WORKFLOW_TOOLS: list[dict[str, Any]] = [
     _fn(
         "workflow_plan",
         (
-            "REQUIRED first tool call for every regular task — call it before any shell, read_file, write_file or edit_file call, "
-            "even for small single-file scripts or games. Create the task's initial execution plan, shown to the user as a live "
-            "diagram in the Workflow tab. Pass a short goal and an ordered list of clear, verifiable steps (typically 2-8). "
-            "The Workflow tab stays empty until this is called. Planned steps are labeled 'planned'; use workflow_update to track "
-            "progress and add steps discovered later."
+            "Create the task's live execution plan (shown as a diagram in the Workflow tab). Optional: use it "
+            "when the task has several distinct phases or will take many steps; for quick single-deliverable "
+            "requests skip it and start working directly. Pass a short goal and 2-8 ordered, verifiable steps. "
+            "Call it at most once; track progress and add newly discovered work with workflow_update."
         ),
         {
             "goal": {"type": "string", "description": "Short one-line goal of the task."},
@@ -223,11 +236,11 @@ WORKFLOW_TOOLS: list[dict[str, Any]] = [
     _fn(
         "workflow_update",
         (
-            "Update the task's live workflow plan in the Workflow tab. Mark the step you are doing 'in_progress' and "
-            "each finished step 'done' with a short note as soon as it is finished (or 'skipped' with the reason); "
-            "call it before your final answer so no finished step stays open. If you get stuck, change approach or "
-            "discover work not in the original plan, pass add_steps (optionally insert_after a step id) — added steps "
-            "are labeled 'added' in the diagram. step_id is the id shown in brackets, e.g. s1."
+            "Update the task's live workflow plan (only after workflow_plan created one). At meaningful milestones, "
+            "mark finished steps 'done' with a short outcome note and the current step 'in_progress'; use 'skipped' "
+            "or 'blocked' with a reason when needed. Batch updates instead of calling it after every command. When "
+            "work outside the plan appears, pass add_steps (optionally insert_after a step id). Before your final "
+            "answer close out the plan so no completed step stays open. step_id is the id shown in brackets, e.g. s1."
         ),
         {
             "step_id": {"type": "string", "description": "Existing step id to update (e.g. s1)."},
@@ -287,7 +300,7 @@ SUBAGENT_TOOLS = [SUBAGENT_TOOL]
 SUBAGENT_TOOL_NAMES = {"subagent"}
 # Tools never offered to a subagent (no user interaction, no global memory edits, no workflow
 # ownership, no recursive delegation).
-SUBAGENT_EXCLUDED_TOOLS = {"subagent", "ask_user", "memory", "workflow_plan", "workflow_update"}
+SUBAGENT_EXCLUDED_TOOLS = {"subagent", "ask_user", "memory", "workflow_plan", "workflow_update", "vision_analyze"}
 
 
 def subagents_enabled_for(task: dict[str, Any], agent: Any, settings: Any = None) -> bool:

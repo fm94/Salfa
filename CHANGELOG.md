@@ -9,6 +9,37 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **Vision tool** — the new `vision_analyze` built-in inspects local images inside the
+  workspace (PNG, JPEG, GIF, WebP and PPM/QEMU screendumps, with PPM converted to PNG by a
+  stdlib-only encoder) through a new auxiliary **Vision** model purpose (defaults to the task
+  model, reasoning effort `low`, configurable under Settings → Models & auxiliary or
+  `auxiliary.vision`). Only the text analysis enters the conversation; usage is logged under
+  purpose `vision`. Subagents do not receive the tool.
+- **Shell Python fallback** — the shell tool appends Salfa's own interpreter directory to
+  `PATH`, so `python3` helper scripts work even in minimal containers without a system Python;
+  project interpreters on the existing `PATH` keep precedence.
+
+### Changed
+
+- **Adaptive workflow planning** — `workflow_plan` is now optional and recommended for
+  multi-step tasks instead of being a mandatory first call on every task; milestone updates are
+  batched and the plan is closed out before the final answer. This removes a forced extra turn
+  and repeated bookkeeping calls from quick tasks while keeping the Workflow tab for planning.
+- **Leaner agent guidance** — prompt rules now ask for proportionate effort (stop once the
+  deliverable and its natural checks pass, avoid unrelated optional side-chases), canonical
+  library/default APIs, consistent parser normalization, detached background services, and
+  inspecting screenshots with `vision_analyze` instead of pixel heuristics.
+
+### Fixed
+
+- **Shell hanging on daemonized services** — `shell` now returns as soon as the direct
+  command exits instead of waiting for background daemons (e.g. `nginx`) that inherited the
+  stdout/stderr pipes to close them; a command that started a service no longer stalls until
+  the shell timeout while the service keeps running. Detached readers are cancelled after a
+  short drain grace, and timeout/cancel still kills the process group cleanly.
+
 ## [0.12.0] - 2026-12-31
 
 ### Fixed

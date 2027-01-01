@@ -76,3 +76,46 @@ async def aux_complete(
     out["provider_id"] = target.provider_id
     out["model_id"] = target.model_id
     return out
+
+
+async def aux_complete_vision(
+    settings: SettingsManager,
+    task: dict[str, Any] | None,
+    *,
+    image_data_url: str,
+    question: str,
+    system: str = "",
+    max_tokens: int | None = None,
+    capture: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Analyze one image with the auxiliary vision target (defaults to the task model).
+
+    Sends an OpenAI-style multimodal user message (text + image_url data URL) and returns
+    the text description. Raises ProviderError when the vision purpose is disabled or fails.
+    """
+    target = resolve_aux(settings, "vision", task)
+    if target is None:
+        raise ProviderError(
+            "Image analysis is disabled (auxiliary.vision.enabled is false).",
+            code="vision_disabled",
+        )
+    if capture is not None:
+        capture["provider_id"] = target.provider_id
+        capture["model"] = target.model_id
+    client = get_client(target.provider)
+    content = [
+        {"type": "text", "text": question.strip() or "Describe this image in detail, including all visible text."},
+        {"type": "image_url", "image_url": {"url": image_data_url}},
+    ]
+    req = ChatRequest(
+        system=system,
+        messages=[{"role": "user", "content": content}],
+        tools=[],
+        effort=target.effort,
+        max_tokens=max_tokens if max_tokens is not None else min(int(target.model.get("max_tokens") or 2048), 2048),
+        purpose="vision",
+    )
+    out = await client.complete(target.model, req, capture=capture)
+    out["provider_id"] = target.provider_id
+    out["model_id"] = target.model_id
+    return out

@@ -29,17 +29,20 @@ without `path` search all workspace folders at once.
 | `edit_file` | Apply a precise edit (`path`, `old_string`, `new_string`, `replace_all`). Tolerates CRLF files, typographic quotes, trailing-whitespace and pasted line-number prefixes; reports closest lines on a miss, names the line numbers when ambiguous, and treats an already-applied edit as a no-op. | asks unless allowed by rule |
 | `grep` | Search file contents (`pattern` regex or `literal: true`, optional `path`, `include` glob like `*.py` / `*.{ts,tsx}`, `case_sensitive`, `limit` ≤ 500). Without `path` it searches the whole workspace (primary folder + extra workspace folders); paths inside an extra folder come back as `<folder>/path`. Skips `.git`, `node_modules`, `.venv`, build dirs; returns `file:` / `Line N: text` groups. | never asks |
 | `glob` | Find files by glob pattern (`**/*.py`, `*.md`; optional `path`, `limit` ≤ 500). Same skip list and workspace-wide default; returns sorted paths (workdir-relative for the primary folder, `<folder>/…` for extra folders). | never asks |
+| `vision_analyze` | Look at a local image inside the workspace (`image_url` path plus optional `question`) and return a text analysis (visible text, dialogs, layout, state) from the auxiliary **Vision** model. Accepts PNG, JPEG, GIF, WebP and PPM (converted automatically); images are not added to the conversation, only the analysis text. Use it for screenshots, QEMU/VNC screendumps and rendered UIs instead of pixel heuristics. | never asks |
 | `ask_user` | Ask you a question (`question`, optional `options`); the task pauses with a question card until you answer. | never asks |
 | `memory` | Add / replace / remove entries in `MEMORY.md` or `USER.md`, with budget enforcement. | never asks |
 | `skill_view` | Load a skill's `SKILL.md` (or a linked file) by name. | never asks |
 | `web_search` | Free, keyless web search (DuckDuckGo metasearch via `ddgs`, or your own SearXNG). Returns JSON results with title, URL and snippet. Needs Web access enabled. | never asks |
 | `web_extract` | Fetch up to 5 URLs and return clean readable markdown/text (long pages truncated head+tail). Needs Web access enabled. | never asks |
-| `workflow_plan` | Regular tasks only: create the initial task plan (`goal`, ordered `steps`). Shown live in the Workflow tab. | never asks |
+| `workflow_plan` | Regular tasks only (optional, for multi-step work): create the task plan (`goal`, ordered `steps`). Shown live in the Workflow tab. | never asks |
 | `workflow_update` | Regular tasks only: mark a step `done`/`in_progress`/`skipped`/`blocked` with a note, or add steps discovered during execution (`add_steps`, optional `insert_after`). | never asks |
 
 The shell tool's environment includes `SALFA_HOME`, `SALFA_TASK_ID`, `SALFA_WORKDIR`,
 `SALFA_SERVER_URL`, `SALFA_TOKEN` (for the CLI bridge) and puts `<home>/bin` on `PATH` (so
-`salfa` and any shims you drop there work). Each agent can turn built-ins off in its
+`salfa` and any shims you drop there work). `PATH` also gets Salfa's own interpreter directory
+appended as a fallback, so `python3` helper scripts work even in minimal containers without a
+system Python (existing project interpreters keep precedence). Each agent can turn built-ins off in its
 *Tools* list; a call to a disabled/unknown tool returns an explanatory error to the model.
 
 **Agent-loop behaviour the Tools page doesn't show** (see [architecture 02](../architecture/02-agent-core.md)):

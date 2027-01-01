@@ -224,7 +224,9 @@ def build_system_prompt(
                 "Batch independent work into a single step — issue several read_file/grep/glob calls together (consecutive read-only calls run concurrently), "
                 "don't re-read files that haven't changed, and prefer one focused edit over many tiny edits. Only serialize calls when a later call depends on an earlier result."
             ),
-            shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`.",
+            shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`. "
+            "For long-running services start them detached (`setsid ... </dev/null >log 2>&1 &`, or the platform equivalent), "
+            "then wait and verify the listener/health before continuing.",
             (
                 "Large outputs are truncated automatically (head+tail) and the full text is saved to the file named in the note — read that file or narrow the command "
                 "instead of re-running a huge command. Never assume a command succeeded — check exit codes and output."
@@ -244,6 +246,19 @@ def build_system_prompt(
             (
                 "Fix root causes, not symptoms: when you find a bug, check sibling call paths for the same flaw and fix the class. "
                 "When fixing linter/type errors on a file, stop after about three attempts and explain the blocker rather than looping."
+            ),
+            (
+                "Keep effort proportionate: stop once the requested deliverable is complete and its relevant checks pass. "
+                "Do not chase unrelated pre-existing failures, optional features or hardware/debug modes, or cosmetic edge cases "
+                "that the task does not ask for; if a side investigation is not needed for the deliverable, drop it and finish. "
+                "Inspect a screenshot, rendered UI or image with `vision_analyze` (local PNG/JPEG/GIF/WebP/PPM path plus a specific "
+                "question) instead of guessing from pixel statistics or dumping raw pixel arrays."
+            ),
+            (
+                "Follow the requested tool or library through its documented canonical/default API (including default prompts and "
+                "wrappers). Do not replace it with simplified hand-rolled logic when the task names the library; if variants disagree, "
+                "prefer the canonical default path. For transformations that allow parser normalization, run every input through the "
+                "same parser/serializer consistently; when exact bytes are required, leave untouched inputs byte-identical."
             ),
             (
                 "Before you finish, run the relevant tests/linter/build and confirm they pass. Do not claim something works unless you verified it (ran the test, the build or the command); "
@@ -301,8 +316,8 @@ def build_system_prompt(
 
     # Cache-friendly order (Hermes / OpenCode): stable identity + rules first, then project
     # context (standards, memory, skills, custom), the volatile tail (host, working directory,
-    # date, git branch), and finally the task-only execution-plan rule so the model reads the
-    # mandatory workflow_plan instruction last. Within one prompt epoch bytes are frozen.
+    # date, git branch), and finally the task-only optional execution-plan guidance. Within
+    # one prompt epoch bytes are frozen.
     if ctx.standards and settings.standards.enabled:
         sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
 
@@ -424,7 +439,9 @@ def _build_subagent_prompt(
                 "Batch independent work into a single step — issue several read_file/grep/glob calls together (consecutive read-only calls run concurrently). "
                 "Only serialize calls when a later call depends on an earlier result."
             ),
-            shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`.",
+            shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`. "
+            "For long-running services start them detached (`setsid ... </dev/null >log 2>&1 &`, or the platform equivalent), "
+            "then wait and verify the listener/health before continuing.",
             (
                 "Large outputs are truncated automatically (head+tail) — narrow commands or read the saved file instead of re-running a huge command. "
                 "Never assume a command succeeded — check exit codes and output."

@@ -269,10 +269,9 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   edited_paths)` now also accepts interpreter invocations that mention an edited file/module
   stem (`python3 script.py`, inline heredocs, `node -e …`) and recognises `py_compile` /
   `node --check`; tests in `test_agent_loop_v2.py` cover both accepted and rejected commands.
-- **Workflow tab empty on a real task**: the prompt already had workflow rules but the model
-  skipped `workflow_plan` on a "simple" task (all tool calls were shell/write_file/edit_file).
-  The execution-plan section is now the final system-prompt section with a REQUIRED FIRST
-  ACTION rule (plus stronger `workflow_plan` tool description) and the empty Workflow tab
+- **Workflow tab empty on a real task**: planning is optional (the prompt recommends
+  `workflow_plan` for multi-step work and suggests skipping it for quick requests); the
+  execution-plan section remains the final system-prompt section, and the empty Workflow tab
   offers **Ask agent to create plan** (`wf-ask-plan`) to backfill a plan in one short turn.
 - **Workflow sub-tabs in e2e**: content is conditionally mounted, so `wf-breakdown-panel` and
   `wf-timeline-panel` assert `toHaveCount(0)` on the default plan tab, then click

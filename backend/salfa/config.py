@@ -79,6 +79,7 @@ class AuxSettings(_Model):
     title: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="off"))
     compaction: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="low"))
     reflection: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="low"))
+    vision: AuxTask = Field(default_factory=lambda: AuxTask(reasoning_effort="low"))
 
 
 # ---------------------------------------------------------------------------

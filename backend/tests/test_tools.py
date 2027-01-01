@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
+import time
 from pathlib import Path
 
 from conftest import mock_runtime, wait_idle, wait_until
 from salfa.tools.custom import TEMPLATE_YAML, CustomToolError, run_custom_tool
-from salfa.tools.executor import execute_builtin
+from salfa.tools.executor import build_shell_env, execute_builtin
 from salfa.tools.schemas import BUILTIN_TOOL_NAMES, BUILTIN_TOOLS
 
 
@@ -75,6 +78,22 @@ async def test_shell_tool_exit_code_env_and_timeout(home: Path, repo: Path):
     res = await execute_builtin(ctx, "shell", {"command": "echo out; echo oops >&2; exit 1"})
     assert "stderr" in res["content"] and "oops" in res["content"] and res["meta"]["exit_code"] == 1
 
+    # A daemon child that inherits the shell's pipes must not hold the tool open until timeout.
+    started = time.time()
+    res = await execute_builtin(ctx, "shell", {"command": "sleep 2 & echo daemon-started"})
+    assert res["ok"] and res["meta"]["exit_code"] == 0 and "daemon-started" in res["content"]
+    assert time.time() - started < 1.8, "shell waited for a detached background child's pipe"
+
+
+def test_shell_path_falls_back_to_salfa_python(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(repo))
+    env = build_shell_env(rt.tool_context(task))
+    py_dir = str(Path(sys.executable).resolve().parent)
+    assert py_dir in env["PATH"].split(os.pathsep)
+    # existing PATH entries stay ahead of the fallback directory
+    assert env["PATH"].split(os.pathsep).index(py_dir) >= 1
+
 
 async def test_memory_and_skill_view_tools(home: Path, repo: Path):
     rt = mock_runtime(home)
@@ -92,10 +111,10 @@ def test_tool_schemas_are_small_and_complete():
     from salfa.tools.schemas import WORKFLOW_TOOLS
 
     assert {t["function"]["name"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]} == set(BUILTIN_TOOL_NAMES)
-    assert len(BUILTIN_TOOL_NAMES) == 13
+    assert len(BUILTIN_TOOL_NAMES) == 14
     names = {t["function"]["name"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]}
     assert names == {
-        "shell", "read_file", "write_file", "edit_file", "grep", "glob", "ask_user", "memory", "skill_view",
+        "shell", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
         "web_search", "web_extract", "workflow_plan", "workflow_update",
     }
     for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:

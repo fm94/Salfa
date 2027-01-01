@@ -100,8 +100,23 @@ def build_shell_env(ctx: ToolContext) -> dict[str, str]:
         env["SALFA_SERVER_URL"] = ctx.server_url
     if ctx.token:
         env["SALFA_TOKEN"] = ctx.token
+    path = env.get("PATH", "")
     if ctx.bin_dir:
-        env["PATH"] = str(ctx.bin_dir) + os.pathsep + env.get("PATH", "")
+        path = str(ctx.bin_dir) + os.pathsep + path
+    # Fallback interpreter: minimal container images sometimes ship without any Python even
+    # though Salfa runs on one (source installs / bundled runtime). Append Salfa's own
+    # interpreter directory after the existing PATH so project interpreters still win, but
+    # `python3`/`python` works when the image has none (e.g. build/test helper scripts).
+    try:
+        py_dir = Path(sys.executable).resolve().parent
+        names = ("python.exe", "python3.exe", "python3", "python") if sys.platform == "win32" else ("python3", "python")
+        if any((py_dir / n).exists() for n in names):
+            entries = [p for p in path.split(os.pathsep) if p]
+            if str(py_dir) not in entries:
+                path = path + (os.pathsep if path else "") + str(py_dir)
+    except (OSError, RuntimeError):
+        pass
+    env["PATH"] = path
     return env
 
 
@@ -153,11 +168,64 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         stderr=asyncio.subprocess.PIPE,
         start_new_session=(sys.platform != "win32"),
     )
+    out_buf = bytearray()
+    err_buf = bytearray()
+
+    async def _drain(stream: asyncio.StreamReader, sink: bytearray) -> None:
+        while True:
+            chunk = await stream.read(65536)
+            if not chunk:
+                break
+            sink.extend(chunk)
+
+    t_out = asyncio.create_task(_drain(proc.stdout, out_buf))
+    t_err = asyncio.create_task(_drain(proc.stderr, err_buf))
+
+    async def _stop_readers(grace: float) -> None:
+        """Let readers hit EOF briefly, then detach pipes from daemonized descendants.
+
+        A service that daemonizes (e.g. `nginx`) forks a child inheriting the shell's
+        stdout/stderr. The direct shell process exits, but the pipe stays open while the
+        daemon runs; waiting for EOF would block until the shell timeout even though the
+        command already finished. Once the direct child is gone, only detached descendants
+        can hold the pipes, so stop reading after a short grace and return what we have.
+        """
+        _done, pending = await asyncio.wait({t_out, t_err}, timeout=grace)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+
     timed_out = False
+
+    async def _wait_exit(deadline: float) -> bool:
+        """Poll the direct child's returncode without waiting for inherited pipe EOF."""
+        while proc.returncode is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        return proc.returncode is not None
+
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-    except asyncio.TimeoutError:
-        timed_out = True
+        exited = await _wait_exit(time.monotonic() + timeout_s)
+        if not exited:
+            timed_out = True
+            try:
+                if sys.platform != "win32":
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                else:
+                    proc.kill()
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            await _wait_exit(time.monotonic() + 5.0)
+            await _stop_readers(grace=1.0)
+        else:
+            await _stop_readers(grace=0.25)
+    except asyncio.CancelledError:
         try:
             if sys.platform != "win32":
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
@@ -165,12 +233,12 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 proc.kill()
         except (ProcessLookupError, PermissionError, OSError):
             pass
-        try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=5)
-        except (asyncio.TimeoutError, Exception):  # noqa: BLE001
-            out, err = b"", b""
-    stdout = (out or b"").decode("utf-8", errors="replace")
-    stderr = (err or b"").decode("utf-8", errors="replace")
+        await _stop_readers(grace=0.2)
+        raise
+    out = bytes(out_buf)
+    err = bytes(err_buf)
+    stdout = out.decode("utf-8", errors="replace")
+    stderr = err.decode("utf-8", errors="replace")
     duration_ms = int((time.time() - started) * 1000)
     parts: list[str] = []
     if stdout:
@@ -252,6 +320,11 @@ def _resolve(ctx: ToolContext, path: Any, *, must_exist: bool = False) -> Path |
     if must_exist and not target.exists():
         return f"file not found: {path}"
     return target
+
+
+def resolve_tool_path(ctx: ToolContext, path: Any, *, must_exist: bool = False) -> Path | str:
+    """Public wrapper around the workspace path resolver (used by runtime tool handlers)."""
+    return _resolve(ctx, path, must_exist=must_exist)
 
 
 def _display_path(ctx: ToolContext, target: Path) -> str:

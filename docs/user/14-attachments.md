@@ -5,7 +5,7 @@ Salfa has **two conversation modes**:
 | Mode | Workspace | Tools | Task extras |
 | --- | --- | --- | --- |
 | **Quick chat** | none | always `web_search` + `web_extract` (while Web access is on) | none |
-| **Task** | one or more project folders | its agent's tools + `workflow_plan` / `workflow_update` | workflow plan, change review, PR links, task states |
+| **Task** | one or more project folders | its agent's tools (incl. `vision_analyze`) + optional `workflow_plan` / `workflow_update` | workflow plan, change review, PR links, task states |
 
 Both modes support **image and file attachments** on messages, and both render **inline
 images** (including screenshots produced by the agent) in the transcript.

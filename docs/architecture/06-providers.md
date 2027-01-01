@@ -344,6 +344,10 @@ aux_complete(settings, purpose, task, system, user_text, max_tokens):
     req = ChatRequest(system, [user user_text], tools=[], effort=target.effort,
                       max_tokens=max_tokens or min(model.max_tokens or 4096, 8192), purpose=purpose)
     out = await client.complete(target.model, req); out += {provider_id, model_id}
+
+aux_complete_vision(settings, task, image_data_url, question, system=""):
+    same routing for purpose="vision"; user content is a multimodal list
+    [{type:"text", text:question}, {type:"image_url", image_url:{url:data_url}}]; default effort "low"
 ```
 
 Callers: title generation (`max_tokens=40`), compaction (`summary_max_tokens`), reflection
