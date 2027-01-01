@@ -9,6 +9,8 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-01
+
 ### Added
 
 - **Background shell processes** — `shell` accepts `background: true` and returns immediately
