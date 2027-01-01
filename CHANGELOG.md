@@ -9,6 +9,8 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
 ### Added
 
 - **Vision tool** — the new `vision_analyze` built-in inspects local images inside the
