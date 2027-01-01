@@ -1507,7 +1507,8 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   // Tools page lists the two free web tools as read-only, never-gated built-ins
   await page.locator('.navitem', { hasText: 'Tools' }).click();
   const tiles = page.getByTestId('builtin-tool');
-  await expect(tiles).toHaveCount(13);
+  await expect(tiles).toHaveCount(14);
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="vision_analyze"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="workflow_plan"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="workflow_update"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="grep"]')).toContainText('read-only');
