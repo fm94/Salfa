@@ -53,6 +53,8 @@ class ToolContext:
     # Additional workspace folders (name → path) from the task's extra_dirs. File tools accept
     # absolute paths inside any of them and `<name>/…` paths relative to their root.
     extra_roots: dict[str, Path] = field(default_factory=dict)
+    # Background process registry owned by the runtime (None in isolated tool tests).
+    processes: Any = None
 
     def skill_disabled(self) -> list[str]:
         return list(self.settings.skills.disabled)
@@ -158,6 +160,45 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             timeout_s = max(1.0, min(600.0, float(args["timeout_ms"]) / 1000.0))
         except (TypeError, ValueError):
             pass
+    if bool(args.get("background")):
+        if ctx.processes is None:
+            return _err("background processes are not available in this context")
+        started_bg = time.time()
+        spawned = await ctx.processes.spawn(
+            task_id=str(ctx.task_id or ""),
+            command=command.strip(),
+            argv=_shell_argv(command),
+            env=build_shell_env(ctx),
+            cwd=cwd,
+            workdir=str(cwd),
+        )
+        if not spawned.get("ok"):
+            return _err(spawned.get("error") or "could not start background process")
+        proc = spawned.get("process") or {}
+        content = (
+            "Running in background.\n"
+            f"process_id: {proc.get('id')}\n"
+            f"pid: {proc.get('pid')}\n"
+            f"command: {proc.get('command')}\n"
+            f"workdir: {proc.get('workdir')}\n"
+            "status: running\n"
+            "Continue working on other things while it runs; use "
+            "process_manage(action=\"poll\"|\"log\"|\"wait\"|\"kill\", process_id=...) to inspect or manage it. "
+            "For a server the user needs, leave it running, verify its port/health, and report its URL; "
+            "for a bounded build/test, wait for its result before relying on it."
+        )
+        return _ok(
+            content,
+            background=True,
+            process_id=proc.get("id"),
+            status="running",
+            exit_code=None,
+            pid=proc.get("pid"),
+            command=proc.get("command"),
+            cwd=proc.get("workdir"),
+            started_at=proc.get("started_at"),
+            duration_ms=int((time.time() - started_bg) * 1000),
+        )
     started = time.time()
     proc = await asyncio.create_subprocess_exec(
         *_shell_argv(command),
@@ -263,6 +304,106 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         "content": content,
         "meta": {"exit_code": exit_code, "duration_ms": duration_ms, "cwd": str(cwd), **capped.meta()},
     }
+
+
+# ---------------------------------------------------------------------------
+# background process management
+# ---------------------------------------------------------------------------
+
+def _proc_elapsed(p: dict[str, Any]) -> float:
+    started = float(p.get("started_at") or 0)
+    ended = p.get("ended_at")
+    if ended is not None:
+        return max(0.0, float(ended) - started)
+    return max(0.0, time.time() - started) if started else 0.0
+
+
+async def run_process_manage(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """Manage background processes launched by shell(background=true)."""
+    if ctx.processes is None:
+        return _err("background processes are not available in this context")
+    action = str(args.get("action") or "").strip().lower()
+    if action not in ("list", "poll", "log", "wait", "kill"):
+        return _err("process_manage requires `action` one of: list, poll, log, wait, kill")
+    task_id = str(ctx.task_id or "")
+    if action == "list":
+        procs = ctx.processes.list_task(task_id)
+        if not procs:
+            return _ok("No background processes for this task.", processes=[])
+        lines: list[str] = []
+        for p in procs:
+            status = str(p.get("status") or "running")
+            exit_code = p.get("exit_code")
+            tail = f" exit={exit_code}" if exit_code is not None else ""
+            lines.append(f"- {p.get('id')}  {status}{tail}  {int(_proc_elapsed(p))}s  {p.get('command')}")
+        return _ok("Background processes:\n" + "\n".join(lines), processes=procs)
+
+    process_id = str(args.get("process_id") or args.get("session_id") or args.get("id") or "").strip()
+    if not process_id:
+        return _err(f"process_manage {action} requires `process_id` (returned by shell(background=true))")
+
+    if action == "poll":
+        res = ctx.processes.poll(process_id, task_id=task_id)
+    elif action == "log":
+        res = ctx.processes.log(process_id, task_id=task_id)
+    elif action == "kill":
+        res = await ctx.processes.kill(process_id, task_id=task_id)
+    else:
+        timeout_s = 30.0
+        if args.get("timeout_ms") is not None:
+            try:
+                timeout_s = max(0.1, min(600.0, float(args["timeout_ms"]) / 1000.0))
+            except (TypeError, ValueError):
+                pass
+        res = await ctx.processes.wait(process_id, task_id=task_id, timeout_s=timeout_s)
+    if not res.get("ok"):
+        return _err(res.get("error") or "process_manage failed", action=action, process_id=process_id)
+
+    p = res.get("process") or {}
+    status = res.get("status") or p.get("status") or "running"
+    exit_code = res.get("exit_code", p.get("exit_code"))
+    parts = [
+        f"status: {status}",
+        f"process_id: {p.get('id') or process_id}",
+        f"command: {p.get('command') or ''}",
+    ]
+    if exit_code is not None:
+        parts.append(f"exit_code: {exit_code}")
+    if p.get("pid") is not None:
+        parts.append(f"pid: {p.get('pid')}")
+    timed_out = bool(res.get("timed_out"))
+    if timed_out:
+        parts.append("timed_out: true (still running — poll/kill it or wait again)")
+    if res.get("already_finished"):
+        parts.append("already_finished: true")
+    limit = int(ctx.settings.agent.shell.max_output_chars or 30_000)
+    capped = limit_output(
+        res.get("output") or "",
+        max_lines=MAX_LINES,
+        max_bytes=limit,
+        spill_dir=ctx.spill_dir,
+        label=f"process-{process_id}",
+    )
+    if action in ("poll", "log", "wait"):
+        if capped.text:
+            label = "new output" if action == "poll" else "output"
+            parts.append(f"{label}:\n{capped.text}")
+        else:
+            parts.append("output: (no new output)" if action == "poll" else "output: (none)")
+        if res.get("truncated"):
+            parts.append("note: earlier output was too large; only the latest output was returned (use log to see the tail).")
+    content = "\n".join(parts)
+    return _ok(
+        content,
+        process_id=p.get("id") or process_id,
+        status=status,
+        exit_code=exit_code,
+        pid=p.get("pid"),
+        command=p.get("command") or "",
+        background=True,
+        timed_out=timed_out,
+        **capped.meta(),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1000,6 +1141,8 @@ async def execute_builtin(ctx: ToolContext, name: str, args: dict[str, Any]) -> 
     started = time.time()
     if name == "shell":
         return await run_shell(ctx, args)
+    if name == "process_manage":
+        return await run_process_manage(ctx, args)
     if name == "read_file":
         return read_file_sync(ctx, args)
     if name == "write_file":

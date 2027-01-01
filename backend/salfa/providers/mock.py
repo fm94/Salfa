@@ -311,6 +311,23 @@ class MockClient:
         ):
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:240]
             text = f"Vision result used: {preview}"
+        elif last.get("role") == "tool" and last.get("tool_name") == "process_manage":
+            preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:240]
+            text = f"Background process managed: {preview}"
+        elif last.get("role") == "user" and last_user.startswith("mock:bg "):
+            cmd = last_user[len("mock:bg ") :].split("<workflow-status>")[0].strip()
+            tool_calls = [{"id": new_id("call", 4), "name": "shell", "arguments": dumps({"command": cmd, "background": True})}]
+        elif last.get("role") == "tool" and last.get("tool_name") == "shell" and "mock:bgwait " in str(
+            ("\n".join(user_texts))
+        ):
+            m = re.search(r"process_id:\s*(\S+)", last.get("content") or "")
+            if m:
+                tool_calls = [{"id": new_id("call", 4), "name": "process_manage", "arguments": dumps({"action": "wait", "process_id": m.group(1), "timeout_ms": 5000})}]
+            else:
+                text = "Background start failed: " + re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
+        elif last.get("role") == "user" and last_user.startswith("mock:bgwait "):
+            cmd = last_user[len("mock:bgwait ") :].split("<workflow-status>")[0].strip()
+            tool_calls = [{"id": new_id("call", 4), "name": "shell", "arguments": dumps({"command": cmd, "background": True})}]
         elif last.get("role") == "tool":
             preview = re.sub(r"\s+", " ", last.get("content") or "").strip()[:160]
             text = f"Done — {last.get('tool_name') or 'tool'}: {preview}"

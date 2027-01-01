@@ -9,7 +9,7 @@ import {
 import { connectWs, type WsHandle } from './ws';
 import { uid } from './format';
 import type {
-  Agent, Approval, BranchRoot, ChangesData, Learning, Message, Meta, PageId, Question, SettingsData, TabId, Task, UpdateStatus, WsEvent,
+  Agent, Approval, BranchRoot, ChangesData, Learning, Message, Meta, PageId, ProcessInfo, Question, SettingsData, TabId, Task, UpdateStatus, WsEvent,
 } from './types';
 
 type ActiveView = { kind: 'task'; id: string } | { kind: 'page'; page: PageId; param?: string } | { kind: 'home' } | null;
@@ -25,6 +25,7 @@ export interface DetailState {
   messages: Message[];
   pendingApprovals: Approval[];
   pendingQuestions: Question[];
+  processes: ProcessInfo[];
   changes: ChangesData | null;
   branches: BranchRoot[];
   tab: TabId;
@@ -52,6 +53,7 @@ export function emptyDetail(): DetailState {
     messages: [],
     pendingApprovals: [],
     pendingQuestions: [],
+    processes: [],
     changes: null,
     branches: [],
     tab: 'chat',
@@ -834,6 +836,7 @@ export const useStore = create<Store>((set, get) => ({
               messages: detail.messages,
               pendingApprovals: detail.pending_approvals,
               pendingQuestions: detail.pending_questions,
+              processes: detail.processes || [],
               tab: cur.loaded ? cur.tab : 'chat',
             },
           },
@@ -1049,6 +1052,15 @@ function handleEvent(ev: WsEvent, set: SetFn, get: GetFn) {
     case 'message.deleted': {
       if (!tid) break;
       updateDetail(set, get, tid, (cur) => ({ ...cur, messages: cur.messages.filter((m) => m.seq !== p.seq) }));
+      break;
+    }
+    case 'process.updated': {
+      const proc = p.process as ProcessInfo | undefined;
+      if (!proc || !tid) break;
+      updateDetail(set, get, tid, (cur) => ({
+        ...cur,
+        processes: [...cur.processes.filter((x) => x.id !== proc.id), proc].sort((a, b) => b.started_at - a.started_at),
+      }));
       break;
     }
     case 'message.delta': {

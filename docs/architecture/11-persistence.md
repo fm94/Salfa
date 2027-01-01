@@ -112,7 +112,8 @@ callbacks). `Database.__init__` creates tables if missing and runs idempotent
 | `attachments` | `id, task_id, message_seq, name, mime, size, kind, path, text_content, source, created_at` | one row per uploaded file/image or generated inline image. `kind` = `image` | `file`; `path` is relative to `<home>` (`attachments/<task_id>/<id>.<ext>`); `text_content` = extracted text (≤ 120 000 chars) for text/PDF/Office files, null for images/binaries; `source` = `user` | `generated` | `tool`; `message_seq` is null until sent/bound to a message (generated images bind immediately). Deleted with the task; queued/steer promotion rebinds `message_seq`. |
 | `approvals` | `id, task_id, tool_call_id, tool, args, preview, status, reason, created_at, decided_at` | status `pending|allowed|denied|cancelled`; `preview` JSON (diff/command/summary). |
 | `questions` | `id, task_id, tool_call_id, question, options, status, answer, created_at, answered_at` | status `pending|answered|cancelled`; `options` JSON list or null. |
-| `events` | `id, task_id, type, payload, created_at` | persistent events (audit trail); never replayed to clients. |
+| `events` | `id, task_id, type, payload, created_at` | persistent events (audit trail); never replayed to clients. Ephemeral `process.updated` events carry background process start/exit/stop state to the GUI running strip. |
+| `processes` | `id, task_id, command, workdir, status, exit_code, pid, started_at, ended_at, log_path` | background shell jobs started with `shell(background=true)`; `status` = running / exited / killed / failed / lost (stale rows from a previous server are marked `lost` on startup); output log at `<home>/cache/processes/<task_id>/<id>.log`; deleted with the task. |
 | `usage_log` | `id, task_id, purpose, provider_id, model, input_tokens, cached_tokens, output_tokens, cost_usd, latency_ms, created_at` | one row per model call (`main`, `subagent`, `title`, `compaction`, `reflection`, `skill_assist`). Both `main` and `subagent` rows accumulate into the task's `tokens_*`/`cost_usd` totals; only `main` updates `context_tokens`/`last_usage` (the context meter). |
 | `debug_log` | `id, task_id, created_at, purpose, provider_id, model, attempt, latency_ms, status, request, response, request_chars, response_chars` | debug captures (only while `debug.enabled`): `request`/`response` are capped JSON texts (`debug.max_chars`), list-reads omit the payloads, pruned to `debug.max_entries` per task; deleted with the task. |
 | `memory_history` | `id, target, content, source, task_id, learning_id, created_at` | snapshot of the **old** content before each write; `source` = manual/agent/reflection/restore/undo. |
@@ -181,9 +182,10 @@ database may retain inactive/compacted messages — that is the transcript histo
 - JSON columns are decoded in the DAO (`_loads` with fallback), so malformed legacy values
   come back as empty dicts/lists instead of raising.
 - Deleting a task (`DELETE /api/tasks/{tid}`) removes its rows from `messages`, `approvals`,
-  `questions`, `usage_log`, `accepted_hunks`, `attachments`, `debug_log` and stops its worker;
-  its snapshots and `<home>/attachments/<task_id>/` directories are removed too. Project
-  files on disk are never touched.
+  `questions`, `usage_log`, `accepted_hunks`, `attachments`, `debug_log`, `processes` and stops
+  its worker; its snapshots, `<home>/attachments/<task_id>/` and
+  `<home>/cache/processes/<task_id>/` directories are removed too. Project files on disk are
+  never touched.
 - Timestamps are `time.time()` floats in DB columns, ISO strings only in rendered text.
 
 Next: [Change tracking, review & self-update →](12-changes-review-update.md)

@@ -23,7 +23,8 @@ without `path` search all workspace folders at once.
 
 | Tool | What it does | Approval |
 | --- | --- | --- |
-| `shell` | Run a shell command in the working directory (or `workdir`: relative, `<folder>/…` for an extra workspace folder, or absolute — must stay inside the workspace). Linux/macOS: `/bin/bash -lc` (falls back to `/bin/sh -lc`); Windows: `powershell -NoProfile -NonInteractive -Command`. Timeout `agent.shell.timeout_s` (default 120 s; the model may pass `timeout_ms` up to 600 000); a timeout returns the partial output. Output is capped head+tail to `agent.shell.max_output_chars` (default 30 000) and the full text is spilled to `<home>/cache/tool-output/<task>/` and named in the note. Non-interactive env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `NO_COLOR=1`, …) prevent pager/prompt hangs. | asks unless YOLO / allowed by rule |
+| `shell` | Run a shell command in the working directory (or `workdir`: relative, `<folder>/…` for an extra workspace folder, or absolute — must stay inside the workspace). Linux/macOS: `/bin/bash -lc` (falls back to `/bin/sh -lc`); Windows: `powershell -NoProfile -NonInteractive -Command`. Timeout `agent.shell.timeout_s` (default 120 s; the model may pass `timeout_ms` up to 600 000); a timeout returns the partial output. Output is capped head+tail to `agent.shell.max_output_chars` (default 30 000) and the full text is spilled to `<home>/cache/tool-output/<task>/` and named in the note. Non-interactive env defaults (`PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `NO_COLOR=1`, …) prevent pager/prompt hangs. Pass `background: true` to start a long-running server/build in the background and return immediately with a `process_id` (see the running strip above the task tabs and `process_manage`). | asks unless YOLO / allowed by rule |
+| `process_manage` | Manage background jobs started with `shell(background: true)`: `action` `list` / `poll` (status + new output) / `log` (full output) / `wait` (until exit or `timeout_ms`) / `kill` (terminate the process group), with `process_id`. Read actions are auto-approved in Auto mode; `kill` asks. | read actions never ask in Auto; `kill` asks unless YOLO / allowed by rule |
 | `read_file` | Read a text file page: `path`, `start_line`/`end_line` (aliases `offset`/`limit`; negative `offset` = tail). Numbered `N<TAB>content` output with a `lines a-b of total` header, ≤ 50 KiB / 2 000 lines per page and a `Continue reading with start_line: N` footer. Missing paths suggest close matches. | never asks |
 | `write_file` | Create or overwrite a file (`path`, `content`). Marks the file changed for the Changes tab. | asks (not in Auto/…: asks in Manual and Auto, not YOLO) unless allowed by rule |
 | `edit_file` | Apply a precise edit (`path`, `old_string`, `new_string`, `replace_all`). Tolerates CRLF files, typographic quotes, trailing-whitespace and pasted line-number prefixes; reports closest lines on a miss, names the line numbers when ambiguous, and treats an already-applied edit as a no-op. | asks unless allowed by rule |
@@ -227,7 +228,7 @@ server's **Environment** field.
 
 On the **Agents** page, each agent chooses:
 
-- **Tools** — which of the eleven fixed built-ins it may call (default All). The two web tools
+- **Tools** — which of the fifteen fixed built-ins it may call (default All). The two web tools
   are additionally gated by Settings → Agent & compaction → Web access.
 - **MCP servers** — which configured MCP servers are usable via `salfa tool call mcp.…`
   (default All).

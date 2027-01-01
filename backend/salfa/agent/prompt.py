@@ -232,9 +232,11 @@ def build_system_prompt(
                 "one focused edit or full-file rewrite over many tiny edits. Only serialize calls when a later call depends on an earlier result."
             ),
             shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`. "
-            "For long-running services launch them fully detached (prefer the service's own daemonize option, or "
-            "`setsid -f ... </dev/null >log 2>&1 &` on POSIX, platform equivalent elsewhere) with stdio redirected, "
-            "then verify the listener/health and that the process is still alive before continuing.",
+            "For long-running servers, watchers and long builds, use `shell` with `background: true`: it returns a process_id "
+            "immediately so you can keep working meanwhile; use `process_manage` (list/poll/log/wait/kill) to inspect or manage "
+            "it. Verify a server's listener/health before finishing and leave servers the user needs running (report its URL/port); "
+            "for bounded builds/tests call `process_manage(action=\"wait\", process_id=...)` before relying on the result. "
+            "Do not use `setsid`/`nohup`/`&` just to detach when background mode is available.",
             (
                 "Large outputs are truncated automatically (head+tail) and the full text is saved to the file named in the note — read that file or narrow the command "
                 "instead of re-running a huge command. Never assume a command succeeded — check exit codes and output."
@@ -466,9 +468,11 @@ def _build_subagent_prompt(
                 "Only serialize calls when a later call depends on an earlier result."
             ),
             shell_hint + " Shell calls are stateless: cwd/env changes do not persist between commands — pass `workdir` or chain with `&&`. "
-            "For long-running services launch them fully detached (prefer the service's own daemonize option, or "
-            "`setsid -f ... </dev/null >log 2>&1 &` on POSIX, platform equivalent elsewhere) with stdio redirected, "
-            "then verify the listener/health and that the process is still alive before continuing.",
+            "For long-running servers, watchers and long builds, use `shell` with `background: true`: it returns a process_id "
+            "immediately so you can keep working meanwhile; use `process_manage` (list/poll/log/wait/kill) to inspect or manage "
+            "it. Verify a server's listener/health before finishing and leave servers the user needs running (report its URL/port); "
+            "for bounded builds/tests call `process_manage(action=\"wait\", process_id=...)` before relying on the result. "
+            "Do not use `setsid`/`nohup`/`&` just to detach when background mode is available.",
             (
                 "Large outputs are truncated automatically (head+tail) — narrow commands or read the saved file instead of re-running a huge command. "
                 "Never assume a command succeeded — check exit codes and output."

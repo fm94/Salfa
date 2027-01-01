@@ -159,7 +159,9 @@ All routes are under `/api` and require auth unless noted. Bodies are JSON; erro
 | `POST /api/tasks/{tid}/notes` · `PATCH /api/tasks/{tid}/notes/{note_id}` · `DELETE /api/tasks/{tid}/notes/{note_id}` | add `{text}` / edit `{text}` / delete a task note (trimmed, 1–20 000 chars, max 500 notes; 404 for a missing note); returns `{task}` (add/edit) or `{ok, task}` (delete) |
 | `GET /api/tasks/{tid}/branches?refresh=` | `{roots: [BranchRoot]}` per workspace folder (repo, branch, detached, dirty, remote/github URLs); regular tasks only (quick chats return `roots: []`); 4 s cache, `refresh=1` bypasses |
 | `GET /api/stats?days=` | usage/task/learning statistics; `days` ∈ `7|30|90|365|0` (0 = all time; invalid → 400) |
-| `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, stream, running}` (`stream` = live `{stream_id, content, reasoning}` snapshot or null) |
+| `GET /api/tasks/{tid}` | → `{task, messages, pending_approvals, pending_questions, processes, stream, running}` (`processes` = task's background jobs, running first; `stream` = live `{stream_id, content, reasoning}` snapshot or null) |
+| `GET /api/tasks/{tid}/processes` | → `{processes: [{id, task_id, command, workdir, status, exit_code, pid, started_at, ended_at}]}` (background shell jobs for the task) |
+| `POST /api/tasks/{tid}/processes/{process_id}/kill` | terminates the job's process group (`SIGTERM` → `SIGKILL`); returns `{process}` (404 when unknown/other task); emits ephemeral `process.updated` |
 | `PATCH /api/tasks/{tid}` | `{title?, approval_mode?, send_mode?, reasoning_effort?, extra_dirs?, lifecycle?}` → `{task}` (`extra_dirs` rebuilds the epoch; forbidden on quick chats; `reasoning_effort`/`approval_mode`/`lifecycle` are plain updates — no epoch bump) |
 | `POST /api/tasks/{tid}/model` | `{provider_id?, model?, reasoning_effort?}` → `{task}` (null/empty = inherit from agent/default; rebuilds epoch) |
 | `DELETE /api/tasks/{tid}` | → `{ok}`; stops the worker, deletes rows, emits `task.deleted` |

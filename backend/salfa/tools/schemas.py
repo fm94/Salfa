@@ -14,7 +14,7 @@ READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web
 # Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
 # Task workflow tools: appended to every regular task (never offered in quick chats).
 BUILTIN_TOOL_NAMES = [
-    "shell", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
+    "shell", "process_manage", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
     "web_search", "web_extract", "workflow_plan", "workflow_update",
 ]
 
@@ -34,15 +34,34 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
             "Non-interactive; use it for builds, tests, git and anything without a dedicated tool — prefer "
             "read_file/grep/glob over cat/grep/find. Output is capped (head+tail) and the full text is saved "
             "to a file named in the note; prefer filtering output yourself when it is large. cwd/env changes "
-            "do not persist between calls — pass workdir or chain with &&. The `salfa` CLI is on PATH for extra "
+            "do not persist between calls — pass workdir or chain with &&. Set `background: true` for "
+            "long-running servers, watchers and long builds: it returns a process_id immediately so you "
+            "can keep working and check it with process_manage. The `salfa` CLI is on PATH for extra "
             "tools: `salfa tool list`, `salfa tool schema <name>`, `salfa tool call <name> '<json args>'`."
         ),
         {
             "command": {"type": "string", "description": "The command to run."},
             "timeout_ms": {"type": "integer", "description": "Optional timeout in milliseconds (max 600000)."},
             "workdir": {"type": "string", "description": "Optional working directory (relative to the task working directory, inside the workspace)."},
+            "background": {"type": "boolean", "description": "Start in the background and return immediately with a process_id (use process_manage to poll, wait, read logs or kill it)."},
         },
         ["command"],
+    ),
+    _fn(
+        "process_manage",
+        (
+            "Manage background processes started by shell(background=true). Actions: list (all processes "
+            "for this task), poll (status + output since the last poll), log (full output), wait (block until "
+            "exit or timeout_ms, returning new output), kill (terminate the process group). Leave servers the "
+            "user needs running and report their URL/port after verifying them; for bounded builds/tests call "
+            "wait before relying on their result. Use log to see earlier output."
+        ),
+        {
+            "action": {"type": "string", "enum": ["list", "poll", "log", "wait", "kill"], "description": "Operation to perform."},
+            "process_id": {"type": "string", "description": "Process id returned by shell(background=true). Required for poll/log/wait/kill."},
+            "timeout_ms": {"type": "integer", "description": "For wait: maximum milliseconds to wait for exit (default 30000, max 600000)."},
+        },
+        ["action"],
     ),
     _fn(
         "read_file",

@@ -11,6 +11,7 @@ import { GeneratedImages } from '../../components/AttachmentView';
 
 const TOOL_ICONS: Record<string, LucideIcon> = {
   shell: SquareTerminal,
+  process_manage: ListTree,
   read_file: FileText,
   grep: Search,
   glob: Files,
@@ -29,6 +30,7 @@ function toolIcon(name: string): LucideIcon {
 
 function toolSummary(name: string, args: Record<string, any>): string {
   if (name === 'shell') return String(args.command || '').replace(/\s+/g, ' ').slice(0, 180);
+  if (name === 'process_manage') return [String(args.action || ''), args.process_id ? String(args.process_id) : ''].filter(Boolean).join(' ').slice(0, 160);
   if (name === 'write_file' || name === 'edit_file' || name === 'read_file') return String(args.path || '');
   if (name === 'grep') return [String(args.pattern || ''), args.include ? `in ${args.include}` : '', args.path ? `@ ${args.path}` : ''].filter(Boolean).join(' ').slice(0, 180);
   if (name === 'glob') return [String(args.pattern || ''), args.path ? `@ ${args.path}` : ''].filter(Boolean).join(' ').slice(0, 180);

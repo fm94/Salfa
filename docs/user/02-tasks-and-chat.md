@@ -94,11 +94,18 @@ can run in parallel.
 - **When to use it** — ask the main agent to delegate research, isolated checks, a second
   opinion or a focused coding subtask (e.g. “use subagents to inspect these three modules in
   parallel”); small edits or work that depends on the current chat are better done directly.
-- **Long commands** — a single `shell` call inside a task (or inside a subagent) blocks that
-  conversation until it finishes or reaches its timeout; the main model cannot continue that
-  same turn meanwhile. Independent tool calls that are read-only run in parallel, different
-  tasks run in parallel, and multiple subagents run in parallel — so a long command can block
-  one worker while other subagents/tasks make progress.
+- **Long commands and background processes** — a normal `shell` call blocks the conversation
+  until it finishes or times out. For long-running work (dev servers, watchers, long builds)
+  the model can set `shell`'s `background: true`: the call returns a `process_id` immediately
+  and the model keeps working on other things while it runs. It then manages the job with
+  the `process_manage` tool — `list`, `poll` (status + new output), `log` (full log), `wait`
+  (block until exit or timeout) and `kill` — and a server the user needs can be left running
+  (the model verifies its port/health and reports the URL). While any background process is
+  running, a compact **running · command · elapsed** bar (with a stop button) stays visible
+  just above the task tabs across every tab; it disappears once the job exits or is stopped.
+  Background jobs are tracked per task, survive between turns, and are terminated when the
+  task is deleted or Salfa shuts down. Independent read-only tool calls still run in parallel,
+  different tasks run in parallel, and multiple subagents run in parallel.
 
 ## The task view
 

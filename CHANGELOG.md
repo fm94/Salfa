@@ -9,6 +9,31 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **Background shell processes** — `shell` accepts `background: true` and returns immediately
+  with a `process_id` (pid, command, workdir, `status: running`) so the model can keep working
+  on other things while long builds, tests, watchers or servers run. A new `process_manage`
+  built-in supports `list`, `poll` (new output since the last poll), `log`, `wait` (until exit
+  or timeout) and `kill`; read actions are auto-approved in *auto* mode, `kill` asks, jobs are
+  scoped per task, and a successful background verification wait counts toward the
+  verification ledger. Output is logged under `<home>/cache/processes/<task_id>/<id>.log`,
+  metadata is persisted in the new `processes` table (stale rows marked `lost` on startup,
+  jobs stopped on task deletion/shutdown), and ephemeral `process.updated` events drive a
+  compact running strip in the task view (status, command, live elapsed seconds, stop button)
+  that stays visible while any job runs. New API routes: `GET /api/tasks/{tid}/processes` and
+  `POST /api/tasks/{tid}/processes/{pid}/kill`; the prompt now directs long-running work to
+  this tracked background mode instead of `setsid`/`nohup`/`&` detaching.
+
+### Fixed
+
+- **Collapsed thinking-section header styling** — restored the `.reasoning__head`,
+  `.reasoning__label`, `.reasoning__preview` and `.reasoning__meta` rules that the dead-CSS
+  cleanup removed (but `TurnThinking` still uses). The brain icon is now a flex item with its
+  gap and violet tint, and the tag/preview/meta use the intended 11.5 px/10.5 px text with
+  ellipsis truncation instead of gluing the SVG to “Thought” at body font size; the e2e suite
+  asserts the computed layout while collapsed.
+
 ## [0.13.0] - 2027-01-01
 
 ### Added

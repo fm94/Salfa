@@ -1520,8 +1520,9 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   // Tools page lists the two free web tools as read-only, never-gated built-ins
   await page.locator('.navitem', { hasText: 'Tools' }).click();
   const tiles = page.getByTestId('builtin-tool');
-  await expect(tiles).toHaveCount(14);
+  await expect(tiles).toHaveCount(15);
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="vision_analyze"]')).toBeVisible();
+  await expect(page.locator('[data-testid="builtin-tool"][data-tool="process_manage"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="workflow_plan"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="workflow_update"]')).toBeVisible();
   await expect(page.locator('[data-testid="builtin-tool"][data-tool="grep"]')).toContainText('read-only');
@@ -2423,4 +2424,35 @@ test('subagents: settings persist, parallel delegation and max-parallel limit', 
   await page.getByTestId('subagents-max').fill('3');
   await page.getByTestId('save-subagents').click();
   await expect(page.locator('.toast', { hasText: 'Subagent settings saved' }).last()).toBeVisible();
+});
+
+test('background shell commands show a running strip and can be stopped', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E background process');
+  await send(page, 'mock:bg sleep 25 # bg-strip-check');
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+  await page.getByTestId('approval-allow').click();
+  await expect(page.locator('.chat__inner')).toContainText('Running in background.', { timeout: 20_000 });
+  const strip = page.getByTestId('process-strip');
+  await expect(strip).toBeVisible();
+  const bar = strip.getByTestId('process-bar').first();
+  await expect(bar).toContainText('running');
+  await expect(bar).toContainText('sleep 25');
+  await expect(bar).toContainText(/\d+s/);
+  await bar.getByTestId('process-kill').click();
+  await expect(strip).toHaveCount(0, { timeout: 15_000 });
+
+  // process_manage wait returns the background output in the tool card
+  await send(page, 'mock:bgwait echo bg-wait-check; sleep 0.4; echo bg-wait-done');
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+  await page.getByTestId('approval-allow').click();
+  await expect(page.locator('.chat__inner')).toContainText('Background process managed', { timeout: 20_000 });
+  const turn = page.getByTestId('turn-thinking').last();
+  if ((await turn.getAttribute('data-open')) !== '1') await turn.getByTestId('turn-thinking-toggle').click();
+  const card = turn.locator('[data-testid="tool-card"][data-tool="process_manage"]');
+  await expect(card).toHaveCount(1);
+  await card.locator('.toolcard__head').click();
+  await expect(card).toContainText('bg-wait-done');
+  await expect(card).toContainText('exit_code: 0');
+  await expect(strip).toHaveCount(0);
 });

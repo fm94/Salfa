@@ -341,6 +341,20 @@ export interface DiscoveredModel {
 
 export interface ToolCall { id: string; name: string; arguments: string }
 
+export type ProcessStatus = 'running' | 'exited' | 'killed' | 'failed' | 'lost';
+
+export interface ProcessInfo {
+  id: string;
+  task_id: string;
+  command: string;
+  workdir: string;
+  status: ProcessStatus | string;
+  exit_code: number | null;
+  pid: number | null;
+  started_at: number;
+  ended_at: number | null;
+}
+
 export interface Usage {
   input_tokens: number;
   cached_tokens: number;
@@ -563,6 +577,7 @@ export interface TaskDetail {
   messages: Message[];
   pending_approvals: Approval[];
   pending_questions: Question[];
+  processes: ProcessInfo[];
   stream: { stream_id: string; content: string; reasoning: string } | null;
   running: boolean;
 }

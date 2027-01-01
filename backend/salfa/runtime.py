@@ -46,6 +46,7 @@ from .mcp.manager import MCPManager
 from .memory.store import MemoryStore
 from .paths import Paths
 from .pricing import PricingCatalog, catalog_provider_key
+from .processes import ProcessRegistry
 from .providers.base import ProviderError, compute_cost, empty_usage
 from .providers.registry import get_client
 from .review import ReviewService
@@ -363,6 +364,14 @@ class TaskSession:
         elif name == "shell" and ok:
             cmd = str(args.get("command") or "")
             if _looks_like_verify_command(cmd, self._edited_paths) and meta.get("exit_code") == 0:
+                self._verify_ok_step = self.steps_since_turn
+        elif name == "process_manage" and ok and str(args.get("action") or "").lower() == "wait":
+            cmd = str(meta.get("command") or "")
+            if (
+                meta.get("status") == "exited"
+                and meta.get("exit_code") == 0
+                and _looks_like_verify_command(cmd, self._edited_paths)
+            ):
                 self._verify_ok_step = self.steps_since_turn
 
     # ------------------------------------------------------------------
@@ -1075,7 +1084,9 @@ class TaskSession:
             await finish(True, f"User answered: {answer}")
             return
 
-        read_only = name in READ_ONLY_TOOLS
+        read_only = name in READ_ONLY_TOOLS or (
+            name == "process_manage" and str(args.get("action") or "").strip().lower() != "kill"
+        )
         if needs_approval(settings, task["approval_mode"], name, args, read_only=read_only):
             preview = await asyncio.to_thread(rt.build_preview, task, name, args)
             decision = await rt.request_approval(task, tool_call_id, name, args, preview)
@@ -1133,6 +1144,7 @@ class Runtime:
         self.server_url = server_url
         self.token = token
         self.events = EventBus(db)
+        self.processes = ProcessRegistry(self.paths.home, db, self.emit)
         self.agents = AgentStore(paths.agents_dir)
         self.agents.ensure_default()
         self.memory = MemoryStore(paths.memory_dir, limits=self._memory_limits(), db=db)
@@ -1276,6 +1288,7 @@ class Runtime:
         """Cancel stale work left by a previous server process."""
         self.db.reset_running_tasks()
         self.db.cancel_all_pending()
+        self.processes.recover_stale()
         try:
             self._refresh_pr_titles()
         except Exception:  # noqa: BLE001 - best-effort data repair
@@ -1294,6 +1307,7 @@ class Runtime:
             await session.stop()
         for t in list(self._bg):
             t.cancel()
+        await self.processes.shutdown()
 
     # --- events ----------------------------------------------------------
     def emit(self, task_id: str | None, type_: str, payload: dict[str, Any] | None = None, *, persist: bool = True) -> None:
@@ -1871,6 +1885,7 @@ class Runtime:
 
         shutil.rmtree(self.paths.snapshots_dir / task_id, ignore_errors=True)
         shutil.rmtree(self.paths.attachments_dir / task_id, ignore_errors=True)
+        await self.processes.shutdown_task(task_id)
         self.db.delete_task(task_id)
         self.emit(task_id, "task.deleted", {"task_id": task_id})
 
@@ -2562,6 +2577,7 @@ class Runtime:
             salfa_home=self.paths.home,
             spill_dir=self.paths.home / "cache" / "tool-output" / task["id"],
             extra_roots=extra_roots,
+            processes=self.processes,
         )
 
     async def tool_catalog(self, agent: Agent | None, *, discover: bool = True) -> list[dict[str, Any]]:
@@ -2654,6 +2670,7 @@ class Runtime:
             "messages": self.db.list_messages(task_id),
             "pending_approvals": self.db.pending_approvals(task_id),
             "pending_questions": self.db.pending_questions(task_id),
+            "processes": self.processes.list_task(task_id),
             "stream": session.live if session else None,
             "running": bool(session and session.is_running()),
         }

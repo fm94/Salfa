@@ -14,6 +14,7 @@ import { Badge, Button, Modal, useDismissable } from '../components/ui';
 import { QuickOpen } from '../components/QuickOpen';
 import { TerminalPane } from '../components/TerminalPane';
 import { ChatTab } from './ChatTab';
+import { ProcessStrip } from './chat/ProcessStrip';
 import type { FilesIntent } from './FilesTab';
 
 // Non-chat tabs are code-split: CodeMirror (Files), diff tooling (Changes/Review), the workflow
@@ -468,6 +469,8 @@ export function TaskView({ taskId }: { taskId: string }) {
           )}
         </nav>
       )}
+
+      <ProcessStrip taskId={task.id} processes={d.processes || []} />
 
       <div className="tv__body">
         <Suspense fallback={<div className="tv__loading">Loading…</div>}>

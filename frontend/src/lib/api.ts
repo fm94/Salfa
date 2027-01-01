@@ -2,7 +2,7 @@
 
 import type {
   Agent, BranchRoot, BrowseResult, BuiltinTool, ChangesData, ClientServerRegistry, CustomTool, DiffFile, Learning, McpServerView, MemoryData, Meta,
-  ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset,
+  ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset, ProcessInfo,
   SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult, StatsData,
   SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
   DebugEntry, DebugEntryMeta,
@@ -166,6 +166,8 @@ function buildApi(getTarget: () => ApiTarget) {
   tasks: () => get<{ tasks: Task[] }>('/api/tasks'),
   createTask: (body: Record<string, unknown>) => post<{ task: Task }>('/api/tasks', body),
   taskDetail: (id: string) => get<TaskDetail>(`/api/tasks/${id}`),
+  listProcesses: (id: string) => get<{ processes: ProcessInfo[] }>(`/api/tasks/${id}/processes`),
+  killProcess: (id: string, processId: string) => post<{ process: ProcessInfo }>(`/api/tasks/${id}/processes/${encodeURIComponent(processId)}/kill`),
   patchTask: (id: string, body: Record<string, unknown>) => patch<{ task: Task }>(`/api/tasks/${id}`, body),
   switchModel: (id: string, provider_id: string, model: string, reasoning_effort?: string | null) =>
     post<{ task: Task }>(`/api/tasks/${id}/model`, { provider_id, model, ...(reasoning_effort !== undefined ? { reasoning_effort } : {}) }),

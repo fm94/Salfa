@@ -25,7 +25,7 @@ flowchart LR
 
 `tools/schemas.py` defines `BUILTIN_TOOLS` in a fixed order (`BUILTIN_TOOL_NAMES`):
 
-`shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `vision_analyze`, `ask_user`,
+`shell`, `process_manage`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `vision_analyze`, `ask_user`,
 `memory`, `skill_view`, `web_search`, `web_extract` — the web pair is filtered out whenever
 `settings.web.enabled` is false (`WEB_TOOL_NAMES`) — plus `WORKFLOW_TOOLS` (`workflow_plan`,
 `workflow_update`), appended last for every regular task.
@@ -42,8 +42,8 @@ first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozen
 (`.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, …), cap previews at 2 000
 chars per line and are auto-approved in *auto* mode because they sit in `READ_ONLY_TOOLS`.
 
-**Why the file tools stay (token budget).** The core schemas serialise to ~9 KB of JSON;
-with the two workflow tools the full set is ~11.4 KB (≈ 3k tokens) — identical bytes on
+**Why the file tools stay (token budget).** The core schemas serialise to ~10 KB of JSON;
+with the two workflow tools the full set is ~12.7 KB (≈ 3.2k tokens) — identical bytes on
 every request, so it is a cache hit;
 `read_file` + `write_file` + `edit_file` + `grep` + `glob` are ~5.7 KB. Dropping the file tools
 in favour of shell would save only a cached prefix slice while costing more in practice: every
@@ -100,7 +100,7 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the base schemas are ~11 KB of JSON (~2.7k tokens, counted once in the cached
+- **Size**: the base schemas are ~12.7 KB of JSON (~3.2k tokens, counted once in the cached
   prefix); adding `subagent` adds ~1.5 KB when the feature is on. MCP/custom tools never enter the schema list (their existence is mentioned in the
   operating rules, and the agent calls them through the `shell` tool using the CLI).
 
@@ -156,7 +156,28 @@ Two companion modules keep the executor lean:
 - Arguments: `command` (required non-empty string), optional `workdir` (relative to the
   working directory, `<folder-name>/…` for an extra workspace folder, or absolute — must stay
   inside the workspace), optional `timeout_ms`
-  (clamped 1 000–600 000).
+  (clamped 1 000–600 000), optional `background` (boolean).
+- Background mode (`background: true`): spawns the same shell argv/cwd/environment through
+  `ProcessRegistry.spawn` (`processes.py`), returns immediately with `Running in background.`
+  + `process_id`/`pid`/`command`/`workdir`/`status: running` (`meta.background`,
+  `meta.process_id`, `meta.status`), and the model continues its turn. Output is merged
+  stdout+stderr into `<home>/cache/processes/<task_id>/<process_id>.log`; metadata lives in
+  the `processes` SQLite table. `meta.exit_code` is `None` so the background start does not
+  count as a verification run.
+- Process management — `process_manage`: `action` (`list`, `poll`, `log`, `wait`, `kill`),
+  optional `process_id` (required except `list`), optional `timeout_ms` for `wait` (default
+  30 000, clamped 600 000). `poll` returns status + new output since the last poll; `log`
+  returns the full log; `wait` returns when the job exits or the timeout fires (`timed_out:
+  true` + partial output) and its `exited`/`exit_code: 0` result counts toward the
+  verification ledger when the command looks like a verification command. `kill` terminates
+  the process group (`SIGTERM`, then `SIGKILL` after 3 s). Actions are scoped to the calling
+  task. In *auto* approval mode read actions (`list`/`poll`/`log`/`wait`) bypass approval
+  (like `READ_ONLY_TOOLS`) while `kill` asks; `process_manage` is not in `SAFE_TOOLS`.
+  Registry events `process.updated` (ephemeral) drive the GUI running strip; `Runtime.task_detail`
+  and `GET /api/tasks/{tid}/processes` expose the rows; `POST /api/tasks/{tid}/processes/{pid}/kill`
+  backs the GUI stop button. Starting a new server marks stale `running` rows as `lost`;
+  server shutdown kills all tracked processes; deleting a task stops its jobs and removes
+  their log directory.
 - Timeout: `agent.shell.timeout_s` (default 120 s) unless `timeout_ms` is given. A timed-out
   process is killed by process group and its **partial output is returned** with
   `exit_code: null` + `meta.timed_out = true` instead of being discarded.

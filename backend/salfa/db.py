@@ -164,6 +164,19 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS processes (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  command TEXT NOT NULL,
+  workdir TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'running',
+  exit_code INTEGER,
+  pid INTEGER,
+  started_at REAL NOT NULL,
+  ended_at REAL,
+  log_path TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_processes_task ON processes(task_id, started_at DESC);
 CREATE TABLE IF NOT EXISTS debug_log (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL,
@@ -323,10 +336,53 @@ class Database:
         self._exec("UPDATE tasks SET updated_at = ? WHERE id = ?", (now(), task_id))
 
     def delete_task(self, task_id: str) -> None:
-        for table in ("messages", "events", "approvals", "questions", "accepted_hunks", "usage_log", "debug_log", "attachments"):
+        for table in ("messages", "events", "approvals", "questions", "accepted_hunks", "usage_log", "debug_log", "attachments", "processes"):
             self._exec(f"DELETE FROM {table} WHERE task_id = ?", (task_id,))
         self._exec("UPDATE learnings SET task_id = NULL WHERE task_id = ?", (task_id,))
         self._exec("DELETE FROM tasks WHERE id = ?", (task_id,))
+
+    # --- background processes ---------------------------------------------
+    def add_process(
+        self,
+        *,
+        id: str,
+        task_id: str,
+        command: str,
+        workdir: str = "",
+        pid: int | None = None,
+        started_at: float | None = None,
+        log_path: str = "",
+    ) -> dict[str, Any]:
+        self._exec(
+            """INSERT INTO processes (id, task_id, command, workdir, status, exit_code, pid, started_at, ended_at, log_path)
+               VALUES (?, ?, ?, ?, 'running', NULL, ?, ?, NULL, ?)""",
+            (id, task_id, command, workdir, pid, started_at or now(), log_path),
+        )
+        return self.get_process(id)  # type: ignore[return-value]
+
+    def get_process(self, process_id: str) -> dict[str, Any] | None:
+        return _row(self._one("SELECT * FROM processes WHERE id = ?", (process_id,)))
+
+    def update_process(self, process_id: str, **fields: Any) -> dict[str, Any] | None:
+        allowed = {"status", "exit_code", "ended_at"}
+        clean = {k: v for k, v in fields.items() if k in allowed}
+        if clean:
+            sets = ", ".join(f"{k} = ?" for k in clean)
+            self._exec(f"UPDATE processes SET {sets} WHERE id = ?", (*clean.values(), process_id))
+        return self.get_process(process_id)
+
+    def list_processes(self, task_id: str) -> list[dict[str, Any]]:
+        rows = self._query(
+            "SELECT * FROM processes WHERE task_id = ? ORDER BY (status = 'running') DESC, started_at DESC",
+            (task_id,),
+        )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
+    def fail_stale_processes(self, ended_at: float) -> None:
+        self._exec(
+            "UPDATE processes SET status = 'lost', ended_at = ? WHERE status = 'running'",
+            (ended_at,),
+        )
 
     def reset_running_tasks(self) -> list[str]:
         rows = self._query("SELECT id FROM tasks WHERE status IN ('running', 'awaiting_approval', 'awaiting_input')")

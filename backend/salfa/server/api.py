@@ -763,6 +763,25 @@ async def get_task(request: Request, tid: str) -> dict[str, Any]:
     return detail
 
 
+@router.get("/tasks/{tid}/processes", dependencies=[Depends(require_auth)])
+async def list_processes(request: Request, tid: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    if rt.db.get_task(tid) is None:
+        raise _bad("task not found", 404)
+    return {"processes": rt.processes.list_task(tid)}
+
+
+@router.post("/tasks/{tid}/processes/{process_id}/kill", dependencies=[Depends(require_auth)])
+async def kill_process(request: Request, tid: str, process_id: str) -> dict[str, Any]:
+    rt = rt_of(request)
+    if rt.db.get_task(tid) is None:
+        raise _bad("task not found", 404)
+    res = await rt.processes.kill(process_id, task_id=tid)
+    if not res.get("ok"):
+        raise _bad(str(res.get("error") or "could not stop process"), 404)
+    return {"process": res.get("process")}
+
+
 @router.patch("/tasks/{tid}", dependencies=[Depends(require_auth)])
 async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict[str, Any]:
     rt = rt_of(request)

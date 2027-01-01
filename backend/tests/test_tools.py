@@ -111,10 +111,10 @@ def test_tool_schemas_are_small_and_complete():
     from salfa.tools.schemas import WORKFLOW_TOOLS
 
     assert {t["function"]["name"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]} == set(BUILTIN_TOOL_NAMES)
-    assert len(BUILTIN_TOOL_NAMES) == 14
+    assert len(BUILTIN_TOOL_NAMES) == 15
     names = {t["function"]["name"] for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]}
     assert names == {
-        "shell", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
+        "shell", "process_manage", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
         "web_search", "web_extract", "workflow_plan", "workflow_update",
     }
     for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:
