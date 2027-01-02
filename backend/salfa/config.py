@@ -260,6 +260,10 @@ class UISettings(_Model):
 class ServerSettings(_Model):
     host: str = "127.0.0.1"
     port: int = 8788
+    # Serve HTTPS with a locally generated CA certificate when binding a non-loopback host
+    # (e.g. --host 0.0.0.0) so phones/Macs can use the microphone over direct IP. Loopback
+    # binds stay HTTP unless `salfa serve --https` is passed explicitly.
+    https: bool = True
 
 
 class UpdateSettings(_Model):

@@ -73,6 +73,11 @@ text and reads always scope by it.
 ├── stt/tinyasr/          local dictation model files downloaded once and verified by SHA-256:
 │                         en.tzf (TinyASR English, 33.7 MiB model) + silero_vad.onnx; served
 │                         only while Settings.stt.enabled is on; audio never stored here
+├── tls/                  local HTTPS (auto for non-loopback binds; mode 0700):
+│                         ca.key (0600, private local CA — install only ca.crt on devices),
+│                         ca.crt (public CA download at /tls/ca.crt), server.key (0600),
+│                         server.crt (RSA-2048 leaf with hostname + all local IP SANs) and
+│                         leaf.json (SAN metadata)
 └── logs/                 empty by default; restart.log from self-update restarts
 ```
 

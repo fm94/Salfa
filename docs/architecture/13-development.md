@@ -35,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 331 tests, ~36 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 337 tests, ~38 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -285,11 +285,14 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   starts capture + prewarms worker/model, second click stops and appends transcript to the
   draft; never auto-sends. `applySettingsPatch` and a Composer effect terminate the worker on
   `stt.enabled: false`. The mic needs a secure context: desktop app / localhost or HTTPS —
-  plain-HTTP LAN/Tailscale pages cannot call `getUserMedia` on Mac/iPhone (docs recommend
-  `tailscale serve --bg 8788`, which gives a trusted `https://<host>.<tailnet>.ts.net/` URL
-  once HTTPS Serve is enabled in the tailnet); Composer shows “Dictation needs HTTPS” with
-  the current origin, marks the mic `data-secure="0"` and uses a matching tooltip on
-  insecure pages. Required security plumbing: CSP `script-src 'self' 'wasm-unsafe-eval'`
+  plain-HTTP LAN pages cannot call `getUserMedia` on Mac/iPhone. `salfa serve` therefore
+  serves HTTPS automatically for non-loopback hosts using `salfa/local_tls.py` (local CA +
+  RSA-2048 leaf with hostname/all-IP SANs, 365-day leaf renewed 30 days early and on IP
+  changes, CA key 0600 under `<home>/tls`; `/tls` help page + `/tls/ca.crt` download; config
+  `server.https` default true, `--http` for reverse proxies, `--https` to force on loopback;
+  restarts preserve the scheme). Composer shows “Dictation needs HTTPS” with the current
+  origin, marks the mic `data-secure="0"` and uses a matching tooltip on insecure pages.
+  Required security plumbing: CSP `script-src 'self' 'wasm-unsafe-eval'`
   (plus nonce), `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, Electron
   permission handlers allow `media` only with audio mediaTypes. e2e stubs
   `**/stt/tinyasr-worker.js` + `**/api/stt/asset/**` (page.route intercepts the worker script

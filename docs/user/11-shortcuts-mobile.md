@@ -66,15 +66,16 @@ The GUI is responsive; below **860 px** width it switches to a phone layout:
 1. On the computer start Salfa listening on all interfaces: `salfa serve --host 0.0.0.0`
    (or `./scripts/run.sh --host 0.0.0.0`). Note the **token** in the banner
    (`~/.salfa/token`).
-2. On the phone (same Wi-Fi / LAN / VPN), open `http://<computer-ip>:8788`. The sign-in screen
-   asks for the token — paste it once, the browser stores it.
-   For **dictation** on a phone (or a Mac browser over the network) the page must be served
-   over HTTPS — browsers block microphones on plain HTTP. With Tailscale on both ends:
-   enable HTTPS Serve for the tailnet once (running `tailscale serve --bg 8788` prints the
-   admin link if it is off), run `tailscale serve --bg 8788` on the host, and open
-   `https://<host>.<tailnet>.ts.net/` on the phone/Mac (sign in once with the same token).
-   Alternatively use an HTTPS reverse proxy with a trusted certificate, or the desktop app
-   on the Mac.
+2. On the phone (same Wi-Fi / LAN / VPN), open `https://<computer-ip>:8788`. Non-loopback
+   hosts are served over HTTPS automatically with a local CA, so the first visit shows a
+   certificate warning: choose “Show details” → “visit this website”, open
+   `https://<computer-ip>:8788/tls`, download and trust the **Salfa Local CA** once (Settings →
+   Profile Downloaded → Install; then Settings → General → About → Certificate Trust
+   Settings → enable full trust). Reload `https://<computer-ip>:8788/`: the sign-in screen
+   asks for the token — paste it once, the browser stores it. Dictation and the microphone now
+   work on the phone and on a Mac browser directly (no tunnel needed).
+   If you front Salfa with your own HTTPS reverse proxy, run `salfa serve --host 0.0.0.0 --http`
+   (or set `server.https: false`) and use a certificate the devices already trust.
 3. The backend must be reachable through your firewall for port 8788 (and keep the computer
    awake). Only expose it on networks you trust — the token grants shell access to your
    projects.

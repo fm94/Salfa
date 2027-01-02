@@ -56,7 +56,7 @@ database, config, frontend build, token and reports readable answers.
 - **Port already in use** — another Salfa (or another program) holds 8788. Stop it or start
   with `salfa serve --port 8790`; update anything that pointed at 8788.
 - **“can't reach this page” from another device** — start with `--host 0.0.0.0`, allow the
-  port in the firewall, and use the computer's LAN address (not `127.0.0.1`). VPN/tailscale
+  port in the firewall, and use the computer's LAN address (not `127.0.0.1`). VPN/LAN
   addresses work the same way.
 - **Sign-in screen rejects the token / 401 everywhere** — the token is in `~/.salfa/token`
   (printed in the server banner). Copy it exactly. If you changed ports/hosts, the browser
@@ -197,14 +197,20 @@ database, config, frontend build, token and reports readable answers.
 - **“Dictation needs HTTPS” / “Microphone capture needs the local app or a secure page”** —
   browsers only expose the microphone on a secure origin: `https://…`,
   `http://localhost` / `http://127.0.0.1`, or the Salfa desktop app. Opening Salfa from a Mac
-  or iPhone at `http://<LAN-IP>:8788` or `http://100.x.y.z:8788` (Tailscale IP) is plain HTTP,
-  so the browser blocks `getUserMedia` before Salfa can request permission. Use an HTTPS
-  address for those devices: with Tailscale on the host **and** phone/Mac, enable HTTPS
-  Serve for the tailnet once (Tailscale admin link shown by `tailscale serve --bg 8788`), run
-  `tailscale serve --bg 8788`, then open `https://<host>.<tailnet>.ts.net/` and sign in with
-  the Salfa token; or put Salfa behind an HTTPS reverse proxy (Caddy/nginx with a trusted
-  certificate). On the Mac you can also use the Salfa desktop app (it serves localhost).
-  Allow microphone access in the OS/browser once the page is on HTTPS.
+  or iPhone at `http://<LAN-IP>:8788` is plain HTTP, so the browser blocks `getUserMedia`
+  before Salfa can request permission. Salfa now serves HTTPS automatically for non-loopback
+  hosts: restart with `salfa serve --host 0.0.0.0` and open `https://<LAN-IP>:8788/`; on the
+  first visit your browser warns about the local CA — open `https://<LAN-IP>:8788/tls`,
+  download `salfa-ca.crt` and trust **Salfa Local CA** once (iPhone: Settings → Profile
+  Downloaded → Install, then Settings → General → About → Certificate Trust Settings → enable
+  full trust; macOS: Keychain Access → Always Trust). Then allow microphone access when the
+  page asks. If you run Salfa behind your own HTTPS reverse proxy with `--http`, make sure
+  devices trust that proxy’s certificate. The desktop app on the Mac needs no certificate.
+- **Certificate warning for the Salfa address / “Not secure”** — expected until the local CA
+  is trusted on that device. Install `https://<server>:<port>/tls/ca.crt` once as above; the
+  warning disappears and the microphone works. If your IP changes, Salfa keeps the same CA and
+  reissues only the server certificate, so you do not need to trust it again. Admins who want
+  to reset certificates can delete `<Salfa home>/tls/` and restart Salfa.
 - **“Microphone permission was denied” / no microphone** — allow microphone access for the
   app (macOS: System Settings → Privacy & Security → Microphone; Windows: Settings → Privacy
   & security → Microphone; Linux: system recorder permission for Electron/Chromium) and check

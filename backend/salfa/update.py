@@ -790,7 +790,8 @@ def _detached_popen(argv: list[str], *, env: dict[str, str], log_path: Path, cwd
 
 
 def spawn_restart(
-    home: str, host: str, port: int, *, desktop: bool = False, watch_parent_pid: int | None = None
+    home: str, host: str, port: int, *, desktop: bool = False, watch_parent_pid: int | None = None,
+    tls: str | None = None,
 ) -> None:
     """Start a detached ``salfa serve`` once this process exits.
 
@@ -798,10 +799,15 @@ def spawn_restart(
     the port first — works for the frozen binary too (no Python launcher needed). Under the
     desktop shell the new process gets ``SALFA_WATCH_PARENT_PID`` so it exits when Electron
     quits (the old child process is gone, so the shell cannot kill the replacement itself).
+
+    ``tls`` ("https" / "http") is forwarded as an explicit flag so the replacement keeps the
+    same scheme even when the default/auto HTTPS rules would choose differently.
     """
     log_dir = Path(home) / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     serve_args = ["serve", "--host", str(host), "--port", str(int(port)), "--home", str(home), "--no-open"]
+    if tls in ("https", "http"):
+        serve_args.append(f"--{tls}")
     if is_frozen():
         launch = [sys.executable, *serve_args]
     else:

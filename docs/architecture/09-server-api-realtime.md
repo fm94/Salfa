@@ -89,6 +89,11 @@ background tasks), and mounts the WebSocket + SPA routes.
   `GZipMiddleware` compresses JSON/JS/CSS/HTML responses above 1 KB for clients sending
   `Accept-Encoding: gzip` (SSE and already-compressed media are skipped by Starlette; the
   initial app load drops from ~916 KB to ~269 KB on the wire).
+- **Local HTTPS**: `salfa serve` serves TLS automatically for non-loopback hosts
+  (`server.https` default true, `--http` opt-out, `--https` force on loopback) using
+  `salfa/local_tls.py` (local CA + leaf in `<home>/tls`; fetch CA at `GET /tls/ca.crt`,
+  onboarding page at `GET /tls`; both unauthenticated because the CA certificate is public).
+  `server.https` / restart flags are preserved by self-update restarts (`spawn_restart(tls=…)`).
 - **Active content stays inert**: attachments and workspace raw files are served inline only
   for raster images (`png/jpeg/gif/webp/bmp`) that pass magic-byte sniffing (extension alone
   never promotes bytes to an image). Everything else — HTML, SVG, JS, PDFs, opaque uploads —

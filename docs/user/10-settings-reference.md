@@ -142,11 +142,12 @@ the composer also starts the download automatically if the model is missing. Whi
 is loaded it uses roughly 120 MB of RAM; turning **Enable dictation** off immediately hides
 the mic button and terminates the worker to release that memory (the model stays on disk).
 The mic button needs a secure context — the desktop app, `http://127.0.0.1` / `localhost`, or
-an `https://` address. Plain-HTTP LAN/Tailscale addresses are blocked by the browser’s
-microphone policy; with Tailscale on the host and client, `tailscale serve --bg 8788` exposes
-Salfa over trusted HTTPS (`https://<host>.<tailnet>.ts.net/`) that phones and Macs can use
-(enabling HTTPS Serve for the tailnet is a one-time admin click). Allow microphone access in
-the browser/OS the first time.
+an `https://` address. Salfa serves HTTPS automatically when bound to a non-loopback host
+(`--host 0.0.0.0` / a LAN IP) using a local CA + server certificate (`server.https: true`,
+the default; `--http` forces plain HTTP behind a reverse proxy, `--https` forces HTTPS on
+loopback). Trust the CA once per phone/Mac at `https://<host>:<port>/tls` (see
+[Install & setup](01-install-setup.md#opening-the-gui-from-another-device)). Allow microphone
+access in the browser/OS the first time.
 
 ### Debug
 
@@ -335,6 +336,7 @@ number of configured providers.
 
 `GET /api/settings` returns the full settings object (with API keys replaced by a
 `api_key_set` flag), `PATCH /api/settings` merges a partial object (used by every GUI page).
-The on-disk layout mirrors the keys above (`server`, `model`, `auxiliary`, `providers`,
-`agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `mcp_servers`,
-`ui`, `update`). Unknown keys are ignored; invalid values are rejected with a message.
+The on-disk layout mirrors the keys above (`server` incl. `https`, `model`, `auxiliary`,
+`providers`, `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`,
+`web`, `debug`, `stt`, `mcp_servers`, `ui`, `update`). Unknown keys are ignored; invalid
+values are rejected with a message.

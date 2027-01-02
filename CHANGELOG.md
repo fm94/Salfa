@@ -17,6 +17,17 @@ for prereleases. The version has a single source of truth — `__version__` in
   creates/maintains the plan. Off: none of them are sent, workflow tool calls are rejected and
   no workflow is generated. Toggling rebuilds the prompt epoch immediately; the Workflow tab
   explains the off state and disables *Ask agent to create plan*.
+- **Direct HTTPS for IP access (local CA)** — binding Salfa to a non-loopback host
+  (`--host 0.0.0.0`, a LAN IP or hostname) now serves HTTPS automatically (`server.https`,
+  default true) with a locally generated CA and server certificate covering the hostname and
+  all local IP addresses (RSA-2048, SHA-256, SAN IP/DNS, 365-day leaf renewed 30 days early
+  and when IPs change; CA key `0600` in `<Salfa home>/tls`). Phones and Macs open
+  `https://<ip>:8788/tls` once to download/trust **Salfa Local CA** (iPhone: Profile
+  Downloaded + Certificate Trust Settings; macOS: Keychain Always Trust) and then use
+  `https://<ip>:8788/` directly — no tunnel needed. `--http` opts out behind a
+  TLS reverse proxy, `--https` forces HTTPS on loopback; self-update restarts preserve the
+  scheme. The remote banner prints the HTTPS URLs and CA page; CLI/agent tools trust the
+  local CA automatically.
 - **Local dictation (TinyASR English)** — a small microphone button in every task and quick-chat
   composer starts recording on the first click (nothing is inserted while you speak) and, on the
   second click, transcribes the recording and appends the text to the current draft so you can
@@ -53,11 +64,11 @@ for prereleases. The version has a single source of truth — `__version__` in
   moved out of Agent & compaction into its own **Settings → Dictation** section, and the
   page no longer crashes when connected to an older backend that does not send `stt`
   settings (it hides the mic and shows a restart hint instead).
-- **HTTPS guidance for network dictation** — the microphone error now says explicitly that
-  the page is on plain HTTP and browsers require HTTPS/localhost, the remote-server banner
-  and docs point to `tailscale serve --bg 8788` (trusted HTTPS for Mac/iPhone on the same
-  tailnet) or an HTTPS reverse proxy, and the mic button marks insecure pages with an
-  explanatory tooltip.
+- **Direct HTTPS + dictation guidance** — the microphone error now names the current
+  plain-HTTP origin and points to the server's `https://` address and `/tls` certificate
+  page; the remote-server banner prints HTTPS URLs / CA onboarding, and docs describe the
+  local-CA trust steps for iPhone, macOS, Windows, Android and Linux instead of external
+  tunnels. The mic button marks insecure pages with an explanatory tooltip.
 - **Composer model/effort controls are plain text** — the model and effort pickers in the
   composer footer no longer look like bordered pills/buttons: they show only an icon + text
   (model icon + model name; light bulb + lowercase `default` / `off` / `low` / `high` /

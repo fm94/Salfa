@@ -30,7 +30,7 @@ Salfa is a from-scratch agent framework inspired by [Hermes Agent](https://githu
 - **Agents, providers & manual learning** — OpenAI-compatible / Anthropic / GitHub Copilot endpoints (CommandCode with zero data retention by default), per-purpose auxiliary models, skills, memory and reflection **only when you ask** (Learn now).
 - **One-click updates** — the desktop app checks the latest GitHub Release, downloads the single installer for its platform, verifies SHA-256, closes and reopens on the new version. Source checkouts pull, rebuild and restart.
 - **Native desktop app** — Electron shell with a frameless window on every platform; the app draws its own minimize/maximize/close chrome and the bundled binary starts its own local backend with the SPA loading the injected local token.
-- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, restart any backend from its row, switch the default from the status-bar server chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses a token.
+- **Multi-server** — keep the local backend plus any number of remote Salfa servers: add them in Settings → Backend, restart any backend from its row, switch the default from the status-bar server chip, and pick the server per new task (agents, models and folders load from it); quick chats always use the local server. Everything lives in `~/.salfa`; remote access uses automatic HTTPS (local CA) and a token.
 
 More detail lives in the [User guide](docs/user/README.md) and the [Architecture docs](docs/architecture/README.md).
 

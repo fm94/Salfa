@@ -18,9 +18,54 @@ from fastapi.responses import FileResponse, HTMLResponse
 from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__
+from ..local_tls import ca_cert_path
 from ..runtime import Runtime
 from .api import router
 from .terminal import serve_terminal
+
+TLS_HELP_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Salfa HTTPS certificate</title>
+<style>
+body{margin:0;background:#0f1117;color:#e6e9f2;font:15px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:22px;margin:0 0 8px} h2{font-size:15px;margin:26px 0 6px;color:#b7c0d6}
+p,li{color:#c8cfdf} ol{padding-left:20px} li{margin:5px 0}
+a.btn{display:inline-block;margin:18px 0 6px;padding:11px 18px;border-radius:10px;background:#7d8bff;color:#0a0d16;font-weight:650;text-decoration:none}
+code{background:#1b2030;padding:1px 5px;border-radius:5px;font-size:13px}
+.note{border-left:3px solid #7d8bff;padding:8px 12px;background:#151a27;border-radius:6px;margin:14px 0}
+</style></head><body><main>
+<h1>Salfa HTTPS certificate</h1>
+<p>Salfa serves this address over HTTPS using a private local certificate authority (CA) on the
+Salfa machine. Install and trust the CA <b>once</b> on each phone or computer, then open Salfa
+at this same address over HTTPS. No external service or account is involved.</p>
+<a class="btn" href="/tls/ca.crt">Download Salfa CA certificate</a>
+<div class="note">The first visit may show a certificate warning because the CA is not trusted yet.
+Choose “Show details” → “visit this website” to reach this page, download the CA, then reload.</div>
+<h2>iPhone / iPad (Safari)</h2>
+<ol>
+<li>Tap <b>Download Salfa CA certificate</b> and allow the profile download.</li>
+<li>Settings → <b>Profile Downloaded</b> → Install → enter your passcode → Install.</li>
+<li>Settings → General → About → <b>Certificate Trust Settings</b> → turn on full trust for
+<b>Salfa Local CA</b>.</li>
+<li>Reload Salfa at <code>https://&lt;this-server&gt;:&lt;port&gt;/</code>. The microphone button now works.</li>
+</ol>
+<h2>macOS (Safari / Chrome)</h2>
+<ol>
+<li>Download <code>salfa-ca.crt</code> and double-click it to add it to Keychain Access.</li>
+<li>Open the certificate in Keychain Access (System/Login keychain), expand <b>Trust</b> and set
+<b>When using this certificate</b> to <b>Always Trust</b>.</li>
+<li>Restart the browser and open Salfa over <code>https://</code> again.</li>
+</ol>
+<p>Or with a terminal: <code>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain salfa-ca.crt</code></p>
+<h2>Windows / Android / Linux</h2>
+<p>Import <code>salfa-ca.crt</code> into the device/browser trusted root certificates
+(Windows: double-click → Install Certificate → Local Machine → Trusted Root Certification
+Authorities; Firefox uses its own certificate store).</p>
+<p>The CA private key stays on the Salfa machine in <code>&lt;Salfa home&gt;/tls/ca.key</code>
+(mode 600). Revoke access by deleting the <code>tls</code> folder and trusting the new CA.</p>
+</main></body></html>
+"""
 
 # Only browser origins served from the local machine (the Vite dev server or another local
 # Salfa instance) may make cross-origin requests by default. Remote UIs are served by the
@@ -229,6 +274,22 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
             return
         await websocket.accept(subprotocol=subprotocol)
         await serve_terminal(websocket, task)
+
+    @app.get("/tls", include_in_schema=False)
+    async def tls_help():
+        if not ca_cert_path(rt.paths.home).is_file():
+            raise HTTPException(status_code=404, detail="HTTPS is not enabled on this server.")
+        return HTMLResponse(TLS_HELP_HTML, headers={"Cache-Control": "no-store"})
+
+    @app.get("/tls/ca.crt", include_in_schema=False)
+    async def tls_ca():
+        path = ca_cert_path(rt.paths.home)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="HTTPS is not enabled on this server.")
+        return FileResponse(
+            path, media_type="application/x-x509-ca-cert", filename="salfa-ca.crt",
+            headers={"Content-Disposition": 'attachment; filename="salfa-ca.crt"', "Cache-Control": "no-store"},
+        )
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str, request: Request):
