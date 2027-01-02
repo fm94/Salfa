@@ -196,11 +196,12 @@ Switches controlling what enters a task's system prompt (all default **on**):
 ## Status bar segments
 
 Default segments (`ui.status_bar`): **status**, **branches**, **model**, **context**, **tokens**,
-**cache**, **cache_state**, **cost**, **latency**. The **server switcher** (active backend,
-click to switch/manage) is always the first element of the status bar (the old removable
-`backend` segment was removed by migration), and the app version is the last item on the
-right; the status bar spans the full window width along the bottom and the sidebar stops
-above it. The **branches** segment opens a dropdown listing every workspace folder with its repository,
+**cache**, **cache_state**, **cost**, **latency**. The status bar spans the full window width
+along the bottom and is **split at the sidebar divider**: the left generic cell (under the
+sidebar) always holds the **server switcher** (active backend, click to switch/manage; the
+old removable `backend` segment was removed by migration) and the task **status** segment;
+the right cell holds the task-specific segments in order, and the app version is the last
+item on the right. The **branches** segment opens a dropdown listing every workspace folder with its repository,
 current git branch, dirty state and a GitHub branch link when the repo has a github.com
 remote; branch info refreshes periodically and after task/file events. Quick chats have no
 branches segment.

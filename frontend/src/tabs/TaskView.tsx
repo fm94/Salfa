@@ -1,9 +1,9 @@
-/* Task view: header (title, agent, model, workdir, approval mode, actions) + tabs. */
+/* Task view: header (title, skills, workflow, state, PRs, approval, actions) + tabs. */
 
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  Bot, Bug, Check, CheckCircle2, ChevronDown, Circle, ExternalLink, FileDiff, FolderTree, GitCompareArrows, GitPullRequest,
-  MessageSquare, Minimize2, Plus, RefreshCw, Shield, ShieldAlert,
+  Bug, Check, CheckCircle2, ChevronDown, Circle, ExternalLink, FileDiff, FolderTree, GitCompareArrows, GitPullRequest,
+  MessageSquare, Minimize2, Plus, Shield, ShieldAlert,
   ShieldCheck, Sparkles, StickyNote, Trash2, Workflow as WorkflowIcon, XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -70,7 +70,6 @@ function applyTaskToStore(task: Task): void {
 export function TaskView({ taskId }: { taskId: string }) {
   const task = useStore((s) => s.tasks[taskId]);
   const detail = useStore((s) => s.details[taskId]);
-  const agents = useStore((s) => s.agents);
   const settings = useStore((s) => s.settings);
   const patchDetail = useStore((s) => s.patchDetail);
   const toast = useStore((s) => s.toast);
@@ -150,7 +149,6 @@ export function TaskView({ taskId }: { taskId: string }) {
     return <div className="tv tv--loading"><span className="tg tg--running" /> Loading task…</div>;
   }
   const d = detail || emptyDetail();
-  const agent = agents.find((a) => a.id === task.agent_id);
   const tab = d.tab;
   const changeCount = d.changes?.summary.files || 0;
   const approval = APPROVAL_INFO[task.approval_mode] || APPROVAL_INFO.auto;
@@ -289,19 +287,6 @@ export function TaskView({ taskId }: { taskId: string }) {
     }
   };
 
-  const reloadContext = async () => {
-    setBusy('reload');
-    try {
-      const res = await api.reloadContext(taskId);
-      toast('success', 'Context reloaded', `New prompt epoch (${res.task?.prompt_epoch}). Memory, skills and AGENTS.md are re-read; the prompt cache restarts next turn.`);
-      await refreshDetail(taskId);
-    } catch (err) {
-      toast('error', 'Could not reload context', (err as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const compact = async () => {
     setBusy('compact');
     try {
@@ -413,11 +398,6 @@ export function TaskView({ taskId }: { taskId: string }) {
               {prs.length > 0 && <b className="pr-pill__count" data-testid="pr-count">{prs.length}</b>}
             </button>
           )}
-          {fullTask && (
-            <span className="tv__meta-chip tv__agent" title={`Agent: ${agent?.name || task.agent_id}`} data-testid="task-agent-chip">
-              <Bot size={12} />{agent?.name || task.agent_id}
-            </span>
-          )}
           {!quick && <div className="pop-anchor" ref={approvalRef}>
             <button className={cls('approval-pill', task.approval_mode === 'yolo' && 'is-yolo', task.approval_mode === 'ask' && 'is-ask')} onClick={() => setApprovalOpen((o) => !o)} title="Approval mode" data-testid="approval-pill">
               <approval.icon size={13} />
@@ -444,9 +424,6 @@ export function TaskView({ taskId }: { taskId: string }) {
           {fullTask && (
             <>
               <span className="tv__divider" />
-              <button className="iconbtn" title="Reload context (new prompt epoch — re-reads memory, skills, AGENTS.md)" onClick={reloadContext} disabled={busy === 'reload'} data-testid="reload-context">
-                <RefreshCw size={15} className={busy === 'reload' ? 'spin' : ''} />
-              </button>
               <button className="iconbtn" title="Compact context now (summarize earlier messages)" onClick={compact} disabled={busy === 'compact'} data-testid="compact-context">
                 <Minimize2 size={15} />
               </button>

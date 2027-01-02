@@ -113,8 +113,9 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
   offered. It is read at epoch build (`build_epoch_payload` → `tools_spec_for(..., web_enabled=...)`)
   and on every request (`task_tools(task, agent, settings)` in `_step_once`
   / `estimate_prompt_tokens`), so the epoch's `tools_hash` matches the request. Toggling it
-  starts a different tool list — press *Reload context* to rebuild the epoch; until then a
-  web call is rejected by the runtime gate (`WEB_TOOL_NAMES` check). Without a `settings`
+  starts a different tool list — it applies to new tasks, or to an existing task once its
+  prompt epoch is rebuilt (model switch, workflow/skills toggle, API reload-context); until
+  then a web call is rejected by the runtime gate (`WEB_TOOL_NAMES` check). Without a `settings`
   argument, `task_tools` includes the web tools.
 - **Subagent gate**: `tools_for_task(..., subagents_enabled=True)` appends `SUBAGENT_TOOL` for
   regular tasks. `subagents_enabled_for(task, agent, settings)` is true only when

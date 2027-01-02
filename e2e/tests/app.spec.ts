@@ -666,9 +666,16 @@ test('new task chat shows only the @ reference hint', async ({ page }) => {
 
 test('task view: compact single-row header, composer pickers and sidebar New button', async ({ page }) => {
   await boot(page);
-  // sidebar brand: the version is gone and New replaces it on the right of the brand row
+  // sidebar brand: the version is gone and New replaces it on the right of the brand row;
+  // only the brand wordmark uses the bundled script font
   await expect(page.locator('.brand__ver')).toHaveCount(0);
   await expect(page.locator('.brand')).not.toContainText(/\bv\d+\.\d+/);
+  await expect.poll(async () => page.evaluate(() => getComputedStyle(document.querySelector('.brand__name')!).fontFamily)).toContain('Salfa Script');
+  await expect.poll(async () => page.evaluate(async () => {
+    await document.fonts.ready;
+    return document.fonts.check('16px "Salfa Script"');
+  })).toBe(true);
+  await expect.poll(async () => page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="task-title"], .sidebar')!).fontFamily)).not.toContain('Salfa Script');
   const brandLayout = await page.evaluate(() => {
     const brand = document.querySelector('.brand')!.getBoundingClientRect();
     const menu = document.querySelector('[data-testid="new-menu"]')!.getBoundingClientRect();
@@ -684,12 +691,27 @@ test('task view: compact single-row header, composer pickers and sidebar New but
   await expect(page.getByTestId('new-menu-popover')).toHaveCount(0);
 
   await createTask(page, 'E2E compact header');
-  // header is a single line: title on the left; status, PRs, agent and context actions right
+  // header is a single line: title on the left; skills/workflow/state/PRs/approval/actions right
   const headerText = await page.locator('.tv__head').innerText();
   expect(headerText).not.toContain(REPO);
   expect(headerText).not.toContain('.repo');
   await expect(page.locator('.tv__meta')).toHaveCount(0);
-  await expect(page.getByTestId('task-agent-chip')).toHaveText('Default');
+  // the agent name lives only in the sidebar task rows, not in the header
+  await expect(page.getByTestId('task-agent-chip')).toHaveCount(0);
+  expect(headerText).not.toContain('Default');
+  // reload-context button was removed; compact + learn remain
+  await expect(page.getByTestId('reload-context')).toHaveCount(0);
+  await expect(page.getByTestId('compact-context')).toBeVisible();
+  await expect(page.getByTestId('learn-now')).toBeVisible();
+  // approval pill has the same fully-rounded pill shape as the state and PR pills
+  const pillRadii = await page.evaluate(() => ({
+    approval: getComputedStyle(document.querySelector('[data-testid="approval-pill"]')!).borderRadius,
+    pr: getComputedStyle(document.querySelector('[data-testid="pr-button"]')!).borderRadius,
+    state: getComputedStyle(document.querySelector('[data-testid="task-state-pill"]')!).borderRadius,
+  }));
+  expect(pillRadii.approval).toBe('999px');
+  expect(pillRadii.approval).toBe(pillRadii.pr);
+  expect(pillRadii.approval).toBe(pillRadii.state);
   const headerLayout = await page.evaluate(() => {
     const head = document.querySelector('.tv__head')!.getBoundingClientRect();
     const title = document.querySelector('[data-testid="task-title"]')!.getBoundingClientRect();
@@ -700,30 +722,55 @@ test('task view: compact single-row header, composer pickers and sidebar New but
   expect(Math.abs(headerLayout.titleTop - headerLayout.controlsTop)).toBeLessThan(12);
   expect(headerLayout.titleRight).toBeLessThanOrEqual(headerLayout.controlsLeft + 2);
 
-  // layout: the status bar spans the full width along the bottom; the sidebar stops above it.
-  // The server switcher is the status bar's first element and the version is at the far right.
+  // layout: the status bar spans the full width along the bottom and is split at the
+  // sidebar/main divider — servers + Idle on the left, task segments on the right. The
+  // vertical divider runs straight from the top to the bottom edge.
   const layout = await page.evaluate(() => {
     const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect();
     const status = document.querySelector('[data-testid="statusbar"]')!.getBoundingClientRect();
+    const side = document.querySelector('[data-testid="statusbar-side"]')!.getBoundingClientRect();
+    const main = document.querySelector('[data-testid="statusbar-main"]')!.getBoundingClientRect();
     const switcher = document.querySelector('[data-testid="server-switcher-statusbar"]')!.getBoundingClientRect();
-    const statusPill = document.querySelector('.sb-pill')!.getBoundingClientRect();
+    const statusPill = document.querySelector('[data-testid="statusbar-side"] .sb-pill')!.getBoundingClientRect();
     const app = document.querySelector('.app')!.getBoundingClientRect();
+    const sideEl = document.querySelector('[data-testid="statusbar-side"]')!;
+    const mainEl = document.querySelector('[data-testid="statusbar-main"]')!;
     const firstIsSwitcher = !!document.querySelector('[data-testid="statusbar"]')!.firstElementChild?.querySelector('[data-testid="server-switcher-statusbar"]');
     return {
       appLeft: app.left, appRight: app.right, appBottom: app.bottom,
       sidebarBottom: sidebar.bottom, sidebarRight: sidebar.right,
       statusLeft: status.left, statusRight: status.right, statusTop: status.top, statusBottom: status.bottom,
+      sideLeft: side.left, sideRight: side.right, sideTop: side.top, sideBottom: side.bottom,
+      mainLeft: main.left, mainRight: main.right,
       switcherLeft: switcher.left, pillLeft: statusPill.left, firstIsSwitcher,
+      sideHasSwitcher: !!sideEl.querySelector('[data-testid="server-switcher-statusbar"]'),
+      sideHasPill: !!sideEl.querySelector('.sb-pill'),
+      mainHasPill: !!mainEl.querySelector('.sb-pill'),
+      mainHasBranch: !!mainEl.querySelector('[data-testid="branch-switcher"]'),
     };
   });
   expect(layout.firstIsSwitcher).toBe(true);
   // status bar runs edge to edge across sidebar + main area
   expect(layout.statusLeft).toBeLessThanOrEqual(layout.appLeft + 2);
   expect(layout.statusRight).toBeGreaterThanOrEqual(layout.appRight - 2);
-  // sidebar stops at the status bar instead of running to the bottom
+  // sidebar stops at the status bar; its width continues as the status bar's left cell,
+  // which reaches the bottom edge — continuous vertical divider
   expect(Math.abs(layout.sidebarBottom - layout.statusTop)).toBeLessThanOrEqual(2);
   expect(layout.sidebarBottom).toBeLessThan(layout.appBottom - 10);
+  expect(Math.abs(layout.sideRight - layout.sidebarRight)).toBeLessThanOrEqual(2);
+  expect(layout.sideLeft).toBeLessThanOrEqual(layout.appLeft + 2);
+  expect(Math.abs(layout.sideTop - layout.statusTop)).toBeLessThanOrEqual(2);
+  expect(Math.abs(layout.sideBottom - layout.appBottom)).toBeLessThanOrEqual(2);
+  expect(Math.abs(layout.mainLeft - layout.sideRight)).toBeLessThanOrEqual(2);
+  expect(layout.mainRight).toBeGreaterThanOrEqual(layout.appRight - 2);
+  // generic side: server switcher + Idle; task main: branches and the rest, no status pill
+  expect(layout.sideHasSwitcher).toBe(true);
+  expect(layout.sideHasPill).toBe(true);
+  expect(layout.mainHasPill).toBe(false);
+  expect(layout.mainHasBranch).toBe(true);
   expect(layout.switcherLeft).toBeLessThan(layout.pillLeft);
+  await expect(page.getByTestId('statusbar-side')).toContainText('Idle');
+  await expect(page.getByTestId('statusbar-main')).not.toContainText('Idle');
 
   // new header controls: workflow is off by default; the skills picker is present
   await expect(page.getByTestId('workflow-toggle')).toHaveAttribute('data-enabled', '0');
@@ -1131,7 +1178,7 @@ test('multi-root workspace: extra folder, root switcher and cross-root search', 
   await page.getByTestId('create-task').click();
   await expect(page.getByTestId('task-title')).toHaveText('E2E multi-root');
   await expect(page.locator('.tv__meta')).toHaveCount(0);
-  await expect(page.getByTestId('task-agent-chip')).toHaveText('Default');
+  await expect(page.getByTestId('task-agent-chip')).toHaveCount(0);
 
   // Review folder dropdown lists only the two task folders, never recent locations
   await page.getByTestId('tab-review').click();

@@ -365,7 +365,7 @@ function WebSection() {
   return (
     <SectionCard
       title="Web access"
-      description="Free, keyless web tools for the agent: web_search (DuckDuckGo metasearch through the ddgs package — or your own SearXNG instance) and web_extract (clean page content as markdown). Both are read-only and never ask for approval. Turning this off removes them from new tasks and the prompt rule; existing tasks pick it up after “Reload context” (a call made anyway is refused)."
+      description="Free, keyless web tools for the agent: web_search (DuckDuckGo metasearch through the ddgs package — or your own SearXNG instance) and web_extract (clean page content as markdown). Both are read-only and never ask for approval. Turning this off removes them from new tasks and the prompt rule; existing tasks keep their frozen tool list until their prompt epoch is rebuilt (a call made anyway is refused)."
     >
       <div className="row" style={{ justifyContent: 'space-between', padding: '2px 0 12px' }}>
         <div>
@@ -612,7 +612,7 @@ function ContextSection() {
           </Field>
         </div>
         <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-          Changes apply to new tasks and to existing tasks after “Reload context” (⟳ in the task header).
+          Changes apply to new tasks (and to existing tasks when their prompt epoch is rebuilt).
         </div>
       </SectionCard>
 

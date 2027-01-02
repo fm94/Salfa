@@ -6,7 +6,7 @@ configure: the plan belongs to the task, is created by the agent when workflow p
 enabled, and is updated by the agent while it works.
 
 **Workflow planning is off by default.** Use the small **Workflow on/off** toggle in the task
-header (next to the title, state pill, PRs and agent chip) to choose per task:
+header (next to the title, Skills dropdown, state pill and PRs) to choose per task:
 
 - **On** — the workflow planning instructions are injected into the task's system prompt and
   the `workflow_plan` / `workflow_update` tools are offered; the agent is instructed to create

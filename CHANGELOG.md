@@ -33,10 +33,20 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ### Changed
 
-- **Status bar layout** — the server switcher moved from the sidebar to the **first element
-  of the status bar** (before the status pill); the status bar spans the full width along the
-  bottom and the sidebar stops above it. The status bar's right end shows the bare software
-  version (`vX.Y.Z`) instead of the prompt-epoch readout.
+- **Status bar layout** — the status bar spans the full width along the bottom and is split
+  at the sidebar divider: the left generic cell under the sidebar holds the server switcher
+  and the task status (Idle / …), while the right cell holds the task-specific segments
+  (branches, model, context, tokens, cache, cost, latency) and ends with the bare software
+  version (`vX.Y.Z`) instead of the prompt-epoch readout. The vertical sidebar/main line
+  continues straight to the bottom edge.
+- **Trimmed task header** — removed the agent name chip (the agent is already shown on each
+  sidebar task row) and the *Reload context* button (*Compact* and *Learn now* remain; prompt
+  epochs still rebuild on model switches, workflow/skills toggles and via the API). Settings,
+  Memory and Agents help text no longer reference the removed button. The approval pill now
+  has the same fully rounded (`999px`) shape as the task state and PR pills.
+- **Sidebar wordmark font** — the `Salfa` wordmark next to the logo mark now uses a bundled
+  calligraphic script font (Great Vibes subset, SIL OFL, ~4.7 KB woff2; `Salfa Script`) with
+  local script fallbacks; no runtime web-font request and no other UI text changed.
 - **Review tab folder dropdown** — lists only the folders loaded into the task (primary
   working directory + extra workspace folders), never recent locations; the arbitrary folder
   browser was removed from the Review tab.

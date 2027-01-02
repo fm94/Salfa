@@ -91,12 +91,12 @@ each turn's number comes from the provider's own usage report. Things to know:
    Salfa keeps the cache prefix valid by rebuilding the system prompt + tool list only at an
    epoch boundary and keeping history strictly append-only.
 4. **What legitimately resets the cache** (the next request re-sends a different prefix):
-   *Reload context*, switching **model/provider**, **compaction**, changing workspace folders,
-   toggling the **Workflow** switch or the per-chat **Skills** selection (both rebuild the
-   prompt epoch), toggling **Web access** (the tool list changes) — for existing tasks the
-   Web-access change applies after *Reload context*. The task workflow plan updates live
-   without a new epoch. Changing only the **reasoning effort** or the approval mode does *not*
-   reset it.
+   switching **model/provider**, **compaction**, changing workspace folders, toggling the
+   **Workflow** switch or the per-chat **Skills** selection (both rebuild the prompt epoch),
+   toggling **Web access** (the tool list changes) — for existing tasks the Web-access change
+   applies when the prompt epoch is rebuilt (new task, model switch or toggling
+   Workflow/Skills). The task workflow plan updates live without a new epoch. Changing only the
+   **reasoning effort** or the approval mode does *not* reset it.
 5. **How to check**: open the Debug tab and look at a `main` capture's **Response** view —
    `usage.cached_tokens` and `usage.input_tokens` are exactly what the provider reported. Compare
    two consecutive turns: the second request's `messages` should start byte-identical to the

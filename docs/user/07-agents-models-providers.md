@@ -7,7 +7,7 @@ start; create more on the **Agents** page (New agent / edit / delete). Fields:
 
 | Field | What it does |
 | --- | --- |
-| **Name** | Shown in the sidebar task header and in the prompt (“Agent profile”). |
+| **Name** | Shown in the sidebar task rows and in the prompt (“Agent profile”); not repeated in the task header. |
 | **Description** | One line about the agent's purpose. |
 | **Soul / instructions** | Markdown text injected as the agent's profile — its role, style, rules (“you are a careful reviewer; never touch migrations; always run tests”). |
 | **Provider / Model** (optional) | Default model for this agent's tasks (`inherit` = the global default model). A task can override it in the header model picker. |
@@ -21,8 +21,9 @@ start; create more on the **Agents** page (New agent / edit / delete). Fields:
 
 Agents are stored as Markdown files in `<home>/agents/`. The agent's profile, tool
 restrictions, model defaults and memory switch are all read into the **prompt epoch** when a
-task starts, which is why changing an agent affects new tasks (and existing tasks after
-*Reload context*).
+task starts, which is why changing an agent affects new tasks (existing tasks keep their
+frozen profile until their prompt epoch is rebuilt). The agent name is shown on each task row
+in the sidebar — it is not repeated in the task header.
 
 > The model actually used by a task: task override (header model picker) → agent default →
 > Settings → Models & auxiliary → *Default model*. If nothing is configured, the agent shows

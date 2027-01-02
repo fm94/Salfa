@@ -118,8 +118,9 @@ queries (no Salfa/DeepSeek involvement); with SearXNG they go to your instance. 
 page content is sent to the task's model like any other tool result.
 
 **Turning it off.** Settings → Agent & compaction → Web access → *Enable web tools* off. New
-tasks (and existing ones after *Reload context*) no longer get the two schemas or the web
-prompt rule; a call made from an old epoch is refused with an explanatory error. Individual
+tasks no longer get the two schemas or the web prompt rule; existing tasks keep their frozen
+tool list until their prompt epoch is rebuilt (e.g. switching the model) — a call made from an
+old epoch is refused with an explanatory error. Individual
 agents can also exclude the tools via their **Tools** allowlist (Agents page).
 
 ## The `salfa` CLI bridge

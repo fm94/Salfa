@@ -97,8 +97,8 @@ instead, exactly like a careful editor.
 
 ### How memory reaches the model
 
-- At **prompt-epoch** time (task creation, *Reload context*, a model switch, a workflow toggle
-  / skills selection / workspace change, compaction) Salfa takes a **snapshot** of both files
+- At **prompt-epoch** time (task creation, a model switch, a workflow toggle / skills
+  selection / workspace change, compaction) Salfa takes a **snapshot** of both files
   and embeds it in the system prompt (section *Memory*, gated by Settings → Context injection
   → Memory and the agent's memory switch).
 - When the snapshot is refreshed (Settings → Context & learning → Memory refresh policy):

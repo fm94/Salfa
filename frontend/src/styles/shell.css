@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Salfa Script';
+  src: url('../assets/fonts/great-vibes-salfa.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Shell: app frame, sidebar, status bar, primitives, modals, popovers, pages frame. */
 
 .shellwrap {
@@ -76,7 +84,10 @@
   box-shadow: 0 4px 14px rgba(109, 125, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 .brand__mark svg { width: 18px; height: 18px; }
-.brand__name { font-weight: 650; font-size: 16px; letter-spacing: -0.02em; }
+.brand__name {
+  font-family: 'Salfa Script', 'Great Vibes', 'Brush Script MT', 'Segoe Script', cursive;
+  font-weight: 400; font-size: 25px; letter-spacing: 0.01em; line-height: 1;
+}
 .brand__update {
   display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; border-radius: 999px; flex: none;
@@ -211,20 +222,35 @@
 .statusbar {
   grid-area: status;
   height: var(--statusbar-h);
-  display: flex; align-items: center; gap: 2px;
-  padding: 0 10px; background: var(--chrome);
+  display: flex; align-items: stretch; gap: 0;
+  padding: 0; background: var(--chrome);
   border-top: 1px solid var(--border);
   font-size: 11.5px; color: var(--text-2);
   white-space: nowrap; overflow: hidden;
   z-index: 4;
 }
+.statusbar__side, .statusbar__main {
+  display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden;
+}
+/* Left generic part: same width as the sidebar so the sidebar/main divider runs straight
+   through the status bar to the bottom edge. */
+.statusbar__side {
+  flex: 0 0 var(--sidebar-w); padding: 0 10px; border-right: 1px solid var(--border);
+}
+.statusbar__side .sb-servers { flex: 0 1 auto; min-width: 0; }
+.statusbar__main { flex: 1 1 auto; padding: 0 10px; }
+.sb-cell { display: inline-flex; align-items: center; min-width: 0; }
 .sb-servers { display: inline-flex; align-items: center; flex: none; min-width: 0; }
 .statusbar .conn {
-  width: auto; max-width: 230px; height: 22px; padding: 2px 7px; border-top: 0; border-radius: 5px;
+  width: auto; max-width: 230px; min-width: 0; height: 22px; padding: 2px 7px; border-top: 0; border-radius: 5px;
   gap: 6px; color: var(--text-2); font-size: 11.5px;
 }
+.statusbar__side .conn { max-width: 100%; }
+.statusbar__side .sb-cell, .statusbar__side .sb-pill { flex: none; }
+.statusbar__side .sb-sep { flex: none; }
 .statusbar .conn--btn:hover { background: var(--panel-2); color: var(--text); }
 .statusbar .conn__text { max-width: 155px; }
+.statusbar__side .conn__text { min-width: 0; max-width: 100%; }
 .statusbar .conn__chev { margin-left: 0; }
 .sb-version { font-variant-numeric: tabular-nums; padding-right: 2px; }
 .sb-item { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 5px; min-width: 0; }

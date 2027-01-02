@@ -149,7 +149,7 @@ export function AgentsPage({ param }: { param?: string }) {
       <Modal
         open={open} onClose={() => { setEditing(null); setIsNew(false); }} width={780}
         title={isNew ? 'New agent' : `Edit agent — ${editing?.name}`}
-        subtitle={isNew ? 'Agents are stored as Markdown files in ~/.salfa/agents/. Edits apply to new tasks and to tasks after “Reload context”.' : undefined}
+        subtitle={isNew ? 'Agents are stored as Markdown files in ~/.salfa/agents/. Edits apply to new tasks.' : undefined}
         footer={
           <>
             {!isNew && editing?.id !== 'default' && (

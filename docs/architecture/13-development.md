@@ -240,13 +240,24 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `skills-menu` (`skill-option` rows) edits the per-chat `skills_enabled` selection and
   `workflow-toggle` / `workflow-toggle-state` edits `workflow_enabled` (off by default) via
   `PATCH /api/tasks/{tid}`; both rebuild the epoch server-side. Quick chats show only the
-  Skills dropdown.
-- **Clarify the shell layout (full-width status bar)** — `.app` grid areas are
-  `"sidebar main"` / `"status status"`: the status bar spans the full width along the bottom
-  and the sidebar stops above it. Its first child is `ServerSwitcher`
-  (`server-switcher-statusbar`); the version (`app-version`) is the last status-bar item. e2e
-  asserts the edge-to-edge status bar, sidebar-bottom == status-top geometry and the
-  first-child order.
+  Skills dropdown. The header carries no agent chip (agent name lives on sidebar task rows),
+  no *Reload context* button (Compact + Learn remain), and the approval pill uses
+  `border-radius: 999px` like the state/PR pills. When removing a header control, grep the
+  copy (Settings/Memory/Agents help text + docs) for “Reload context” so nothing points at a
+  removed button; the backend `POST /api/tasks/{tid}/reload-context` endpoint stays.
+- **Clarify the shell layout (split full-width status bar)** — `.app` grid areas are
+  `"sidebar main"` / `"status status"`. The status bar spans the full width; `.statusbar__side`
+  is `flex: 0 0 var(--sidebar-w)` with `border-right` so the sidebar/main divider runs straight
+  to the bottom edge, and holds the server switcher + task status pill (generic info);
+  `.statusbar__main` holds the task-dependent segments (branches/model/context/…) and the
+  version (`app-version`) last. e2e asserts sidebar-bottom == status-top, side.right ==
+  sidebar.right, side.bottom == app.bottom, main.left == side.right, the server/status vs
+  branch placement and the first-child order.
+- **Brand wordmark font is bundled, not fetched** — `.brand__name` uses the `Salfa Script`
+  @font-face (Great Vibes subset woff2 covering only `S,a,l,f`, 4.7 KB, SIL OFL license in
+  `frontend/src/assets/fonts/`). Only the sidebar wordmark uses it; fallbacks are local
+  script fonts (`Brush Script MT`, `Segoe Script`, `cursive`). e2e asserts the computed
+  `fontFamily` and `document.fonts.check`.
 - **Never hide tool token costs in the prompt** — the system prompt only names tools in
   prose; tool schema JSON lives exclusively in the request `tools` array (see
   [05](05-tools.md)); debug captures confirm `body.system` contains no schema definitions.

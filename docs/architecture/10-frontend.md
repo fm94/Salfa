@@ -29,15 +29,16 @@ frontend/src/
 │   ├── settings.ts       theme/accent/density application (CSS variables, document classes)
 │   ├── format.ts         fmtTokens, fmtCost, fmtPercent, formatBytes, relativeTime, cls…
 │   └── langs.ts          CodeMirror language map by extension
+├── assets/fonts/        great-vibes-salfa.woff2 (Great Vibes subset for the "Salfa" wordmark, SIL OFL) + OFL-GreatVibes.txt
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
-│   ├── Sidebar.tsx       brand (Salfa mark + name, update badge, single **New** dropdown at the right of the brand row: `new-menu` → `new-task` / `new-quick-chat`; no version), search, grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + **agent name** (`task-agent`, tasks only) + PR badge (no model/status text), pages nav; stops above the status bar (desktop only; hidden ≤ 860 px) — no connection/server chip
+│   ├── Sidebar.tsx       brand (Salfa mark + wordmark in the bundled Salfa Script/Great Vibes font, update badge, single **New** dropdown at the right of the brand row: `new-menu` → `new-task` / `new-quick-chat`; no version), search, grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + **agent name** (`task-agent`, tasks only) + PR badge (no model/status text), pages nav; ends at the status bar (desktop only; hidden ≤ 860 px) — no connection/server chip
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats / Tasks list, New task / Quick chat buttons, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
 │   ├── DesktopTitleBar.tsx custom frameless window chrome for Electron: drag region, centered title and our own minimize / maximize / close buttons on every platform (`window-minimize`, `window-maximize`, `window-close`) via `window.salfaDesktop` preload bridge; renders nothing in a browser
-│   ├── ServerSwitcher.tsx status-bar server chip + popover menu (first status-bar element, before the status pill); chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
+│   ├── ServerSwitcher.tsx server chip + popover menu in the left generic status-bar cell (`.statusbar__side`, first element before the task status pill); chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
 │   ├── AttachmentView.tsx inline `AttachmentImage`, `UserAttachments` (image thumbnails + file download chips), `GeneratedImages` (assistant/tool inline screenshots)
-│   ├── StatusBar.tsx     spans the full width along the bottom (`.app` grid area `status`, under sidebar + main area); first element is ServerSwitcher (`server-switcher-statusbar`), then segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders; the app version (`app-version`, `vX.Y.Z`) at the far right
+│   ├── StatusBar.tsx     full-width footer (`.app` grid area `status`) split at the sidebar divider: `.statusbar__side` (width `--sidebar-w`, border-right aligned with the sidebar) holds ServerSwitcher (`server-switcher-statusbar`) + the task status pill (`statusbar-side`, Idle/…); `.statusbar__main` (`statusbar-main`) holds the remaining configurable segments per settings.ui.status_bar (default branches, model, context, tokens, cache, cache_state, cost, latency) and the app version (`app-version`, `vX.Y.Z`) at the far right; `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders
 │   ├── BranchSwitcher.tsx workspace-branch popover per task (`branch-switcher`, `branch-menu`, `branch-row`, GitHub links, refresh)
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, **Enable subagents** checkbox (`new-task-subagents`, checked by default; disabled/off when `settings.subagents.enabled` is false), title (tasks only — quick chats never open a dialog)
@@ -52,7 +53,7 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      compact single-row header (editable title on the left; right: Skills dropdown `skills-pill` with `skills-menu` checkboxes, Workflow toggle `workflow-toggle` (tasks only; off by default), state pill, PR dialog button (tasks only), agent chip `task-agent-chip` (tasks only), approval pill (non-quick), reload/compact/learn (tasks only)), `.tv__workspace` column with `.tv__content` (tab bar — regular tasks: Chat/Notes/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the **ProcessStrip** of running background jobs (`process-strip` / `process-bar` / `process-kill`, from `detail.processes`) and the tab body) and `TerminalPane` at the bottom for regular tasks only, shortcuts (task-only), children. Model/effort pickers and the attach/Queue/Steer/send controls live in the composer; the workdir path and composer hint line were removed
+│   ├── TaskView.tsx      compact single-row header (editable title on the left; right: Skills dropdown `skills-pill` with `skills-menu` checkboxes, Workflow toggle `workflow-toggle` (tasks only; off by default), state pill, PR dialog button (tasks only), approval pill (non-quick; fully rounded like the other pills), compact/learn (tasks only); no agent chip — the agent name is only in the sidebar — and no reload-context button), `.tv__workspace` column with `.tv__content` (tab bar — regular tasks: Chat/Notes/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the **ProcessStrip** of running background jobs (`process-strip` / `process-bar` / `process-kill`, from `detail.processes`) and the tab body) and `TerminalPane` at the bottom for regular tasks only, shortcuts (task-only), children. Model/effort pickers and the attach/Queue/Steer/send controls live in the composer; the workdir path and composer hint line were removed
 │   ├── NotesTab.tsx      lazy-loaded per-task note list (`notes-tab`): composer (`notes-input`, Ctrl/Cmd+Enter, `notes-add`), cards (`note-item`, `note-text`, `note-edit` → inline `note-edit-input`/`note-save`/`note-cancel`, `note-delete`), empty state (`notes-empty`); notes live on `task.notes` and are never sent to the model
 │   ├── Pull-request dialog in TaskView: repository selector + PR URL only (`pr-url`) — the title is inferred from `/pull/<number>` (`#123`), no label field; `api.addPr({root, url})`
 │   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). ActiveTurnThinking subscribes to the live stream only for the active turn and renders its in-progress round inside the same section (single "Thinking" header; round count grows on completion); LiveSlot renders the streaming answer text (LiveText, `live-message`/`live-text`) plus `LiveRevealStart` for the smooth reveal handoff, and in Answers-only mode a `thinking-line`. User bubbles strip `<attachments>`/refs/workflow blocks, render `UserAttachments` and carry a copy button (`copy-user-message`, clipboard helper with fallback) that copies the cleaned prompt; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`); internal nudges hidden, error banner, empty state (quick / task)
@@ -311,10 +312,10 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
 - Task header: `.tv__titleblock` is `flex: 1 1 auto; min-width: 0` so the title takes the
   leftover header width while `.tv__controls` stays a single right-hand row (Skills dropdown
   `skills-pill`/`skills-menu`, Workflow toggle `workflow-toggle` + `workflow-toggle-state`
-  (tasks only, off by default), state pill, PRs, agent chip, approval, reload/compact/learn)
+  (tasks only, off by default), state pill, PRs, approval pill, divider + Compact/Learn)
   — the model/effort pickers now sit in the composer footer, so the header is one compact
-  line (about 48 px tall) with no workdir path. Quick chats keep only the title + Skills
-  dropdown + state pill in the header. The status-bar cost segment has **no** hover tooltip — the cost
+  line (about 48 px tall) with no workdir path, agent name or reload-context button. Quick
+  chats keep only the title + Skills dropdown + state pill in the header. The status-bar cost segment has **no** hover tooltip — the cost
   derivation is help text under the status-bar toggles in `SettingsPage.tsx`
   (`data-testid="status-cost-help"`).
 
@@ -356,11 +357,13 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
   `patchTask`), **Workflow** on/off toggle (`workflow-toggle`, `data-enabled` 0/1,
   `workflow-toggle-state`; tasks only, off by default; saves `workflow_enabled` via
   `patchTask`), task state pill (`task-state-pill` → Active/Done/Abandoned), PR dialog
-  button (`pr-button`, `pr-count`, tasks only), agent chip (`task-agent-chip`, tasks only),
-  approval pill (`approval-pill`, non-quick; quick chats have read-only web tools only),
-  and for tasks the icon buttons *Reload context* (`reload-context`), *Compact*
-  (`compact-context`), *Learn now* (`learn-now`). The workdir path / `+N` folders chip was
-  removed from the header. Model picker (`ModelPicker` → `POST /tasks/{tid}/model`) and
+  button (`pr-button`, `pr-count`, tasks only), approval pill (`approval-pill`, non-quick;
+  rounded 999 px like the state/PR pills), and for tasks the icon buttons *Compact*
+  (`compact-context`) and *Learn now* (`learn-now`). The workdir path / `+N` folders chip,
+  agent name chip (`task-agent-chip`) and *Reload context* icon (`reload-context`) were
+  removed from the header (the agent name stays on sidebar task rows; prompt epochs rebuild
+  via model switch / workflow / skills toggles or API). Model picker
+  (`ModelPicker` → `POST /tasks/{tid}/model`) and
   **effort picker** (`EffortPicker`, `effort-picker` → `PATCH /tasks/{tid}`
   `reasoning_effort`; shows `effort: default|Off|Low|High|Max`) live in the composer footer.
   The PR dialog (`pr-dialog`) lists saved links (`pr-item`), adds one with
@@ -591,14 +594,14 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   `new-quick-chat`, `copy-user-message`, `skills-pill`, `skills-menu`, `skill-option`,
   `workflow-toggle`, `workflow-toggle-state`, `turn-duration`, `turn-tokens`, `turn-tools`,
   `server-switcher-statusbar`, `app-version`, `repo-picker`, `repo-menu`, `repo-option`,
-  `debug-json`, `dbg-tok-key`, `file-context-menu`, `file-menu-rename`,
+  `debug-json`, `dbg-tok-key`, `statusbar-side`, `statusbar-main`, `file-context-menu`, `file-menu-rename`,
   `file-menu-duplicate`, `file-menu-copy-path`, `file-menu-copy-contents`, `file-menu-delete`,
   `rename-file-input`, `rename-file-confirm`, `confirm-delete-file`, `terminal-rail`,
   `terminal-open`, `terminal-pane`, `terminal-resize`, `terminal-tab`, `terminal-tab-name`,
   `terminal-tab-rename-input`, `terminal-tab-menu`, `terminal-tab-menu-rename`,
   `terminal-tab-menu-close`, `terminal-tab-close`,
   `terminal-new-tab`, `terminal-session`, `terminal-host`, `terminal-clear`,
-  `terminal-restart`, `terminal-collapse`, `task-agent-chip`, `model-provider-toggle`,
+  `terminal-restart`, `terminal-collapse`, `model-provider-toggle`,
   `model-provider-models`, `discover-select-all`, `discover-deselect-all`, `desktop-titlebar`,
   `window-minimize`, `window-maximize`, `window-close`.
 - Attachment test ids: `composer-attach`,
@@ -678,11 +681,12 @@ pane on the right for the selected file (`changes-file-view`).
   switches and opens the task) and `createQuickChat` (always the local profile: creates the
   quick chat through `apiFor(local)` while a remote server is active, then switches back and
   opens it).
-- UI: `components/ServerSwitcher.tsx` renders the status-bar `Live · <name>` chip as the
-  **first element of the status bar** (`server-switcher-statusbar`; the status bar spans the
-  full width below the sidebar, and the version `vX.Y.Z` is its last item); the old sidebar
-  chip and the removable `backend` status-bar segment are gone (`drop-statusbar-backend`
-  migrates old configs);
+- UI: `components/ServerSwitcher.tsx` renders the `Live · <name>` chip inside the status-bar
+  left generic cell (`.statusbar__side`, aligned under the sidebar, `server-switcher-statusbar`;
+  the status bar spans the full width along the bottom and the sidebar ends at it; the right
+  cell `.statusbar__main` holds the task-specific segments and the version `vX.Y.Z` last); the
+  old sidebar chip and the removable `backend` status-bar segment are gone
+  (`drop-statusbar-backend` migrates old configs);
   its portal-rendered popover opens upward and lists every server with status dot, URL/version, active check,
   click-to-switch and *Manage servers…*. Settings → Backend lists the servers (status,
   *local*/*default* badges, *Use as default*, *Remove*), *Check connections* and the

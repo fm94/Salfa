@@ -1,5 +1,6 @@
-/* Bottom status bar — server switcher first, then configurable segments
-   (Settings → Appearance → Status bar) and the app version at the far right. */
+/* Bottom status bar, split at the sidebar divider: the left generic part (under the sidebar)
+   holds the server switcher + task status; the right task part holds the configurable
+   segments (Settings → Appearance → Status bar) and the app version at the far right. */
 
 import { Fragment, type ReactElement } from 'react';
 import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Snowflake, Timer, Zap } from 'lucide-react';
@@ -45,16 +46,20 @@ export function StatusBar() {
   if (!task) {
     return (
       <footer className="statusbar" data-testid="statusbar">
-        <span className="sb-servers"><ServerSwitcher /></span>
-        <span className="sb-sep" />
-        <span className="sb-item sb-item--muted">Salfa</span>
-        <span className="sb-grow" />
-        <span className="sb-item sb-item--muted">
-          <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} style={{ width: 6, height: 6 }} />
-          {wsOpen ? 'Live updates on' : 'Reconnecting…'}
-        </span>
-        {version && <span className="sb-sep" />}
-        <VersionTag version={version} />
+        <div className="statusbar__side" data-testid="statusbar-side">
+          <span className="sb-servers"><ServerSwitcher /></span>
+          <span className="sb-sep" />
+          <span className="sb-item sb-item--muted">Salfa</span>
+        </div>
+        <div className="statusbar__main" data-testid="statusbar-main">
+          <span className="sb-grow" />
+          <span className="sb-item sb-item--muted">
+            <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} style={{ width: 6, height: 6 }} />
+            {wsOpen ? 'Live updates on' : 'Reconnecting…'}
+          </span>
+          {version && <span className="sb-sep" />}
+          <VersionTag version={version} />
+        </div>
       </footer>
     );
   }
@@ -136,21 +141,32 @@ export function StatusBar() {
     ) : null,
   };
 
+  const mainItems = items
+    .filter((id) => id !== 'status')
+    .map((id) => ({ id, node: seg[id] }))
+    .filter((entry) => !!entry.node);
+
   return (
     <footer className="statusbar" data-testid="statusbar">
-      <span className="sb-servers"><ServerSwitcher /></span>
-      {items.map((id) => {
-        const node = seg[id];
-        if (!node) return null;
-        return (
-          <Fragment key={id}>
+      <div className="statusbar__side" data-testid="statusbar-side">
+        <span className="sb-servers"><ServerSwitcher /></span>
+        {items.includes('status') && seg.status && (
+          <>
             <span className="sb-sep" />
-            <span className="sb-cell" style={{ display: 'inline-flex', alignItems: 'center' }}>{node}</span>
+            <span className="sb-cell">{seg.status}</span>
+          </>
+        )}
+      </div>
+      <div className="statusbar__main" data-testid="statusbar-main">
+        {mainItems.map(({ id, node }, i) => (
+          <Fragment key={id}>
+            {i > 0 && <span className="sb-sep" />}
+            <span className="sb-cell">{node}</span>
           </Fragment>
-        );
-      })}
-      <span className="sb-grow" />
-      <VersionTag version={version} />
+        ))}
+        <span className="sb-grow" />
+        <VersionTag version={version} />
+      </div>
     </footer>
   );
 }

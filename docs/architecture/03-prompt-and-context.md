@@ -63,7 +63,7 @@ ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash`
 | When | bump |
 | --- | --- |
 | task creation (`create_task`) | `bump=False` (epoch stays 1) |
-| **Reload context** (`POST /tasks/{tid}/reload-context`) | `bump=True` |
+| `POST /tasks/{tid}/reload-context` (API; header button removed) | `bump=True` |
 | changing `extra_dirs`, `workflow_enabled` or `skills_enabled` (regular task or quick chat) | `bump=True` (via `update_task`) |
 | switching model/provider (`POST /tasks/{tid}/model`) | `bump=True` (via update path) |
 | compaction with `refresh = new_epoch`? — compaction keeps the epoch; see below | — |
@@ -371,8 +371,9 @@ reset to an estimate after a compaction and updated by `record_usage`. See
    web tools skipped while `web.enabled` is false — plus `WORKFLOW_TOOLS` last for regular
    tasks), stable message key sets.
 5. **Volatile facts are stamped once** (date/time, git branch, host, memory, skills,
-   standards, execution-plan instructions). They change only on `Reload context` or another
-   epoch bump. The live task plan is kept out of the epoch on purpose.
+   standards, execution-plan instructions). They change only on an epoch bump (model switch,
+   workflow/skills toggle, workspace change, API reload-context, memory refresh `new_epoch`).
+   The live task plan is kept out of the epoch on purpose.
 6. **Tools never live in the system prompt** — they are the separate `tools` parameter, which
    providers cache together with the system prompt prefix.
 

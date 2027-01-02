@@ -232,7 +232,7 @@ export function MemoryPage({ param }: { param?: string }) {
         </div>
         {data && (
           <div className="muted" style={{ fontSize: 12 }}>
-            Memory file: <span className="mono">{settings?.home || '~/.salfa'}/memory/{(target === 'memory' ? 'MEMORY.md' : 'USER.md')}</span> · Changes never alter a running task’s prompt (that would break the prompt cache). They apply to new tasks — or use “Reload context” in a task header.
+            Memory file: <span className="mono">{settings?.home || '~/.salfa'}/memory/{(target === 'memory' ? 'MEMORY.md' : 'USER.md')}</span> · Changes never alter a running task’s prompt (that would break the prompt cache). They apply to new tasks (and to an existing task when its prompt epoch is rebuilt).
           </div>
         )}
       </div>

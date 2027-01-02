@@ -117,9 +117,10 @@ can run in parallel.
 
 The header is a single compact row: the title (click to rename) on the left; on the right the
 **Skills** dropdown, the **Workflow** on/off toggle (tasks only), the task state pill, the
-**PRs** button, the agent name, the approval pill, and the context actions. The
-working-directory path is not repeated in the header (the Files tab and New task dialog show
-the workspace folders).
+**PRs** button, the approval pill, and the context actions (**Compact** and **Learn now**).
+The agent name is not repeated here — it is shown on each task row in the sidebar. The
+working-directory path is not repeated in the header either (the Files tab and New task
+dialog show the workspace folders).
 
 - **Skills** — opens the list of skills available for this chat. Check or uncheck a skill to
   choose what is injected: only the selected names and descriptions enter this chat's skill
@@ -147,11 +148,8 @@ just before Stop / Send.
   effort** of this task at any time, mid-conversation. Unlike a model switch this does *not*
   rebuild the prompt epoch: it is just a request parameter, so the cached prefix stays valid
   and the new effort applies from the very next turn.
-- **Approval pill** — shows the approval mode (Ask / Auto / YOLO); click to change it for the
-  rest of the task.
-- **Reload context** — rebuilds the prompt epoch right now. Use it after you changed memory,
-  skills, standards files or settings and want the agent to see it in this task immediately.
-  (This resets the prompt cache for the task.)
+- **Approval pill** — shows the approval mode (Manual / Auto / YOLO); click to change it for
+  the rest of the task. It has the same fully rounded pill shape as the state and PR pills.
 - **Compact** — summarise the older part of the conversation to free context window space
   (happens automatically near the limit too).
 - **Learn now** — run the learning reflection on this task immediately (manual only — see
@@ -167,7 +165,7 @@ just before Stop / Send.
 When you create pull requests while working on a task, attach their links so they stay with
 the task:
 
-1. Click **PRs** in the task header (next to the state pill and agent name).
+1. Click **PRs** in the task header (next to the state pill).
 2. Pick the repository/folder (the primary working directory or one of the workspace folders)
    and paste the PR URL (`https://…`). The title is inferred from the URL — GitHub
    `/pull/123`, GitLab `/merge_requests/123`, Gitea `/pulls/123`, Bitbucket
@@ -228,12 +226,13 @@ show an image or screenshot inline by writing a `MEDIA:/absolute/path.png` line,
 image paths in tool results are displayed under the tool card. See
 [Attachments & inline screenshots](14-attachments.md).
 
-Footer (status bar) starts with the **server switcher** (the active backend chip: Live /
-Connected / Reconnecting… · server name, opening the server list), then task status,
-**workspace branches** (dropdown), context usage, cache rate, **cache state** (cold / hot),
-tokens in/out, **session cost** and latency; the software version (`vX.Y.Z`) sits at the far
-right. The status bar spans the full width along the bottom (under both the sidebar and the
-main area), so the sidebar stops above it instead of running to the bottom edge. The **branches** dropdown
+Footer (status bar) spans the full width along the bottom and is **split at the sidebar
+divider**: the left generic part (under the sidebar, same width as it, so the vertical
+sidebar/main line runs straight to the bottom edge) holds the **server switcher** and the
+current task's **status** (Idle / Working / Needs approval / …); the right part belongs to the
+open task and holds the **workspace branches** (dropdown), model, context usage, cache rate,
+**cache state** (cold / hot), tokens in/out, **session cost** and latency; the software
+version (`vX.Y.Z`) sits at the far right. The **branches** dropdown
 lists every opened workspace folder with its repository, current branch, dirty-file count and
 a GitHub link when the folder has a `github.com` remote; it refreshes after runs and file
 changes (see [Workspace folders](05-workspace-references.md)). The cost segment is present
@@ -399,9 +398,10 @@ the additional folders can be changed via the API, `PATCH /api/tasks/{id}` with
 
 ## Status bar server chip
 
-The **first element of the status bar** is the server switcher (also shown when no task is
-open); the sidebar itself has no server chip and stops above the full-width status bar. The
-chip shows:
+The **left generic part of the status bar** starts with the server switcher (also shown when
+no task is open); the sidebar itself has no server chip and ends at the status bar, whose left
+cell continues the sidebar column to the bottom edge with the server switcher and task status.
+The chip shows:
 
 - **Live · &lt;server&gt;** — REST API reachable and the live WebSocket is connected;
 - **Connected · &lt;server&gt;** — REST API reachable while the WebSocket is still
@@ -441,5 +441,6 @@ the request's `tools` array, not repeated as definitions inside the system promp
 
 Because those blocks are placed so the beginning of the prompt never changes mid-epoch,
 provider prompt caching keeps working (the status bar shows the cache rate and cached
-tokens). *Reload context* and model switches start a new epoch — that is the moment to make
-changes to memory/skills/settings.
+tokens). Model switches, workspace-folder changes and toggling Workflow or Skills start a new
+epoch — that is the moment to make changes to memory/skills/settings apply to an existing task
+(or simply start a new task).

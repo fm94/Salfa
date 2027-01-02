@@ -310,6 +310,9 @@
 
   .statusbar { grid-area: status; overflow-x: auto; padding: 0 10px; gap: 12px; }
   .statusbar::-webkit-scrollbar { display: none; }
+  .statusbar__side, .statusbar__main {
+    flex: none; padding: 0; border-right: 0; gap: 12px; overflow: visible;
+  }
 
   .tv__head { padding: 8px 10px 6px; flex-wrap: wrap; gap: 6px; }
   .tv__titleblock { min-width: 0; flex: 1 1 100%; }

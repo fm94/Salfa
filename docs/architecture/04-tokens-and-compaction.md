@@ -199,7 +199,7 @@ Properties:
 | `@refs` / `<workflow-status>` added | Inside the new user message → hit for the prefix |
 | Memory/skills edited with `next_task` refresh | Nothing changes for this task → hit |
 | Memory/skills edited with `new_epoch` refresh | Epoch bump before next request → **miss** once |
-| Reload context, model switch, workflow bound/edited, extra_dirs changed | Epoch bump → **miss** once |
+| Model switch, workflow/skills toggle, extra_dirs changed, API reload-context | Epoch bump → **miss** once |
 | Compaction | Message prefix changes → **miss** once, then hits again |
 
 That is why defaults favour batching: `next_task` refresh, manual reload, late auto-compaction.

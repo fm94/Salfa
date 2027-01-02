@@ -134,7 +134,7 @@ truncated with an explicit marker). This is how you make an agent follow a repos
 
 - Toggle: Settings → Context & learning → *Standards enabled* (and the *Project standards*
   context-injection switch).
-- They are read at **prompt-epoch** time: edit `AGENTS.md`, then press **Reload context** on a
-  running task (or simply start a new task) to pick it up.
+- They are read at **prompt-epoch** time: edit `AGENTS.md`, then start a new task (or rebuild
+  an existing task's prompt epoch, e.g. by switching its model) to pick it up.
 - Extra workspace folders do not contribute standards files — only the working directory tree.
 - Quick chats never load standards; tasks load everything.

@@ -205,8 +205,8 @@ cached, some providers don't report cached tokens at all, and gateways may cache
 prefix blocks. Salfa's contribution is keeping the prefix stable:
 
 - the system prompt and tool list are frozen per epoch and rebuilt only by `build_epoch(bump=True)`
-  (Reload context, workflow binding, workspace folder change, memory refresh `new_epoch`,
-  model switch, compaction header);
+  (model switch, workflow/skills toggle, API reload-context, workflow binding, workspace
+  folder change, memory refresh `new_epoch`, compaction header);
 - history is append-only; per-message extras are appended at the tail;
 - **reasoning effort and approval mode changes do not bump the epoch** — `update_task` only
   sets `reasoning_effort`/`approval_mode` columns, and `build_chat_request` reads them per

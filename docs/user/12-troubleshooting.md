@@ -183,12 +183,12 @@ database, config, frontend build, token and reports readable answers.
   `off` — if the model still only thinks, route *title generation* to a non-reasoning model
   in Settings → Models & auxiliary.
 - **The agent ignores new memory / skills / AGENTS.md changes in a running task** — snapshots
-  enter at prompt-epoch boundaries: press **Reload context** (or start a new task), or set
-  Memory refresh to `new_epoch`.
+  enter at prompt-epoch boundaries: start a new task (or rebuild the task's prompt epoch by
+  switching its model or toggling Workflow / Skills), or set Memory refresh to `new_epoch`.
 - **Cache rate dropped after an action** — anything that changes the system prompt starts a
-  new epoch: *Reload context*, switching model, changing workspace folders, changing the agent,
-  compaction with `new_epoch` refresh. Normal chatting does not. (The task workflow plan updates
-  live without a new epoch.)
+  new epoch: switching model, changing workspace folders, changing the agent, toggling
+  Workflow / Skills, compaction with `new_epoch` refresh. Normal chatting does not. (The task
+  workflow plan updates live without a new epoch.)
   Changing the **reasoning effort** does not either (it is only a request parameter).
 - **Cache rate stays at 0%** — usually not a bug: providers only cache prompts above a
   minimum size (a few hundred tokens; tiny quick chats and first greetings legitimately
@@ -311,8 +311,9 @@ database, config, frontend build, token and reports readable answers.
 - **The model's screenshot does not appear inline** — the answer must reference a real local
   PNG/JPEG/GIF/WebP/BMP file (a line `MEDIA:/absolute/path.png`, a local Markdown image link,
   or a tool result JSON with `image_path` / `screenshot_path`). The rules prompt the agent to
-  emit `MEDIA:` for images it creates; for an old task press *Reload context* to pick up the
-  updated rules. Quick chats only serve generated images from their own stored attachments.
+  emit `MEDIA:` for images it creates; for an old task start a new task (or switch its model to
+  rebuild the prompt epoch) to pick up the updated rules. Quick chats only serve generated
+  images from their own stored attachments.
 - **`salfa` not found inside the agent’s shell** — Salfa puts a shim in `~/.salfa/bin` and
   prepends it to PATH for tool calls; check `salfa doctor`.
 - **`salfa tool call` fails with 401/connection refused** — the CLI talks to the running
@@ -348,7 +349,7 @@ database, config, frontend build, token and reports readable answers.
   a local tool, or open the page in a browser.
 - **The agent never searches** — check Settings → Agent & compaction → Web access is enabled,
   the agent's **Tools** allowlist includes `web_search`/`web_extract`, and for an existing task
-  press *Reload context* so the prompt epoch picks up a settings change.
+  start a new task (or switch its model) so the prompt epoch picks up the settings change.
 
 ## Updating
 
