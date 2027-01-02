@@ -1827,6 +1827,8 @@ test('dictation: mic starts/stops recording, inserts into the draft, appends, an
   const input = page.getByTestId('composer-input');
   await expect(mic).toBeVisible();
   await expect(mic).toHaveAttribute('data-recording', '0');
+  // the mic sits immediately before Send in the composer footer
+  expect(await page.evaluate(() => document.querySelector('[data-testid="composer-mic"]')?.nextElementSibling?.getAttribute('data-testid'))).toBe('composer-send');
 
   // first click starts recording silently — nothing appears in the composer yet
   await mic.click();
@@ -1849,9 +1851,9 @@ test('dictation: mic starts/stops recording, inserts into the draft, appends, an
   await expect(input).toHaveValue('edited prompt second dictated phrase');
   await expect(page.locator('.msg--user')).toHaveCount(0);
 
-  // Settings → Agent & compaction → Dictation toggle: off hides the mic, on restores it
+  // Settings → Dictation (its own section): off hides the mic, on restores it
   await page.locator('.navitem', { hasText: 'Settings' }).click();
-  await page.getByTestId('settings-nav-agent').click();
+  await page.getByTestId('settings-nav-dictation').click();
   const sttSwitch = page.getByTestId('stt-enabled');
   await expect(sttSwitch).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('stt-status')).toBeVisible();
@@ -1861,12 +1863,32 @@ test('dictation: mic starts/stops recording, inserts into the draft, appends, an
   await page.locator('.task-item', { hasText: 'E2E dictation' }).click();
   await expect(page.getByTestId('composer-mic')).toHaveCount(0);
   await page.locator('.navitem', { hasText: 'Settings' }).click();
-  await page.getByTestId('settings-nav-agent').click();
+  await page.getByTestId('settings-nav-dictation').click();
   await page.getByTestId('stt-enabled').click();
   await expect(page.getByTestId('stt-enabled')).toHaveAttribute('aria-checked', 'true');
   await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/stt:\s*\n\s+enabled: true/);
   await page.locator('.task-item', { hasText: 'E2E dictation' }).click();
   await expect(page.getByTestId('composer-mic')).toBeVisible();
+});
+
+test('settings: Agent & compaction and Dictation survive an older backend without stt settings', async ({ page }) => {
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    const resp = await route.fetch();
+    const body = await resp.json();
+    delete body.stt;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await boot(page);
+  await openQuickChat(page);
+  // missing settings.stt means an older backend: no mic and no crash on Settings
+  await expect(page.getByTestId('composer-mic')).toHaveCount(0);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await expect(page.getByTestId('web-enabled')).toBeVisible();
+  await page.getByTestId('settings-nav-dictation').click();
+  await expect(page.getByTestId('stt-status')).toContainText('Restart Salfa');
+  await expect(page.getByTestId('stt-enabled')).toBeDisabled();
 });
 
 test('composer: reasoning effort can be changed mid-chat and persists', async ({ page }) => {
@@ -1892,6 +1914,27 @@ test('composer: reasoning effort can be changed mid-chat and persists', async ({
     expect(look.svg).toBe(1);
   }
   await expect(page.getByTestId('model-picker')).toHaveText('mock');
+  // model name and effort level share the same typography
+  const pickerFonts = await page.evaluate(() => {
+    const look = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const s = getComputedStyle(el);
+      return { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight };
+    };
+    return {
+      model: look('.composer-textpick--model .composer-textpick__label'),
+      effort: look('.composer-textpick--effort .composer-textpick__label'),
+    };
+  });
+  expect(pickerFonts.model).toEqual(pickerFonts.effort);
+  // the send control is a clean round accent button (no gradient)
+  const sendLook = await page.getByTestId('composer-send').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { radius: s.borderRadius, backgroundImage: s.backgroundImage };
+  });
+  expect(sendLook.radius).toBe('999px');
+  expect(sendLook.backgroundImage).toBe('none');
   // switching effort does not need a new task — it applies from the next turn
   await send(page, 'hello effort');
   await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello effort');

@@ -81,7 +81,7 @@ frontend/src/
 │   ├── AgentsPage.tsx    agent cards + edit modal (profile, soul, model/effort/approval, tool/MCP/custom/skill ChipSelects, memory)
 │   ├── SkillsPage.tsx    skill cards (origin badges, toggle, view/edit/delete, install) + edit modal + "Create with assistant" modal
 │   ├── MemoryPage.tsx    MEMORY.md/USER.md segmented editor + budget meter + history + Learnings inbox (filters, apply/dismiss/undo)
-│   ├── SettingsPage.tsx  sections: general, stats (StatsSection), providers (ProvidersSettings), models/auxiliary, agent&compaction (AgentSection + WebSection + DictationSection + DebugSection), subagents (enabled switch + max parallel 1–10 + Save), approvals,
+│   ├── SettingsPage.tsx  sections: general, stats (StatsSection), providers (ProvidersSettings), models/auxiliary, agent&compaction (AgentSection + WebSection + DebugSection), dictation (DictationSection), subagents (enabled switch + max parallel 1–10 + Save), approvals,
 │   │                     context&learning, appearance, backend, update, about
 │   └── settings/ProvidersSettings.tsx  provider cards, add/edit modal, presets grid, test, discover-models picker, Copilot auth panel
 │       settings/StatsSection.tsx · settings/UpdateSection.tsx  statistics and self-update sections

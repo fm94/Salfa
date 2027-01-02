@@ -191,8 +191,9 @@ database, config, frontend build, token and reports readable answers.
   chatting does not. (The task workflow plan updates live without a new epoch.) Changing the
   **reasoning effort** does not either (it is only a request parameter). Check the status-bar
   cold/hot flag and the Debug tab (see [Debugging](13-debugging.md)).
-- **No microphone button in the composer** — dictation is turned off in Settings → Agent &
-  compaction → Dictation (`stt.enabled: false`); turn it on and the mic returns.
+- **No microphone button in the composer** — dictation is turned off in Settings →
+  Dictation (`stt.enabled: false`); turn it on and the mic returns. If the Dictation section
+  says it is unavailable, the backend predates dictation — restart Salfa.
 - **“Microphone permission was denied” / no microphone** — allow microphone access for the
   app (macOS: System Settings → Privacy & Security → Microphone; Windows: Settings → Privacy
   & security → Microphone; Linux: system recorder permission for Electron/Chromium) and check
@@ -200,7 +201,7 @@ database, config, frontend build, token and reports readable answers.
   addresses cannot use the browser microphone. The desktop app allows only audio capture.
 - **Dictation says the speech model download failed** — check that the machine can reach
   `raw.githubusercontent.com` (the model is fetched once from the pinned TinyASR revision and
-  verified by SHA-256), or download it via Settings → Agent & compaction → Dictation → Retry
+  verified by SHA-256), or download it via Settings → Dictation → Retry
   download. The files live in `<Salfa home>/stt/tinyasr/` (`en.tzf`, `silero_vad.onnx`);
   delete them to force a clean re-download. You can also install the English model ahead of
   time with the Download button; no API key or external speech provider is ever needed.

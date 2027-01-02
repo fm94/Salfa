@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3, Bot, Brain, Check, Cpu, Download, Eye, GitFork, Info, KeyRound, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
+  BarChart3, Bot, Brain, Check, Cpu, Download, Eye, GitFork, Info, KeyRound, Mic, Palette, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls } from '../lib/format';
@@ -21,7 +21,8 @@ const SECTIONS: { id: string; label: string; icon: typeof Info; desc: string }[]
   { id: 'stats', label: 'Statistics', icon: BarChart3, desc: 'Tokens, cost, cache, tasks' },
   { id: 'providers', label: 'Providers', icon: KeyRound, desc: 'Endpoints, keys, models' },
   { id: 'models', label: 'Models & auxiliary', icon: Cpu, desc: 'Default model + per-purpose routing' },
-  { id: 'agent', label: 'Agent & compaction', icon: Bot, desc: 'Loop, shell, compaction, web access, dictation' },
+  { id: 'agent', label: 'Agent & compaction', icon: Bot, desc: 'Loop, shell, compaction, web access' },
+  { id: 'dictation', label: 'Dictation', icon: Mic, desc: 'Local speech-to-text model and composer microphone' },
   { id: 'subagents', label: 'Subagents', icon: GitFork, desc: 'Delegation and parallel limits' },
   { id: 'approvals', label: 'Approvals', icon: ShieldCheck, desc: 'Modes and allow rules' },
   { id: 'context', label: 'Context & learning', icon: Brain, desc: 'Standards, memory, skills, reflection' },
@@ -413,12 +414,19 @@ function WebSection() {
 function DictationSection() {
   const settings = useStore((s) => s.settings)!;
   const toast = useStore((s) => s.toast);
-  const enabled = settings.stt.enabled;
+  // Older remote backends / not-yet-restarted servers do not send `stt`; never dereference it
+  // blindly (the Settings page must still open and explain how to enable dictation).
+  const supported = settings.stt != null;
+  const enabled = settings.stt?.enabled === true;
   const [status, setStatus] = useState<STTStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
+    if (!supported) {
+      setStatus(null);
+      return;
+    }
     let alive = true;
     const load = async () => {
       try {
@@ -429,16 +437,17 @@ function DictationSection() {
     void load();
     const id = window.setInterval(load, status?.downloading ? 500 : 1500);
     return () => { alive = false; window.clearInterval(id); };
-  }, [enabled, status?.downloading]);
+  }, [supported, enabled, status?.downloading]);
 
   const toggle = async (value: boolean) => {
+    if (!supported) return;
     setBusy(true);
     try {
       await applySettingsPatch({ stt: { enabled: value } });
       toast(
         'success',
         value ? 'Dictation enabled' : 'Dictation disabled',
-        value ? 'The mic button is back in the composer; click it to start and stop dictation.'
+        value ? 'The mic button is back next to Send; click it to start and stop dictation.'
           : 'The mic button is hidden and the local speech worker/model memory is released.',
       );
       try { setStatus(await api.sttStatus()); } catch { /* ignore */ }
@@ -450,6 +459,7 @@ function DictationSection() {
   };
 
   const install = async () => {
+    if (!supported || !enabled) return;
     setStarting(true);
     try {
       const next = await api.sttInstall();
@@ -464,35 +474,36 @@ function DictationSection() {
 
   const pct = status && status.total > 0 ? Math.min(100, Math.round((100 * status.bytes) / status.total)) : 0;
   let statusText: string;
-  if (!enabled) statusText = 'Dictation is off — the mic button is hidden and no speech model is loaded.';
+  if (!supported) statusText = 'Dictation settings are not available from the connected backend yet. Restart Salfa (the backend server) to load local dictation, then come back to this section.';
+  else if (!enabled) statusText = 'Dictation is off — the mic button is hidden and no speech model is loaded.';
   else if (status?.downloading) statusText = `Downloading ${status.model}… ${pct}% (${(status.bytes / 1e6).toFixed(1)} / ${(status.total / 1e6).toFixed(1)} MB)`;
   else if (status?.error) statusText = `Download failed: ${status.error}`;
-  else if (status?.installed) statusText = 'English model installed — ready when you click the mic in the composer (the worker loads it on first use and keeps it in memory until dictation is turned off).';
+  else if (status?.installed) statusText = 'English model installed — ready when you click the mic next to Send (the worker loads it on first use and keeps it in memory until dictation is turned off).';
   else if (status) statusText = `English model not downloaded yet (~${status.download_mb} MB). It downloads automatically the first time you click the mic, or use the button.`;
   else statusText = 'Checking local speech model…';
 
   return (
     <SectionCard
       title="Dictation — local speech to text"
-      description="TinyASR runs fully offline inside this browser/Electron window (WebAssembly, English only). Click the mic in the composer to start recording (nothing is inserted while you speak), click it again to transcribe and place the text in the draft for editing; clicking it again appends another utterance. Audio never leaves your device — only the ~34 MiB English model is downloaded once to your Salfa home. The model uses roughly 120 MB of RAM while its worker is loaded, so turn dictation off to hide the mic and release that memory."
+      description="TinyASR runs fully offline inside this browser/Electron window (WebAssembly, English only). Click the mic next to Send in the composer to start recording (nothing is inserted while you speak), click it again to transcribe and place the text in the draft for editing; clicking it again appends another utterance. Audio never leaves your device — only the ~34 MiB English model is downloaded once to your Salfa home. The model uses roughly 120 MB of RAM while its worker is loaded, so turn dictation off to hide the mic and release that memory."
     >
       <div className="row" style={{ justifyContent: 'space-between', padding: '2px 0 12px' }}>
         <div>
           <div style={{ fontWeight: 550, fontSize: 13 }}>Enable dictation</div>
-          <div className="muted" style={{ fontSize: 12 }}>Shows the small microphone button in every task and quick-chat composer. Turn off to save memory.</div>
+          <div className="muted" style={{ fontSize: 12 }}>Shows the small microphone button in every task and quick-chat composer, next to Send. Turn off to save memory.</div>
         </div>
-        <Switch testId="stt-enabled" checked={enabled} onChange={(v) => { void toggle(v); }} disabled={busy} label="Enable dictation" />
+        <Switch testId="stt-enabled" checked={enabled} onChange={(v) => { void toggle(v); }} disabled={busy || !supported} label="Enable dictation" />
       </div>
       <div className="muted" style={{ fontSize: 12, lineHeight: 1.5 }} data-testid="stt-status">
         {statusText}
-        {enabled && status && !status.installed && !status.downloading && (
+        {supported && enabled && status && !status.installed && !status.downloading && (
           <div className="row" style={{ marginTop: 10 }}>
             <Button icon={Download} loading={starting} onClick={() => void install()} data-testid="stt-install">
               Download English model ({status.download_mb} MB)
             </Button>
           </div>
         )}
-        {enabled && status?.error && !status.downloading && (
+        {supported && enabled && status?.error && !status.downloading && (
           <div className="row" style={{ marginTop: 10 }}>
             <Button icon={RefreshCw} loading={starting} onClick={() => void install()} data-testid="stt-install">
               Retry download
@@ -1077,7 +1088,8 @@ export function SettingsPage({ section }: { section?: string }) {
           {sec === 'stats' && <StatsSection />}
           {sec === 'providers' && <ProvidersSettings />}
           {sec === 'models' && <ModelsSection />}
-          {sec === 'agent' && <><AgentSection /><WebSection /><DictationSection /><DebugSection /></>}
+          {sec === 'agent' && <><AgentSection /><WebSection /><DebugSection /></>}
+          {sec === 'dictation' && <DictationSection />}
           {sec === 'subagents' && <SubagentsSection />}
           {sec === 'approvals' && <ApprovalsSection />}
           {sec === 'context' && <ContextSection />}

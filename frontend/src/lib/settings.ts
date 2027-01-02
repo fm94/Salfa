@@ -11,6 +11,6 @@ export async function applySettingsPatch(patch: Record<string, unknown>): Promis
   useStore.getState().applyUi(res);
   // Turning dictation off releases the offline speech worker/model memory immediately,
   // even when the patch comes from Settings while no chat composer is mounted.
-  if (!res.stt?.enabled) unloadStt();
+  if (res.stt && !res.stt.enabled) unloadStt();
   return res;
 }

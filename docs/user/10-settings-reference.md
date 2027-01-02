@@ -11,7 +11,8 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Statistics | Token usage, cost, cache hit rate, tasks, learning over time |
 | Providers | Endpoints, keys, models |
 | Models & auxiliary | Default model + per-purpose routing |
-| Agent & compaction | Loop, shell, compaction, web access, dictation |
+| Agent & compaction | Loop, shell, compaction, web access |
+| Dictation | Local TinyASR speech-to-text model and the composer microphone |
 | Subagents | Delegation switch and max parallel subagents (default 3, max 10) |
 | Approvals | Modes and allow rules |
 | Context & learning | Context injection, standards, memory, skills, learning |
@@ -124,7 +125,8 @@ Config-file-only keys (no GUI field, edit `config.yaml` and restart): `web.searc
 
 ### Dictation
 
-The card *Dictation — local speech to text* controls the composer’s microphone button.
+The **Settings → Dictation** section (its own settings section) controls the composer’s
+microphone button.
 
 | Setting | Key | Default |
 | --- | --- | --- |

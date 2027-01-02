@@ -83,7 +83,7 @@ export interface SettingsData {
   context: ContextSettings;
   web: WebSettings;
   debug: DebugSettings;
-  stt: { enabled: boolean; language: 'en' };
+  stt?: { enabled: boolean; language: 'en' };
   mcp_servers: Record<string, McpServerConfig>;
   ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[]; chat_detail: 'everything' | 'thinking' | 'answer' };
   update: UpdateSettings;

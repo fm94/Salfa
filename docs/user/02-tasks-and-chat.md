@@ -135,14 +135,14 @@ dialog show the workspace folders).
   `<workflow-status>` blocks) is sent and no workflow is generated. Toggling rebuilds the
   prompt epoch immediately; an existing plan stays stored but inactive while off.
 
-The composer below the chat holds the message tools: the paperclip attachment button, the
-**microphone** dictation button and the **Queue / Steer** toggle on the left; the **model**
-and **effort** text controls on the right, just before Stop / Send. The model and effort
-controls are flat, text-like controls (icon + label, no border, background, pill or chevron)
-— clicking either still opens its picker menu.
+The composer below the chat holds the message tools: the paperclip attachment button and
+the **Queue / Steer** toggle on the left; the **model** and **effort** text controls (same
+font) and, next to Send, the **microphone** dictation button on the right. The model and
+effort controls are flat, text-like controls (icon + label, no border, background, pill or
+chevron) — clicking either still opens its picker menu.
 
-- **Dictation (microphone)** — tiny **mic** button next to the paperclip (shown when
-  Settings → Agent & compaction → Dictation is on). Click it once and speak: nothing is
+- **Dictation (microphone)** — tiny **mic** button just left of **Send** (shown when
+  Settings → Dictation is on). Click it once and speak: nothing is
   inserted while recording (the button turns red/pulses). Click it again: the local TinyASR
   English model (run offline via WebAssembly, no cloud) transcribes the clip and puts the
   text into the draft at the end — so you can edit it before sending. Click the mic again

@@ -86,7 +86,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 65 specs, ~2.8 min (serial, 1 worker)
+npx playwright test                  # 66 specs, ~2.8 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -271,6 +271,9 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   button + sibling `server-restart` icon, no nested buttons) call it. e2e mocks the remote
   restart/health routes and asserts both entry points.
 - **Dictation is TinyASR WebAssembly in the renderer, model served by the backend** —
+  its own Settings section (`settings-nav-dictation`, `DictationSection`), not part of Agent
+  & compaction; `SettingsData.stt` is optional so older backends without `stt` show a
+  restart hint, disable the switch and hide the composer mic instead of crashing.
   `backend/salfa/stt.py` pins revision `8fe38eb` (Apache-2.0): downloads `en.tzf.gz` + `silero_vad.onnx.gz`
   once to `<home>/stt/tinyasr/`, verifies SHA-256/size after gunzip, serves `/api/stt/status`
   (enabled/installed/downloading/bytes/error/download_mb), `/api/stt/install` (background) and

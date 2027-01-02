@@ -90,7 +90,9 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   mentionRef.current = mention;
   const sendMessage = useStore((s) => s.sendMessage);
   const toast = useStore((s) => s.toast);
-  const sttEnabled = useStore((s) => s.settings?.stt?.enabled ?? true);
+  // Missing settings.stt means the connected backend predates dictation; keep the mic hidden
+  // instead of crashing or calling endpoints that do not exist yet.
+  const sttEnabled = useStore((s) => s.settings?.stt?.enabled === true);
   const quick = task.kind === 'quick';
   const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
 
@@ -294,7 +296,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
     setOpeningMic(true);
     try {
       const capture = await startMicCapture();
-      if (activeTaskRef.current !== taskId || !useStore.getState().settings?.stt?.enabled) {
+      if (activeTaskRef.current !== taskId || useStore.getState().settings?.stt?.enabled !== true) {
         capture.cancel();
         return;
       }
@@ -656,22 +658,6 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
                 </div>
               )}
             </div>
-            {sttEnabled && (
-              <button
-                type="button"
-                className={cls('iconbtn composer__mic', recording && 'is-recording')}
-                title={recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
-                aria-label={recording ? 'Stop dictation' : 'Start dictation'}
-                aria-pressed={recording}
-                onClick={() => void toggleDictation()}
-                disabled={openingMic || transcribing}
-                data-testid="composer-mic"
-                data-recording={recording ? '1' : '0'}
-                data-busy={openingMic || transcribing ? '1' : '0'}
-              >
-                {openingMic || transcribing ? <Loader2 size={15} className="spin" /> : <Mic size={15} />}
-              </button>
-            )}
             <Segmented<SendMode>
               size="xs"
               value={mode}
@@ -688,6 +674,22 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
             {running && (
               <button className="composer__stop" onClick={stop} title="Stop the current run" data-testid="composer-stop">
                 <Square size={13} fill="currentColor" />
+              </button>
+            )}
+            {sttEnabled && (
+              <button
+                type="button"
+                className={cls('iconbtn composer__mic', recording && 'is-recording')}
+                title={recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
+                aria-label={recording ? 'Stop dictation' : 'Start dictation'}
+                aria-pressed={recording}
+                onClick={() => void toggleDictation()}
+                disabled={openingMic || transcribing}
+                data-testid="composer-mic"
+                data-recording={recording ? '1' : '0'}
+                data-busy={openingMic || transcribing ? '1' : '0'}
+              >
+                {openingMic || transcribing ? <Loader2 size={15} className="spin" /> : <Mic size={15} />}
               </button>
             )}
             <button
