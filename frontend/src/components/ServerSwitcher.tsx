@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Loader2, RefreshCw, Settings2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { serverUrl, type ServerProfile } from '../lib/servers';
+import { serverHost, serverUrl, type ServerProfile } from '../lib/servers';
 import { cls } from '../lib/format';
 
 export function ServerSwitcher() {
@@ -32,7 +32,7 @@ export function ServerSwitcher() {
     }
     const rect = btnRef.current?.getBoundingClientRect();
     if (rect) {
-      const width = Math.min(340, Math.max(260, window.innerWidth - 16));
+      const width = Math.min(360, Math.max(280, window.innerWidth - 16));
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
       // The chip sits in the bottom status bar, so the menu opens upward.
       setPos({ left, bottom: Math.max(8, window.innerHeight - rect.top + 6), width });
@@ -105,7 +105,7 @@ export function ServerSwitcher() {
             const isActive = s.id === activeServerId;
             const restarting = restartingId === s.id;
             return (
-              <div key={s.id} className="servermenu__row">
+              <div key={s.id} className={cls('servermenu__row', isActive && 'is-active')} data-testid="server-menu-row">
                 <button
                   type="button" className={cls('menu__item servermenu__item', isActive && 'is-active')}
                   disabled={busyId !== null || restartingId !== null} onClick={() => pick(s.id)}
@@ -117,16 +117,26 @@ export function ServerSwitcher() {
                   />
                   <span className="servermenu__text">
                     <span className="servermenu__name">
-                      {s.name}
-                      {s.isLocal && <span className="servermenu__tag">local</span>}
+                      <span className="servermenu__title">{s.name}</span>
+                      <span className={cls('servermenu__tag', s.isLocal ? 'is-local' : 'is-remote')}>{s.isLocal ? 'local' : 'remote'}</span>
                     </span>
-                    <small>
-                      {s.isLocal ? 'this device' : serverUrl(s)}
-                      {s.version ? ` · v${s.version}` : ''}
-                      {s.status === 'offline' && s.error ? ` · ${s.error}` : ''}
+                    <small className="servermenu__meta">
+                      <span className="servermenu__where">{s.isLocal ? 'this device' : serverHost(s)}</span>
+                      {s.version && (
+                        <>
+                          <span className="servermenu__dot">·</span>
+                          <span className="servermenu__ver">v{s.version}</span>
+                        </>
+                      )}
+                      {s.status === 'offline' && s.error && (
+                        <>
+                          <span className="servermenu__dot">·</span>
+                          <span className="servermenu__err">{s.error}</span>
+                        </>
+                      )}
                     </small>
                   </span>
-                  {busyId === s.id ? <span className="servermenu__busy">…</span> : isActive ? <Check size={13} className="menu__check" /> : null}
+                  {busyId === s.id ? <span className="servermenu__busy">…</span> : isActive ? <Check size={14} className="servermenu__check" /> : null}
                 </button>
                 <button
                   type="button" className="iconbtn servermenu__restart"

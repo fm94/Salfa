@@ -965,7 +965,7 @@ function BackendSection() {
     <>
       <SectionCard
         title="Servers"
-        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. The list is stored in ~/.salfa/servers.json on the default server so updates and desktop restarts keep it. Switch the default here or from the status-bar server chip; new tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
+        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. The list is stored in ~/.salfa/servers.json on the default server so updates and desktop restarts keep it. Switch the default here or from the status-bar server chip; new tasks let you pick any server (directories, agents and models load from it); quick chats are created on the currently active server."
         actions={
           <Button variant="primary" size="sm" icon={Plus} onClick={openAdd} data-testid="server-add-button">Add backend</Button>
         }

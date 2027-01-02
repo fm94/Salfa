@@ -11,9 +11,10 @@ still **attach images and files** to any message (see [Attachments & inline
 screenshots](14-attachments.md#attachments-quick-chats-and-tasks)); the attachments are part
 of the message, not project context.
 
-Quick chats always run on the **local server** (the backend serving this GUI). There is no
-server picker for them: if the default server is a remote one, starting a quick chat creates
-it on the local server and switches the default back to local.
+Quick chats are created on the **currently active server** (local or remote, whichever is
+selected in the status bar). There is no separate server picker for them: starting a quick
+chat while a remote server is active creates it on that remote server using its providers and
+models, and stays there.
 
 ## When to use it
 

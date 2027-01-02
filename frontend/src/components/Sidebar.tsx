@@ -8,7 +8,6 @@ import { useStore } from '../lib/store';
 import { basename, cls, relativeTime } from '../lib/format';
 import { NAV_PAGES } from '../lib/nav';
 import type { PageId, Task } from '../lib/types';
-import { SalfaMark } from './SalfaMark';
 import { Modal, Button, useDismissable } from './ui';
 
 const NAV = NAV_PAGES;
@@ -69,7 +68,6 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
   return (
     <aside className={cls('sidebar', sidebarOpen && 'is-open')} data-testid="sidebar">
       <div className="brand">
-        <SalfaMark size={28} />
         <span className="brand__name">Salfa</span>
         <span className="brand__spacer" />
         {updateStatus?.can_update && (
@@ -105,7 +103,7 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
                 onClick={async () => {
                   setNewMenuOpen(false);
                   setCreatingQuick(true);
-                  await createQuickChat(); // always the local server — placeholder title, auto-titled from the first message
+                  await createQuickChat(); // active server — placeholder title, auto-titled from the first message
                   setCreatingQuick(false);
                 }}
               >

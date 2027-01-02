@@ -45,7 +45,7 @@ can reopen them by setting them back to Active.
 
 | Field | Notes |
 | --- | --- |
-| Server | Which backend runs the task: the default server or any server added in Settings → Backend. Switching the server reloads the fields below from that backend (agents, providers/models, recent folders; *Browse* browses that machine). Creating a task on another server makes it the default and opens the new task there. Quick chats have no server picker — they always use the local server. |
+| Server | Which backend runs the task: the default server or any server added in Settings → Backend. Switching the server reloads the fields below from that backend (agents, providers/models, recent folders; *Browse* browses that machine). Creating a task on another server makes it the default and opens the new task there. Quick chats have no server picker — they are created on the currently active server (local or remote). |
 | Agent | Which agent to use (default agent until you create others). The agent defines the soul/instructions and tool/MCP/skill permissions. |
 | Working directory | The project folder. *Browse* opens a folder picker. A task always works inside this folder (or its git root for git projects). |
 | Workspace folders | Optional extra project folders to give the agent together with the main directory (see [Workspace folders](05-workspace-references.md)). |

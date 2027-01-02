@@ -666,11 +666,13 @@ test('new task chat shows only the @ reference hint', async ({ page }) => {
 
 test('task view: compact single-row header, composer pickers and sidebar New button', async ({ page }) => {
   await boot(page);
-  // sidebar brand: the version is gone and New replaces it on the right of the brand row;
-  // only the brand wordmark uses the bundled script font
+  // sidebar brand: no S icon, just the larger script wordmark; New sits on the right
   await expect(page.locator('.brand__ver')).toHaveCount(0);
+  await expect(page.locator('.brand .brand__mark')).toHaveCount(0);
   await expect(page.locator('.brand')).not.toContainText(/\bv\d+\.\d+/);
   await expect.poll(async () => page.evaluate(() => getComputedStyle(document.querySelector('.brand__name')!).fontFamily)).toContain('Salfa Script');
+  const brandFont = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.brand__name')!).fontSize));
+  expect(brandFont).toBeGreaterThanOrEqual(27);
   await expect.poll(async () => page.evaluate(async () => {
     await document.fonts.ready;
     return document.fonts.check('16px "Salfa Script"');
@@ -907,7 +909,7 @@ test('skills dropdown chooses which skills enter a task or quick chat prompt', a
   await page.keyboard.press('Escape');
 });
 
-test('multiple servers: add remote backend, switch from status bar, create task on it, quick chats stay local', async ({ page }) => {
+test('multiple servers: add remote backend, switch from status bar, create task and quick chat on the active server', async ({ page }) => {
   const REMOTE_HOME = path.join(E2E_DIR, '.home-remote');
   const REMOTE_REPO = path.join(E2E_DIR, '.repo-remote');
   fs.rmSync(REMOTE_HOME, { recursive: true, force: true });
@@ -1046,16 +1048,55 @@ test('multiple servers: add remote backend, switch from status bar, create task 
     await page.unroute('http://127.0.0.1:8793/api/system/restart');
     await page.unroute('http://127.0.0.1:8793/api/health');
     await expect(page.locator('[data-testid="server-option"][data-server-name="Remote Box"] .srv-dot.is-online')).toBeVisible();
+    // Every server row is one unified card inside the menu: name + local/remote tag, address or
+    // "this device" + version, and the restart icon right-aligned in the same box.
+    const remoteMenuRow = page.locator('[data-testid="server-menu-row"]', { has: page.locator('[data-testid="server-option"][data-server-name="Remote Box"]') });
+    await expect(remoteMenuRow).toContainText('Remote Box');
+    await expect(remoteMenuRow).toContainText('remote');
+    await expect(remoteMenuRow).toContainText('127.0.0.1:8793');
+    await expect(remoteMenuRow).toContainText(/v\d+\.\d+\.\d+/);
+    await expect(remoteMenuRow.locator('[data-testid="server-restart"]')).toHaveCount(1);
+    const localMenuRow = page.locator('[data-testid="server-menu-row"]', { has: page.locator('[data-testid="server-option"][data-server-name="Local"]') });
+    await expect(localMenuRow).toContainText('local');
+    await expect(localMenuRow).toContainText('this device');
+    await expect(localMenuRow.locator('[data-testid="server-restart"]')).toHaveCount(1);
+    const menuGeometry = await remoteMenuRow.evaluate((row) => {
+      const r = row.getBoundingClientRect();
+      const item = row.querySelector('[data-testid="server-option"]')!.getBoundingClientRect();
+      const restart = row.querySelector('[data-testid="server-restart"]')!.getBoundingClientRect();
+      const cs = getComputedStyle(row);
+      return {
+        restartInside: restart.left >= r.left && restart.right <= r.right + 1 && restart.top >= r.top - 1 && restart.bottom <= r.bottom + 1,
+        restartRightAligned: r.right - restart.right < 3,
+        itemRightOfRestartGap: restart.left - item.right,
+        borderWidth: cs.borderTopWidth,
+        radius: parseFloat(cs.borderTopLeftRadius),
+      };
+    });
+    expect(menuGeometry.restartInside).toBe(true);
+    expect(menuGeometry.restartRightAligned).toBe(true);
+    expect(menuGeometry.itemRightOfRestartGap).toBeLessThanOrEqual(0.5);
+    expect(parseFloat(menuGeometry.borderWidth)).toBeGreaterThan(0);
+    expect(menuGeometry.radius).toBeGreaterThan(0);
     await page.locator('[data-testid="server-option"][data-server-name="Remote Box"]').click();
     await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
 
-    // Quick chat has no server picker: it always creates on the local server (and switches back)
+    // Quick chat has no server picker: it is created on the active server (Remote Box here) and
+    // opens there without switching back to local.
     await openQuickChat(page);
-    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Local');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
     await expect(page.getByTestId('task-view')).toBeVisible();
     await expect(page.locator('.tv__meta')).toHaveCount(0);
-    const remoteBefore = await (await fetch('http://127.0.0.1:8793/api/tasks', { headers: { 'x-salfa-token': remoteToken } })).json();
-    expect(remoteBefore.tasks.length).toBe(0);
+    await expect.poll(async () => {
+      const r = await fetch('http://127.0.0.1:8793/api/tasks', { headers: { 'x-salfa-token': remoteToken } });
+      const j = await r.json();
+      return j.tasks.map((t: { kind: string }) => t.kind).join('|');
+    }, { timeout: 10_000 }).toContain('quick');
+
+    // Back to Local for the New task dialog's server-switching check below.
+    await page.getByTestId('server-switcher-statusbar').click();
+    await page.locator('[data-testid="server-option"][data-server-name="Local"]').click();
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Local');
 
     // New task dialog: pick the remote server → folders/agents/providers come from that server
     await openNewTask(page);

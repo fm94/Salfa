@@ -294,9 +294,9 @@ compaction summary and error/retry cards are visible in every mode.
   `~/.salfa/servers.json` on the default backend (`0600`) and mirrored in localStorage, so
   desktop restarts/updates (which change the local port) keep the list and the active server.
   The default server is switched from the status bar's `Live · <server>` chip. When creating a task you can pick any
-  server — agents, providers/models, folders and *Browse* come from it. **Quick chats always
-  use the local server** (starting one while a remote server is default creates it locally
-  and switches back).
+  server — agents, providers/models, folders and *Browse* come from it. **Quick chats are
+  created on the active server** — starting one while a remote server is default creates it on
+  that remote server and stays there.
 - `server.host` / `server.port` (defaults `127.0.0.1:8788`) are config-file keys for the
   default host/port of `salfa serve` when started without `--host/--port` flags. Use `0.0.0.0`
   to reach the backend from other devices (clients sign in with the token); plain HTTP belongs

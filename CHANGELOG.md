@@ -57,6 +57,17 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ### Changed
 
+- **Quick chats use the active server** — creating a quick chat (New → New quick chat or the
+  Home button) now runs on the server currently selected in the status bar instead of always
+  forcing the local backend. With a remote backend active it creates the quick chat there
+  using that server's providers/models and stays on it, instead of switching back to local
+  (and failing when the local backend has no providers).
+- **Status-bar server menu cards** — each server row is now a single rounded card: status dot,
+  name + `local`/`remote` tag, `this device` or the host/IP, the backend version, and the
+  restart icon right-aligned inside the same box (with a subtle divider); the active row is
+  highlighted as a whole.
+- **Sidebar brand** — removed the gradient “S” icon from the sidebar header; only the script
+  **Salfa** wordmark remains, slightly larger (29px).
 - **Composer polish + own Dictation settings section** — the dictation mic moved next to the
   Send button (immediately left of it), model name and effort level now use the same font
   and color (brighter `--text-2`, hover `--text`), and the Send button is a simple round accent

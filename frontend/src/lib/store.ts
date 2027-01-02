@@ -734,24 +734,26 @@ export const useStore = create<Store>((set, get) => ({
 
   createQuickChat: async () => {
     const s = get();
-    const local = s.servers.find((p) => p.isLocal);
-    if (!local) return null;
-    if (s.activeServerId === local.id && s.conn === 'connected') {
+    // Quick chats are created on the active server selected in the status bar (local or remote).
+    // There is no separate server picker for them; switching the default switches quick chats too.
+    const active = s.servers.find((p) => p.id === s.activeServerId) || s.servers.find((p) => p.isLocal) || s.servers[0];
+    if (!active) return null;
+    if (active.id === s.activeServerId && s.conn === 'connected') {
       return get().createTask({ kind: 'quick' });
     }
-    if (!local.token) {
-      s.toast('error', 'Quick chats use the local server', 'No local access token is available. Open the GUI from the local backend or add the local token via Connect.');
+    if (!active.token) {
+      s.toast('error', `Can’t create a quick chat on ${active.name}`, 'No access token is available for that server. Add it in Settings → Backend or pick another server.');
       return null;
     }
     let task: Task;
     try {
-      const res = await apiFor(local).createTask({ kind: 'quick' });
+      const res = await apiFor(active).createTask({ kind: 'quick' });
       task = res.task;
     } catch (err) {
-      s.toast('error', 'Could not start a quick chat on the local server', (err as Error).message);
+      s.toast('error', `Could not start a quick chat on ${active.name}`, (err as Error).message);
       return null;
     }
-    const ok = await get().switchServer(local.id);
+    const ok = await get().switchServer(active.id);
     if (!ok) return null;
     set((st) => {
       const tasks = { ...st.tasks, [task.id]: task };

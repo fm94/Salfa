@@ -131,9 +131,10 @@ GUI — on the desktop app and localhost it signs in automatically) is always pr
 3. **New task** has a **Server** field: pick any server there and its agents, providers,
    models, recent folders and *Browse…* directory picker are loaded from that machine.
    Starting the task switches the default server to it and opens the task.
-4. **Quick chats always use the local server** — there is no server picker for them;
-   starting one while a remote server is active creates the conversation locally and
-   switches back.
+4. **Quick chats are created on the active server** — there is no server picker for them;
+   switching the default server in the status bar switches where quick chats (and new tasks
+   by default) go. Starting one while a remote server is active creates the quick chat on that
+   remote server and stays there; it uses that server's providers/models and toggles.
 5. Every server row in **Settings → Backend** has a **Restart** button, and every backend in
    the status-bar server menu has a restart icon (⟳) on the right for the same action. It
    calls `POST /api/system/restart` on that server, waits for it to go down and come back on
