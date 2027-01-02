@@ -211,13 +211,21 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     )
     out_buf = bytearray()
     err_buf = bytearray()
+    extra_cbs: list = []
+    capture = [True]
 
     async def _drain(stream: asyncio.StreamReader, sink: bytearray) -> None:
         while True:
             chunk = await stream.read(65536)
             if not chunk:
                 break
-            sink.extend(chunk)
+            if capture[0]:
+                sink.extend(chunk)
+            for cb in list(extra_cbs):
+                try:
+                    cb(chunk)
+                except Exception:  # noqa: BLE001 - log bridge must never kill the reader
+                    pass
 
     t_out = asyncio.create_task(_drain(proc.stdout, out_buf))
     t_err = asyncio.create_task(_drain(proc.stderr, err_buf))
@@ -255,6 +263,64 @@ async def run_shell(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         exited = await _wait_exit(time.monotonic() + timeout_s)
         if not exited:
             timed_out = True
+            if ctx.processes is not None:
+                # OpenCode semantics: a foreground command still running at its timeout moves
+                # to the background (keeping its process group) instead of being killed.
+                init_out = bytes(out_buf)
+                init_err = bytes(err_buf)
+                capture[0] = False
+                adopted = await ctx.processes.adopt(
+                    proc=proc,
+                    task_id=str(ctx.task_id or ""),
+                    command=command.strip(),
+                    workdir=str(cwd),
+                    started_at=started,
+                    initial_output=init_out + init_err,
+                    callbacks=extra_cbs,
+                    readers=[t_out, t_err],
+                    streams=[proc.stdout, proc.stderr],
+                )
+                if adopted.get("ok"):
+                    info = adopted.get("process") or {}
+                    duration_ms = int((time.time() - started) * 1000)
+                    stdout = init_out.decode("utf-8", errors="replace")
+                    stderr = init_err.decode("utf-8", errors="replace")
+                    parts: list[str] = []
+                    if stdout:
+                        parts.append(stdout.rstrip("\n"))
+                    if stderr:
+                        parts.append(("stderr:\n" if stdout else "") + stderr.rstrip("\n"))
+                    body = "\n".join(parts) if parts else "(no output)"
+                    limit = int(ctx.settings.agent.shell.max_output_chars or 30_000)
+                    capped = limit_output(body, max_lines=MAX_LINES, max_bytes=limit, spill_dir=ctx.spill_dir, label="shell")
+                    content = (
+                        f"Command did not finish within {int(timeout_s)}s and was moved to the background.\n"
+                        f"process_id: {info.get('id')}\n"
+                        f"pid: {info.get('pid')}\n"
+                        f"command: {command.strip()}\n"
+                        f"workdir: {cwd}\n"
+                        "status: running\n"
+                        "Do not start another copy while it is running. Continue with other work; you will be notified automatically when it "
+                        "finishes. Use process_manage(action=\"wait\"|\"poll\"|\"log\"|\"kill\", process_id=...) if you need the result sooner.\n\n"
+                        f"Partial output so far:\n{capped.text}"
+                    )
+                    return _ok(
+                        content,
+                        background=True,
+                        backgrounded_on_timeout=True,
+                        process_id=info.get("id"),
+                        status="running",
+                        exit_code=None,
+                        pid=info.get("pid"),
+                        command=command.strip(),
+                        cwd=str(cwd),
+                        started_at=info.get("started_at"),
+                        duration_ms=duration_ms,
+                        timeout=True,
+                        **capped.meta(),
+                    )
+                capture[0] = True
+            # No registry or adoption failed: fall back to killing the command group.
             try:
                 if sys.platform != "win32":
                     os.killpg(os.getpgid(proc.pid), signal.SIGKILL)

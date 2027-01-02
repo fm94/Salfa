@@ -9,6 +9,49 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **OpenCode-style parallel tool execution** — consecutive independent calls in one assistant
+  step now run concurrently: read-only tools (`read_file`, `grep`, `glob`, `skill_view`,
+  `web_search`, `web_extract`), `vision_analyze`, `subagent`, and `shell` calls that need no
+  approval (`_is_parallel_call` + `asyncio.gather`). Tool rows are still persisted in the
+  original call order, so the transcript stays deterministic. Writes/edits,
+  `process_manage`, workflow/memory/`ask_user`/MCP/custom tools and approval-gated shells stay
+  sequential barriers.
+- **Foreground timeout → background (OpenCode semantics)** — a `shell` command still running
+  at its timeout is no longer killed: `ProcessRegistry.adopt` keeps its process group and
+  captured output alive in the tracked background log, returning `process_id`, partial output
+  and a notice not to start another copy. The existing executor drain tasks keep appending
+  through an append hook; the old kill-group fallback remains when no registry is present.
+- **Background completion notices** — when a tracked background process exits (explicit
+  `background: true` or timeout adoption), Salfa appends a user-role
+  `<background-result kind="shell" …>` message (output capped head+tail, closing tag
+  escaped). If the worker is running, the notice is queued and promoted at the next turn
+  boundary; if the task is idle, it becomes active and resumes the worker automatically.
+  `process_manage` poll/log/wait/kill results that already observed the exit suppress/remove
+  the duplicate queued notice (`_on_process_awaited`).
+
+### Changed
+
+- **Leaner default system prompt** — compressed the operating rules and subagent prompt
+  (OpenCode-style minimalism; default task prompt dropped from ~14.8 KB to ~10.3 KB) while
+  keeping the safety, verification, canonical-API, input-read-only and repo rules. The shell
+  guidance now documents parallel batches, timeout auto-background and `<background-result>`
+  notices; `workflow.PROMPT_INSTRUCTIONS` was shortened; the tool schemas describe
+  `background: true` as "DO NOT poll for completion". Shell schema JSON is ~13.3 KB.
+
+### Fixed
+
+- **False verification nudges after native builds** — `_looks_like_verify_command` now
+  recognizes `g++`/`gcc`/`clang`/`c++`/`cmake`/`ninja`/`msbuild`/`rustc`/`zig`, `Rscript`/
+  `R CMD check`/`julia`/`java`/`javac`/`kotlinc`/`swift` and `valgrind`, so C/C++/R/Rust/Java
+  edits that were actually built/tested no longer get a redundant "no fresh verification"
+  turn.
+- **Background process completion notices keep the transcript clean** — queued notices are
+  dropped when `process_manage` already delivered the result, and active notices are never
+  deleted; completion callbacks are isolated so a notification failure cannot break process
+  finalization.
+
 ## [0.14.0] - 2027-01-01
 
 ### Added

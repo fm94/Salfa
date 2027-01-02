@@ -9,8 +9,8 @@ implementations), `web.py` + `web_worker.py` (free web search & page extraction)
 ```mermaid
 flowchart LR
     A["assistant message: tool_calls[]"] --> B{"_run_tool_batch"}
-    B -->|"consecutive read-only calls<br/>read_file · grep · glob · skill_view · web_*"| C["_handle_parallel_reads<br/>asyncio.gather — rows persisted in call order"]
-    B -->|"shell · write/edit · memory<br/>ask_user · workflow_plan/update · MCP/custom"| D["_handle_tool_call<br/>sequential barrier"]
+    B -->|"consecutive parallel-safe calls<br/>read_file · grep · glob · skill_view · web_* · vision_analyze · subagent<br/>shell when no approval is required"| C["_handle_parallel_reads<br/>asyncio.gather — rows persisted in call order"]
+    B -->|"write/edit · memory · ask_user · workflow_plan/update<br/>MCP/custom · process_manage · calls needing approval"| D["_handle_tool_call<br/>sequential barrier"]
     C --> P["_prepare_call: JSON parse<br/>+ repair_tool_call (+ note)"]
     D --> P
     P --> Q{"guardrail: identical call<br/>already returned same result 3×?"}
@@ -42,17 +42,26 @@ first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozen
 (`.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, …), cap previews at 2 000
 chars per line and are auto-approved in *auto* mode because they sit in `READ_ONLY_TOOLS`.
 
-**Why the file tools stay (token budget).** The core schemas serialise to ~10 KB of JSON;
-with the two workflow tools the full set is ~12.7 KB (≈ 3.2k tokens) — identical bytes on
+**Why the file tools stay (token budget).** The core schemas serialise to ~10.5 KB of JSON;
+with the two workflow tools the full set is ~13.3 KB (≈ 3.4k tokens) — identical bytes on
 every request, so it is a cache hit;
 `read_file` + `write_file` + `edit_file` + `grep` + `glob` are ~5.7 KB. Dropping the file tools
 in favour of shell would save only a cached prefix slice while costing more in practice: every
 `cat`/`sed`/`python` edit adds an extra model round trip (extra latency + a fresh uncached
 step), and `write_file`/`edit_file` are what produce hunk-level change review, approval previews
 and reliable revert. Turn count is reduced through the prompt rules and the loop instead
-(batch independent calls in one step — they run in parallel, don't re-read unchanged files,
-act instead of narrating) — fewer steps is both faster and cache-friendlier, because each step
-re-sends a prefix that is mostly cached.
+(independent calls in one step run in parallel — OpenCode-style — don't re-read unchanged
+files, act instead of narrating) — fewer steps is both faster and cache-friendlier, because
+each step re-sends a prefix that is mostly cached.
+
+**Parallel tool execution (OpenCode parity).** `_run_tool_batch` groups consecutive calls that
+are safe to run at once: `READ_ONLY_TOOLS` (`read_file`, `grep`, `glob`, `skill_view`,
+`web_search`, `web_extract`), `vision_analyze`, `subagent`, and `shell` calls for which the
+current approval policy requires no user decision (`_is_parallel_call`). They execute through
+`asyncio.gather` and their tool rows are persisted in the original call order, so the
+transcript stays deterministic. Writes/edits, `memory`, `ask_user`, workflow tools,
+`process_manage`, MCP/custom tools and any call that needs an approval card remain sequential
+barriers; `shell` batches in *ask*/*auto* mode fall back to sequential approval handling.
 
 ```python
 def tools_for_task(agent, *, kind="task", web_enabled=True, subagents_enabled=False):
@@ -100,7 +109,7 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the base schemas are ~12.7 KB of JSON (~3.2k tokens, counted once in the cached
+- **Size**: the base schemas are ~13.3 KB of JSON (~3.4k tokens, counted once in the cached
   prefix); adding `subagent` adds ~1.5 KB when the feature is on. MCP/custom tools never enter the schema list (their existence is mentioned in the
   operating rules, and the agent calls them through the `shell` tool using the CLI).
 
@@ -164,6 +173,25 @@ Two companion modules keep the executor lean:
   stdout+stderr into `<home>/cache/processes/<task_id>/<process_id>.log`; metadata lives in
   the `processes` SQLite table. `meta.exit_code` is `None` so the background start does not
   count as a verification run.
+- **Foreground timeout → background (OpenCode semantics).** If a foreground command is still
+  running when its timeout fires, `run_shell` **adopts** it into `ProcessRegistry` instead of
+  killing it: the process group stays alive, the already-captured output is written to the
+  process log, the existing drain tasks keep appending through the registry append hook, and
+  the tool result returns immediately with `process_id`/`pid`/`status: running`, partial
+  output and a notice (`meta.background=True`, `meta.backgrounded_on_timeout=True`,
+  `meta.timeout=True`, `meta.exit_code=None`). The notice tells the model not to start another
+  copy and that completion will be reported. With no process registry (direct executor tests)
+  the old kill-group fallback remains.
+- **Completion notices (OpenCode `<background-result>`).** When a tracked process exits without
+  being killed, `ProcessRegistry` reads its log and calls `Runtime._on_process_finished`. The
+  runtime appends a user-role message with `meta.kind = "background_result"` and content
+  `<background-result kind="shell" id="…" state="completed" command="…" exit_code="…">…</background-result>`
+  (output capped to 12 KB head+tail with spill; `</background-result>` escaped). If the task
+  worker is running, the message is queued (`active=0`, `queued=true`) and promoted at the
+  next turn boundary via `_promote_queued`; if the task is idle, it becomes active and the
+  worker auto-resumes. `poll`/`log`/`wait`/`kill` that observe a finished process mark the
+  session aware and drop any pending queued notice for that process, so fetching the result
+  through `process_manage` never produces a duplicate notification.
 - Process management — `process_manage`: `action` (`list`, `poll`, `log`, `wait`, `kill`),
   optional `process_id` (required except `list`), optional `timeout_ms` for `wait` (default
   30 000, clamped 600 000). `poll` returns status + new output since the last poll; `log`
@@ -178,9 +206,10 @@ Two companion modules keep the executor lean:
   backs the GUI stop button. Starting a new server marks stale `running` rows as `lost`;
   server shutdown kills all tracked processes; deleting a task stops its jobs and removes
   their log directory.
-- Timeout: `agent.shell.timeout_s` (default 120 s) unless `timeout_ms` is given. A timed-out
-  process is killed by process group and its **partial output is returned** with
-  `exit_code: null` + `meta.timed_out = true` instead of being discarded.
+- Timeout: `agent.shell.timeout_s` (default 120 s) unless `timeout_ms` is given (max 600 000).
+  At the timeout the command moves to the background with its partial output (see above);
+  only when no process registry is available does it get killed by process group with
+  `exit_code: null` + `meta.timed_out = true`.
 - Process: `asyncio.create_subprocess_exec` with
   - Linux: `/bin/bash -lc <command>` (or `/usr/bin/bash`, `/bin/sh -lc` fallbacks);
   - macOS: same bash/sh;

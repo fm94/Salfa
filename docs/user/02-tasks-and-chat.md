@@ -95,17 +95,23 @@ can run in parallel.
   opinion or a focused coding subtask (e.g. “use subagents to inspect these three modules in
   parallel”); small edits or work that depends on the current chat are better done directly.
 - **Long commands and background processes** — a normal `shell` call blocks the conversation
-  until it finishes or times out. For long-running work (dev servers, watchers, long builds)
-  the model can set `shell`'s `background: true`: the call returns a `process_id` immediately
-  and the model keeps working on other things while it runs. It then manages the job with
-  the `process_manage` tool — `list`, `poll` (status + new output), `log` (full log), `wait`
+  until it finishes or times out; if it is still running at its timeout, it **moves to the
+  background automatically** (keeping its process group and partial output) instead of being
+  killed. For long-running work (dev servers, watchers, long builds) the model can also set
+  `shell`'s `background: true` directly: the call returns a `process_id` immediately and the
+  model keeps working on other things while it runs. It then manages the job with the
+  `process_manage` tool — `list`, `poll` (status + new output), `log` (full log), `wait`
   (block until exit or timeout) and `kill` — and a server the user needs can be left running
-  (the model verifies its port/health and reports the URL). While any background process is
-  running, a compact **running · command · elapsed** bar (with a stop button) stays visible
-  just above the task tabs across every tab; it disappears once the job exits or is stopped.
-  Background jobs are tracked per task, survive between turns, and are terminated when the
-  task is deleted or Salfa shuts down. Independent read-only tool calls still run in parallel,
-  different tasks run in parallel, and multiple subagents run in parallel.
+  (the model verifies its port/health and reports the URL). When a tracked job finishes, Salfa
+  delivers a `<background-result>` notice to the conversation: queued until the current turn
+  ends and promoted automatically, or it wakes an idle task so the model can report the result
+  (the result is never duplicated if the model already read it with `process_manage`). While
+  any background process is running, a compact **running · command · elapsed** bar (with a
+  stop button) stays visible just above the task tabs across every tab; it disappears once
+  the job exits or is stopped. Background jobs are tracked per task, survive between turns,
+  and are terminated when the task is deleted or Salfa shuts down. Independent tool calls
+  (read-only tools, `vision_analyze`, subagents and shell calls that need no approval) run in
+  parallel, different tasks run in parallel, and multiple subagents run in parallel.
 
 ## The task view
 

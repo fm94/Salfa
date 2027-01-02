@@ -36,25 +36,29 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
             "to a file named in the note; prefer filtering output yourself when it is large. cwd/env changes "
             "do not persist between calls — pass workdir or chain with &&. Set `background: true` for "
             "long-running servers, watchers and long builds: it returns a process_id immediately so you "
-            "can keep working and check it with process_manage. The `salfa` CLI is on PATH for extra "
+            "can keep working and you are notified automatically when it finishes. A foreground command "
+            "still running at its timeout moves to the background instead of being killed. Before your "
+            "final answer stop any background process nobody needs after you finish. The `salfa` CLI is on PATH for extra "
             "tools: `salfa tool list`, `salfa tool schema <name>`, `salfa tool call <name> '<json args>'`."
         ),
         {
             "command": {"type": "string", "description": "The command to run."},
-            "timeout_ms": {"type": "integer", "description": "Optional timeout in milliseconds (max 600000)."},
+            "timeout_ms": {"type": "integer", "description": "Optional timeout in milliseconds (max 600000); a still-running foreground command moves to the background at this timeout."},
             "workdir": {"type": "string", "description": "Optional working directory (relative to the task working directory, inside the workspace)."},
-            "background": {"type": "boolean", "description": "Start in the background and return immediately with a process_id (use process_manage to poll, wait, read logs or kill it)."},
+            "background": {"type": "boolean", "description": "Run in the background and return immediately with a process_id (dev servers, long builds). Do not add '&' to the command; you will be notified when it finishes — DO NOT poll for completion."},
         },
         ["command"],
     ),
     _fn(
         "process_manage",
         (
-            "Manage background processes started by shell(background=true). Actions: list (all processes "
-            "for this task), poll (status + output since the last poll), log (full output), wait (block until "
-            "exit or timeout_ms, returning new output), kill (terminate the process group). Leave servers the "
-            "user needs running and report their URL/port after verifying them; for bounded builds/tests call "
-            "wait before relying on their result. Use log to see earlier output."
+            "Manage background processes started by shell(background=true) or moved to the background at "
+            "timeout. Actions: list (all processes for this task), poll (status + output since the last poll), "
+            "log (full output), wait (block until exit or timeout_ms, returning new output), kill (terminate the "
+            "process group). Background completion is reported automatically as a <background-result> notice, so "
+            "normally do not poll or wait: continue other work, or end your response and you will be resumed when it "
+            "finishes. Use wait only when you need the result before continuing; log inspects earlier output. Leave "
+            "servers the user still needs running and report their URL/port; stop processes nobody needs before finishing."
         ),
         {
             "action": {"type": "string", "enum": ["list", "poll", "log", "wait", "kill"], "description": "Operation to perform."},

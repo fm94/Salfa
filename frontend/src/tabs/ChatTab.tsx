@@ -1,7 +1,7 @@
 /* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, Copy, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, Copy, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles, Terminal } from 'lucide-react';
 import { api } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
@@ -30,6 +30,7 @@ type TurnStep = {
 type Item =
   | { kind: 'user'; msg: Message }
   | { kind: 'summary'; msg: Message }
+  | { kind: 'bg'; msg: Message }
   | { kind: 'turn'; key: string; rounds: TurnStep[]; answer: TurnStep | null }
   | { kind: 'error'; message: string }
   | { kind: 'changes' };
@@ -470,7 +471,8 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
         // loop-internal nudges (length / empty / verify / budget / compaction) are not chat
         if (m.meta && m.meta.kind === 'nudge') continue;
         flushTurn();
-        if (m.meta && m.meta.kind === 'summary') out.push({ kind: 'summary', msg: m });
+        if (m.meta && m.meta.kind === 'background_result') out.push({ kind: 'bg', msg: m });
+        else if (m.meta && m.meta.kind === 'summary') out.push({ kind: 'summary', msg: m });
         else out.push({ kind: 'user', msg: m });
         lastAssistantFinal = false;
       } else if (m.role === 'assistant') {
@@ -581,6 +583,22 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
           {items.map((it) => {
             if (it.kind === 'user') return <UserMessage key={`u-${it.msg.seq}`} msg={it.msg} />;
             if (it.kind === 'summary') return <SummaryBlock key={`s-${it.msg.seq}`} msg={it.msg} />;
+            if (it.kind === 'bg') {
+              const bg = (it.msg.meta?.background || {}) as { id?: string; command?: string; status?: string; exit_code?: number | null };
+              const command = bg.command || 'shell command';
+              const state = bg.status === 'exited' ? 'finished' : bg.status === 'killed' ? 'stopped' : (bg.status || 'update');
+              return (
+                <div key={`bg-${it.msg.seq}`} className="bg-notice" data-testid="background-notice" title={command}>
+                  <span className="bg-notice__line" />
+                  <span className="bg-notice__chip">
+                    <Terminal size={12} />
+                    Background command {state}{bg.exit_code != null ? ` · exit ${bg.exit_code}` : ''}
+                    <span className="bg-notice__cmd">{command}</span>
+                  </span>
+                  <span className="bg-notice__line" />
+                </div>
+              );
+            }
             if (it.kind === 'turn') {
               const pendingApprovals = it.rounds.flatMap((r) => r.approvals);
               const pendingQuestions = it.rounds.flatMap((r) => r.questions);

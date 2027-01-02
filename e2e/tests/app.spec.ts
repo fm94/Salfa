@@ -2456,3 +2456,16 @@ test('background shell commands show a running strip and can be stopped', async 
   await expect(card).toContainText('exit_code: 0');
   await expect(strip).toHaveCount(0);
 });
+
+test('background completion notice renders as a divider, not raw XML', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E background notice');
+  await send(page, 'mock:bg echo notice-ui-check');
+  await expect(page.getByTestId('approval-card')).toBeVisible();
+  await page.getByTestId('approval-allow').click();
+  const notice = page.getByTestId('background-notice');
+  await expect(notice).toBeVisible({ timeout: 20_000 });
+  await expect(notice).toContainText('Background command finished');
+  await expect(notice).toContainText('notice-ui-check');
+  await expect(page.locator('.chat__inner')).not.toContainText('<background-result');
+});

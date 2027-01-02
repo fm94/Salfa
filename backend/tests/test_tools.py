@@ -73,8 +73,15 @@ async def test_shell_tool_exit_code_env_and_timeout(home: Path, repo: Path):
     assert task["id"] in res["content"]
     res = await execute_builtin(ctx, "shell", {"command": "exit 3"})
     assert res["meta"]["exit_code"] == 3
-    res = await execute_builtin(ctx, "shell", {"command": "sleep 5", "timeout_ms": 250})
-    assert res["ok"] is False and res["meta"].get("timeout") is True
+    res = await execute_builtin(ctx, "shell", {"command": "echo timeout-start; sleep 30", "timeout_ms": 250})
+    assert res["ok"] is True and res["meta"].get("timeout") is True
+    assert res["meta"].get("backgrounded_on_timeout") is True and res["meta"].get("status") == "running"
+    pid = res["meta"]["process_id"]
+    assert "timeout-start" in res["content"] and "moved to the background" in res["content"]
+    waited = await execute_builtin(ctx, "process_manage", {"action": "wait", "process_id": pid, "timeout_ms": 100})
+    assert waited["ok"] and waited["meta"]["status"] == "running"
+    killed = await execute_builtin(ctx, "process_manage", {"action": "kill", "process_id": pid})
+    assert killed["ok"] and killed["meta"]["status"] == "killed"
     res = await execute_builtin(ctx, "shell", {"command": "echo out; echo oops >&2; exit 1"})
     assert "stderr" in res["content"] and "oops" in res["content"] and res["meta"]["exit_code"] == 1
 
@@ -120,9 +127,9 @@ def test_tool_schemas_are_small_and_complete():
     for t in [*BUILTIN_TOOLS, *WORKFLOW_TOOLS]:
         fn = t["function"]
         assert fn["description"] and fn["parameters"]["type"] == "object"
-    # the fixed schema set stays lean (token budget for the cached prefix): < 13 KB of JSON
+    # the fixed schema set stays lean (token budget for the cached prefix): < 13.5 KB of JSON
     # (the two workflow tools are the largest; identical bytes on every request so it is a cache hit)
-    assert len(json.dumps([*BUILTIN_TOOLS, *WORKFLOW_TOOLS], ensure_ascii=False)) < 13000
+    assert len(json.dumps([*BUILTIN_TOOLS, *WORKFLOW_TOOLS], ensure_ascii=False)) < 13500
 
 
 def test_custom_tool_store_validation_and_run(tmp_path: Path):

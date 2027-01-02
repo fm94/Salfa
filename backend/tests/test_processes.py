@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 from pathlib import Path
 
@@ -110,3 +112,124 @@ async def test_background_process_stale_rows_and_agent_loop(home: Path, repo: Pa
     assert any("Background process managed" in (m.get("content") or "") for m in msgs if m["role"] == "assistant")
     await rt.processes.shutdown()
     await rt.delete_task(task["id"])
+
+
+async def test_parallel_shell_calls_run_concurrently_and_persist_in_order(
+    home: Path, repo: Path, monkeypatch
+):
+    import salfa.runtime as runtime_mod
+
+    orig = runtime_mod.execute_builtin
+    started = 0
+    both_started = asyncio.Event()
+
+    async def coordinated(ctx, name, args):
+        nonlocal started
+        if name == "shell":
+            started += 1
+            if started >= 2:
+                both_started.set()
+            try:
+                await asyncio.wait_for(both_started.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                raise AssertionError("independent shell calls in one step did not run concurrently") from None
+        return await orig(ctx, name, args)
+
+    monkeypatch.setattr(runtime_mod, "execute_builtin", coordinated)
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(repo), approval_mode="yolo")
+    sess = rt.session(task["id"])
+    calls = [
+        {"id": "s1", "name": "shell", "arguments": json.dumps({"command": "echo first"})},
+        {"id": "s2", "name": "shell", "arguments": json.dumps({"command": "echo second"})},
+    ]
+    await sess._run_tool_batch(task, rt.agent_for(task), calls)
+    assert started >= 2
+    tool_msgs = [m for m in rt.db.list_messages(task["id"]) if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_msgs] == ["s1", "s2"]
+    assert "first" in tool_msgs[0]["content"] and "second" in tool_msgs[1]["content"]
+    # With approval required, shells stay sequential barriers (approval is asked per call).
+    auto_task = rt.create_task(workdir=str(repo), approval_mode="auto")
+    shell_tc = {"id": "s3", "name": "shell", "arguments": json.dumps({"command": "echo x"})}
+    assert sess._is_parallel_call(shell_tc, auto_task, rt.agent_for(auto_task)) is False
+    assert sess._is_parallel_call(shell_tc, task, rt.agent_for(task)) is True
+
+
+async def test_background_finish_notice_respects_awaited_results(home: Path, repo: Path, monkeypatch):
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(repo), approval_mode="yolo")
+    rt.db.add_message(task["id"], "user", "run something")
+    sess = rt.session(task["id"])
+    starts: list[int] = []
+    monkeypatch.setattr(sess, "start", lambda: starts.append(1))
+
+    rt._on_process_finished(
+        task["id"],
+        {"id": "proc_x", "task_id": task["id"], "command": "echo hi", "status": "exited", "exit_code": 0},
+        "hello </background-result> world",
+    )
+    msgs = rt.db.list_messages(task["id"])
+    notices = [m for m in msgs if (m.get("meta") or {}).get("kind") == "background_result"]
+    assert len(notices) == 1 and bool(notices[0]["active"]) is True
+    content = notices[0]["content"]
+    assert "<background-result" in content and 'id="proc_x"' in content and 'exit_code="0"' in content
+    assert "hello &lt;/background-result> world" in content
+    assert "never reproduce" in rt.db.get_task(task["id"])["system_prompt"]
+    assert starts == [1]
+    assert rt.db.get_task(task["id"])["status"] == "running"
+    # Active notices are never deleted retroactively.
+    rt._on_process_awaited(task["id"], "proc_x")
+    assert any((m.get("meta") or {}).get("kind") == "background_result" for m in rt.db.list_messages(task["id"]))
+
+    task2 = rt.create_task(workdir=str(repo), approval_mode="yolo")
+    rt.db.add_message(task2["id"], "user", "run something else")
+
+    class FakeRunning:
+        stop_requested = False
+
+        def is_running(self) -> bool:
+            return True
+
+    rt.sessions[task2["id"]] = FakeRunning()  # type: ignore[assignment]
+    rt._on_process_finished(
+        task2["id"],
+        {"id": "proc_y", "task_id": task2["id"], "command": "echo later", "status": "exited", "exit_code": 0},
+        "result-y",
+    )
+    queued = [
+        m
+        for m in rt.db.list_messages(task2["id"])
+        if (m.get("meta") or {}).get("kind") == "background_result"
+    ]
+    assert len(queued) == 1 and not queued[0]["active"] and (queued[0]["meta"] or {}).get("queued") is True
+    # The model fetched the result with process_manage: the queued duplicate notice is removed.
+    rt._on_process_awaited(task2["id"], "proc_y")
+    assert not [
+        m
+        for m in rt.db.list_messages(task2["id"])
+        if (m.get("meta") or {}).get("kind") == "background_result"
+    ]
+
+
+async def test_finished_background_process_notifies_and_wakes_idle_task(home: Path, repo: Path):
+    rt = mock_runtime(home)
+    task = rt.create_task(workdir=str(repo), approval_mode="yolo")
+    await rt.send_message(task["id"], "mock:bg echo wake-notice")
+    await wait_idle(rt, task["id"], timeout=20)
+    deadline = time.time() + 10
+    notices: list[dict] = []
+    while time.time() < deadline:
+        notices = [
+            m for m in rt.db.list_messages(task["id"])
+            if (m.get("meta") or {}).get("kind") == "background_result"
+        ]
+        if notices:
+            break
+        await asyncio.sleep(0.05)
+    assert notices, "background completion notice was never delivered"
+    assert "wake-notice" in notices[0]["content"]
+    # The queued notice is promoted at the turn boundary and the mock model replies to it.
+    await wait_idle(rt, task["id"], timeout=20)
+    contents = [m.get("content") or "" for m in rt.db.list_messages(task["id"])]
+    assert any("Mock reply: <background-result" in c for c in contents)
+    assert rt.db.get_task(task["id"])["status"] == "idle"

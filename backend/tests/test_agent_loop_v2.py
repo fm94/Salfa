@@ -225,6 +225,10 @@ def test_verify_command_detection_covers_ad_hoc_python_checks():
     assert _looks_like_verify_command(cmd_heredoc, {"tictactoe.py"})
     assert _looks_like_verify_command("printf '1\\n5\\n' | python3 tictactoe.py", {"tictactoe.py"})
     assert _looks_like_verify_command('node -e "require(\'./app.js\')"', {"src/app.js"})
+    assert _looks_like_verify_command("g++ -std=c++17 -O2 -o app main.cpp user.cpp")
+    assert _looks_like_verify_command("Rscript /app/analysis.R")
+    assert _looks_like_verify_command("valgrind --leak-check=full --error-exitcode=99 ./app")
+    assert _looks_like_verify_command("rustc main.rs && ./main")
     # unrelated inspection / unrelated scripts are still not verification
     assert not _looks_like_verify_command("ls -la tictactoe.py", {"tictactoe.py"})
     assert not _looks_like_verify_command("cat tictactoe.py", {"tictactoe.py"})

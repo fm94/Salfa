@@ -11,6 +11,7 @@ are marked ``lost`` on startup.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 import signal
@@ -22,6 +23,8 @@ from typing import Any, Callable
 
 from .db import Database
 from .util import new_id
+
+logger = logging.getLogger(__name__)
 
 # Keep individual output reads bounded; the tool layer applies its own head+tail cap on top.
 MAX_READ_BYTES = 2 * 1024 * 1024
@@ -57,21 +60,34 @@ class _Session:
     log_file: Any = None
     reader: asyncio.Task | None = None
     monitor: asyncio.Task | None = None
+    adopted_readers: list[asyncio.Task] = field(default_factory=list)
+    adopted_streams: list[Any] = field(default_factory=list)
     done_event: asyncio.Event = field(default_factory=asyncio.Event)
     status: str = "running"
     exit_code: int | None = None
     ended_at: float | None = None
     kill_requested: bool = False
     cursor: int = 0  # byte offset of output already returned by poll/wait
+    suppress_notification: bool = False
 
 
 class ProcessRegistry:
     """Owns background process sessions for one Salfa runtime."""
 
-    def __init__(self, home: Path, db: Database, emit: Callable[..., None]):
+    def __init__(
+        self,
+        home: Path,
+        db: Database,
+        emit: Callable[..., None],
+        *,
+        on_finish: Callable[[str, dict[str, Any], str], None] | None = None,
+        on_awaited: Callable[[str, str], None] | None = None,
+    ):
         self.home = Path(home)
         self.db = db
         self._emit = emit
+        self._on_finish = on_finish
+        self._on_awaited = on_awaited
         self._sessions: dict[str, _Session] = {}
 
     # --- paths / db helpers ------------------------------------------------
@@ -194,6 +210,10 @@ class ProcessRegistry:
             raise
         except Exception:  # noqa: BLE001
             exit_code = None
+        await self._finalize(sess, exit_code)
+
+    async def _finalize(self, sess: _Session, exit_code: int | None) -> None:
+        """Drain readers briefly, close logs, persist final status and notify."""
         # Give pipes a brief chance to drain; a daemonized child may keep them open forever.
         if sess.reader is not None:
             try:
@@ -205,11 +225,25 @@ class ProcessRegistry:
                 raise
             except Exception:  # noqa: BLE001
                 pass
-        try:
-            if sess.proc.stdout is not None:
-                sess.proc.stdout.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if sess.adopted_readers:
+            try:
+                await asyncio.wait_for(asyncio.gather(*sess.adopted_readers, return_exceptions=True), timeout=0.25)
+            except (asyncio.TimeoutError, TimeoutError):
+                for task in sess.adopted_readers:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*sess.adopted_readers, return_exceptions=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
+        streams = [sess.proc.stdout, *sess.adopted_streams]
+        for stream in streams:
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:  # noqa: BLE001
+                pass
         try:
             sess.log_file.close()
         except Exception:  # noqa: BLE001
@@ -223,6 +257,94 @@ class ProcessRegistry:
         sess.done_event.set()
         if row:
             self._emit_update(sess.task_id, row)
+            self._notify_finished(sess, row)
+
+    def _notify_finished(self, sess: _Session, row: dict[str, Any]) -> None:
+        if sess.suppress_notification or sess.kill_requested or self._on_finish is None:
+            return
+        if not sess.task_id:
+            return
+        output, _truncated = self._read_log(sess.log_path)
+        try:
+            self._on_finish(sess.task_id, public_process(row) or {}, output)
+        except Exception:  # noqa: BLE001 - a notification failure must not break process completion
+            logger.exception("background process completion callback failed")
+
+    async def adopt(
+        self,
+        *,
+        proc: asyncio.subprocess.Process,
+        task_id: str,
+        command: str,
+        workdir: str,
+        started_at: float,
+        initial_output: bytes,
+        callbacks: list[Callable[[bytes], None]],
+        readers: list[asyncio.Task],
+        streams: list[Any],
+    ) -> dict[str, Any]:
+        """Promote an already running foreground process to a tracked background job.
+
+        ``callbacks`` receives one append hook that writes subsequent chunks from the
+        foreground drain tasks into the background log; adding it is synchronous, before
+        any caller await, so no output can slip between the snapshot and the hand-over.
+        """
+        proc_id = new_id("proc", 6)
+        log_dir = self._context_dir(task_id)
+        log_path = log_dir / f"{proc_id}.log"
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "wb", buffering=0) as fh:
+                fh.write(initial_output)
+            log_file = open(log_path, "ab", buffering=0)
+        except OSError as exc:
+            return {"ok": False, "error": f"could not open background process log: {exc}"}
+        row = self.db.add_process(
+            id=proc_id,
+            task_id=task_id,
+            command=command,
+            workdir=workdir,
+            pid=proc.pid,
+            started_at=started_at,
+            log_path=str(log_path),
+        )
+        sess = _Session(
+            id=proc_id,
+            task_id=task_id,
+            command=command,
+            workdir=workdir,
+            proc=proc,
+            log_path=log_path,
+            pid=proc.pid,
+            started_at=started_at,
+            log_file=log_file,
+        )
+        sess.adopted_readers = list(readers)
+        sess.adopted_streams = list(streams)
+        self._sessions[proc_id] = sess
+
+        def _append(chunk: bytes) -> None:
+            try:
+                log_file.write(chunk)
+            except (OSError, ValueError):
+                pass
+
+        callbacks.append(_append)
+        sess.monitor = asyncio.create_task(self._monitor(sess), name=f"salfa-proc-mon-{proc_id}")
+        self._emit_update(task_id, row)
+        return {"ok": True, "process": public_process(row)}
+
+    def _mark_aware(self, sess: _Session | None, row: dict[str, Any] | None, process_id: str) -> None:
+        """The model already saw this process finish: suppress/remove its completion notice."""
+        if sess is not None:
+            sess.suppress_notification = True
+        if self._on_awaited is None:
+            return
+        task_id = str((sess.task_id if sess is not None else (row or {}).get("task_id")) or "")
+        try:
+            self._on_awaited(task_id, process_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("background process aware callback failed")
 
     # --- output helpers ----------------------------------------------------
     def _read_delta(self, sess: _Session, max_bytes: int = MAX_READ_BYTES) -> tuple[str, bool]:
@@ -276,6 +398,8 @@ class ProcessRegistry:
                 return {"ok": False, "error": f"process not found: {process_id}"}
             output, truncated = self._read_delta(sess)
             row = self.db.get_process(process_id) or self._session_row(sess)
+            if sess.status != "running":
+                self._mark_aware(sess, row, process_id)
             return {
                 "ok": True,
                 "process": public_process(row),
@@ -288,10 +412,13 @@ class ProcessRegistry:
         if not self._check_task(row, task_id):
             return {"ok": False, "error": f"process not found: {process_id}"}
         output, truncated = self._read_log(row.get("log_path") or "")
+        status = str(row.get("status") or "exited")
+        if status != "running":
+            self._mark_aware(None, row, process_id)
         return {
             "ok": True,
             "process": public_process(row),
-            "status": row.get("status") or "exited",
+            "status": status,
             "exit_code": row.get("exit_code"),
             "output": output,
             "truncated": truncated,
@@ -304,6 +431,8 @@ class ProcessRegistry:
                 return {"ok": False, "error": f"process not found: {process_id}"}
             row = self.db.get_process(process_id) or self._session_row(sess)
             output, truncated = self._read_log(sess.log_path)
+            if sess.status != "running":
+                self._mark_aware(sess, row, process_id)
             return {
                 "ok": True,
                 "process": public_process(row),
@@ -316,10 +445,13 @@ class ProcessRegistry:
         if not self._check_task(row, task_id):
             return {"ok": False, "error": f"process not found: {process_id}"}
         output, truncated = self._read_log(row.get("log_path") or "")
+        status = str(row.get("status") or "exited")
+        if status != "running":
+            self._mark_aware(None, row, process_id)
         return {
             "ok": True,
             "process": public_process(row),
-            "status": row.get("status") or "exited",
+            "status": status,
             "exit_code": row.get("exit_code"),
             "output": output,
             "truncated": truncated,
@@ -334,10 +466,13 @@ class ProcessRegistry:
             if not self._check_task(row, task_id):
                 return {"ok": False, "error": f"process not found: {process_id}"}
             output, truncated = self._read_log(row.get("log_path") or "")
+            status = str(row.get("status") or "exited")
+            if status != "running":
+                self._mark_aware(None, row, process_id)
             return {
                 "ok": True,
                 "process": public_process(row),
-                "status": row.get("status") or "exited",
+                "status": status,
                 "exit_code": row.get("exit_code"),
                 "timed_out": False,
                 "output": output,
@@ -353,6 +488,8 @@ class ProcessRegistry:
                 timed_out = True
         output, truncated = self._read_delta(sess)
         row = self.db.get_process(process_id) or self._session_row(sess)
+        if not timed_out and sess.status != "running":
+            self._mark_aware(sess, row, process_id)
         return {
             "ok": True,
             "process": public_process(row),
@@ -369,12 +506,15 @@ class ProcessRegistry:
             row = self._row(process_id)
             if not self._check_task(row, task_id):
                 return {"ok": False, "error": f"process not found: {process_id}"}
+            self._mark_aware(None, row, process_id)
             return {"ok": True, "process": public_process(row), "already_finished": True}
         if not self._check_task(self.db.get_process(process_id), task_id):
             return {"ok": False, "error": f"process not found: {process_id}"}
         if sess.done_event.is_set():
             row = self.db.get_process(process_id) or self._session_row(sess)
+            self._mark_aware(sess, row, process_id)
             return {"ok": True, "process": public_process(row), "already_finished": True}
+        self._mark_aware(sess, self.db.get_process(process_id), process_id)
         sess.kill_requested = True
         self._signal_group(sess, signal.SIGTERM)
         try:

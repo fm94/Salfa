@@ -169,9 +169,13 @@ Key points:
   (`_verify_ok_step`; `_looks_like_verify_command` matches pytest, `python -m unittest/compileall/py_compile`,
   `node --check`, npm/pnpm/yarn test|build|lint, cargo/go/make/mvn/gradle/dotnet,
   jest/vitest/mocha, tsc, eslint/ruff/flake8/mypy/pyright, shellcheck, golangci-lint, rspec,
-  phpunit — **and ad-hoc checks**: an interpreter invocation (`python3 - <<'EOF'`, `python3
-  app.py`, `node -e …`, `bash …`) whose command mentions an edited file or module stem, such
-  as the inline property tests agents write for a single-file script). If the model ends its
+  phpunit, **native builds/runtimes** (`g++`, `gcc`, `clang`, `c++`, `cmake`, `ninja`,
+  `msbuild`, `rustc`, `zig`, `Rscript`, `R CMD check`, `julia`, `java`, `javac`, `kotlinc`,
+  `swift`, `valgrind`) — **and ad-hoc checks**: an interpreter invocation (`python3 - <<'EOF'`,
+  `python3 app.py`, `node -e …`, `bash …`) whose command mentions an edited file or module
+  stem, such as the inline property tests agents write for a single-file script). Native
+  compiler/valgrind recognition prevents false nudges after a C/C++/Rust/R edit is already
+  built and tested. If the model ends its
   turn after an edit without a passing verification run, `_maybe_verify_nudge` appends one
   synthetic user message (`meta: {kind: "nudge", nudge: "verify"}`) and the loop runs again.
   `.md`/`.txt`/`.rst`/`.csv`/`.adoc` edits are ignored; at most one nudge per turn; disabled
@@ -191,6 +195,12 @@ of the transcript.
 
 `Runtime.promote_queued(task_id, seq)` (API `POST /api/tasks/{tid}/queue/{seq}/promote`) lets
 the user promote a pending message manually; if the task is idle it also starts the worker.
+Background completion notices use the same inactive/queued mechanism: when a tracked process
+finishes while the worker is active, `Runtime._on_process_finished` stores the
+`<background-result>` message inactive (`meta.queued = true`); `_promote_queued` activates it
+at the next turn boundary. When the task is idle the notice is stored active and starts the
+worker immediately (auto-resume), unless the model already observed that process through
+`process_manage` (`_on_process_awaited` drops the pending queued notice).
 
 ## 3. One model step: `TaskSession._step_once`
 
@@ -529,15 +539,19 @@ banner with **Resume**. Retryable provider failures were already retried up to 3
 | **Compaction** | inside `_step_once` (auto threshold) or API `POST /compact` | `compact_task` | see [04](04-tokens-and-compaction.md). |
 | **Self-update** | API `POST /api/update/apply` | `update.apply_update` | subprocess pipeline, optional process restart (see [12](12-changes-review-update.md)). |
 | **MCP connect/test** | API / `salfa tool list` | `mcp/manager.py` | connections opened per call/test, not kept warm. |
+| **Background shell completion** | tracked process exit (background mode or foreground timeout adoption) | `ProcessRegistry._monitor` → `Runtime._on_process_finished` | appends a user-role `<background-result>` message; queued while the worker runs (promoted at the next turn boundary) and auto-resumes an idle task; `process_manage` results that already observed the exit drop the duplicate notice via `_on_process_awaited` |
 
 ## 8. What the agent core does *not* do
 
 - It does not plan or decompose tasks by itself (the agent does so with the
   `workflow_plan` tool; see [08](08-workflows-engine.md)).
-- It does not run *mutating* or approval-gated tool calls in parallel — only consecutive
-  read-only calls and `subagent` calls run concurrently, everything else is a sequential
-  barrier (§4.1). A long `shell` call therefore blocks that conversation until it finishes or
-  times out; other tasks and subagents continue independently.
+- It does not run write/edit, approval-gated, `process_manage`, workflow, `ask_user` or
+  MCP/custom tool calls in parallel. Consecutive read-only calls, `vision_analyze`, `subagent`
+  calls and `shell` calls that require no approval (YOLO or an allow rule) run concurrently
+  through `_handle_parallel_reads`; everything else is a sequential barrier (§4.1). A long
+  foreground `shell` call that hits its timeout is adopted into the tracked background job
+  registry instead of being killed, so the model continues and gets a `<background-result>`
+  notice on completion; other tasks and subagents continue independently.
 - It does not mutate the system prompt or tool list between steps — only a new epoch (explicit
   rebuild, compaction, model switch, workspace change) or the tool-free wrap-up step
   (`tools=[]` on the final step) changes the request shape.

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import mimetypes
@@ -53,6 +54,7 @@ from .review import ReviewService
 from .skills.store import SkillStore
 from .tools.custom import CustomToolStore, run_custom_tool
 from .tools.executor import ToolContext, execute_builtin, resolve_tool_path
+from .tools.output import limit_output
 from .tools.repair import repair_tool_call
 from .tools.vision import VisionImageError, load_image_for_vision
 from .tools.schemas import (
@@ -142,7 +144,12 @@ VERIFY_CMD_RE = re.compile(
     r"npm\s+(run\s+)?(test|build|lint|typecheck)|pnpm\s+(run\s+)?(test|build|lint|typecheck)|yarn\s+(run\s+)?(test|build|lint)|"
     r"bun\s+(test|run\s+build)|cargo\s+(test|build|check|clippy)|go\s+(test|build|vet)|make\b|mvn\b|gradle\b|"
     r"dotnet\s+(test|build)|jest\b|vitest\b|mocha\b|node\s+--test|tsc\b|eslint\b|ruff\b|flake8\b|mypy\b|pyright\b|"
-    r"shellcheck\b|golangci-lint\b|rspec\b|phpunit\b|unittest\b)"
+    r"shellcheck\b|golangci-lint\b|rspec\b|phpunit\b|unittest\b|"
+    # Native builds and script runtimes: compiling/running a C/C++/Rust/Zig/R/Java program is a build or
+    # test run just as much as pytest or npm; valgrind checks memory-safety of the built artifact.
+    r"g\+\+|\bgcc\b|\bclang(\+\+)?\b|\bc\+\+\b|cmake\b|ninja\b|msbuild\b|\brustc\b|\bzig\b|"
+    r"\bRscript\b|\bR\s+CMD\s+check\b|\bjulia\b|\bjava\b|\bjavac\b|\bkotlinc\b|\bswift\b|"
+    r"\bvalgrind\b)"
 )
 DOC_SUFFIXES = {".md", ".txt", ".rst", ".csv", ".adoc"}
 DOC_NAMES = {"LICENSE", "CHANGELOG", "NOTICE", "AUTHORS"}
@@ -661,24 +668,42 @@ class TaskSession:
         name, args, notes = repair_tool_call(str(tc["name"]), parsed)
         return name, args, None, notes
 
-    def _is_parallel_call(self, tc: dict[str, str]) -> bool:
+    def _is_parallel_call(
+        self, tc: dict[str, str], task: dict[str, Any] | None = None, agent: Agent | None = None
+    ) -> bool:
         name = str(tc.get("name") or "")
-        return name in READ_ONLY_TOOLS or name == "subagent"
+        if name in READ_ONLY_TOOLS or name in ("subagent", "vision_analyze"):
+            return True
+        # OpenCode-style: independent shell calls in one step run concurrently when the
+        # current approval policy does not require asking the user for each of them.
+        if name == "shell" and task is not None and agent is not None:
+            if str(task.get("kind") or "task") == "quick":
+                return False
+            if not agent.allows_tool("shell"):
+                return False
+            try:
+                args = json.loads(tc.get("arguments") or "{}")
+            except Exception:  # noqa: BLE001
+                return False
+            if not isinstance(args, dict):
+                return False
+            return not needs_approval(self.rt.settings, task["approval_mode"], "shell", args, read_only=False)
+        return False
 
     async def _run_tool_batch(self, task: dict[str, Any], agent: Agent, tool_calls: list[dict[str, str]]) -> None:
-        """Run one assistant message's tool calls. Consecutive read-only calls (read_file, grep,
-        glob, skill_view, web_search, web_extract) and consecutive subagent calls execute
-        concurrently; everything else (writes, shell, approvals, ask_user, workflow) is a
-        sequential barrier. Results are persisted in the original call order so the replayed
-        transcript is deterministic."""
+        """Run one assistant message's tool calls. Consecutive independent tools (read-only
+        tools, vision_analyze, subagents and — when no approval is required — shell commands)
+        execute concurrently; everything else (writes/edits, approvals, ask_user, workflow,
+        process_manage) is a sequential barrier. Results are persisted in the original call
+        order so the replayed transcript is deterministic."""
         i = 0
         while i < len(tool_calls):
             if self.stop_requested:
                 break
-            if self._is_parallel_call(tool_calls[i]):
+            if self._is_parallel_call(tool_calls[i], task, agent):
                 j = i
                 run: list[dict[str, str]] = []
-                while j < len(tool_calls) and self._is_parallel_call(tool_calls[j]):
+                while j < len(tool_calls) and self._is_parallel_call(tool_calls[j], task, agent):
                     run.append(tool_calls[j])
                     j += 1
                 if len(run) >= 2:
@@ -782,10 +807,23 @@ class TaskSession:
             try:
                 if p["name"] == "subagent":
                     return await self._run_subagent_tool(task, agent, p["args"], p["tc"]["id"])
+                if p["name"] == "vision_analyze":
+                    held: dict[str, Any] = {}
+
+                    async def finish(ok: bool, content: str, meta: dict[str, Any] | None = None) -> None:
+                        held.update({"ok": ok, "content": content, "meta": meta or {}})
+
+                    await self._handle_vision_analyze(task, p["args"], finish)
+                    return {
+                        "ok": bool(held.get("ok")),
+                        "content": str(held.get("content") or ""),
+                        "meta": dict(held.get("meta") or {}),
+                    }
                 return await execute_builtin(ctx, p["name"], p["args"])
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "content": f"Tool `{p['name']}` failed unexpectedly: {exc}", "meta": {}}
 
+        touched = False
         if runnable:
             results = await asyncio.gather(*[_exec(p) for p in runnable], return_exceptions=False)
             for p, res in zip(runnable, results, strict=True):
@@ -816,6 +854,9 @@ class TaskSession:
                 m = rt.attach_message_images(task, m, source="tool", tool_name=name, ok=ok)
                 rt.emit(task_id, "message.completed", {"message": m})
                 self._note_tool_result(name, sig, content_base, ok, meta)
+                self._verification_ledger(name, p["args"], ok, meta)
+                if name in ("write_file", "edit_file", "shell"):
+                    touched = True
                 continue
             m = db.add_message(
                 task_id, "tool", self._with_notes(content, p["notes"]), tool_call_id=tc["id"], tool_name=name,
@@ -823,6 +864,9 @@ class TaskSession:
             )
             m = rt.attach_message_images(task, m, source="tool", tool_name=name, ok=ok)
             rt.emit(task_id, "message.completed", {"message": m})
+            self._note_tool_result(name, p["sig"], content, ok, meta)
+        if touched:
+            await asyncio.to_thread(rt.emit_files_changed, task_id)
 
     # ------------------------------------------------------------------
     # workflow plan (workflow_plan / workflow_update tools, stored on the task)
@@ -1144,7 +1188,11 @@ class Runtime:
         self.server_url = server_url
         self.token = token
         self.events = EventBus(db)
-        self.processes = ProcessRegistry(self.paths.home, db, self.emit)
+        self.processes = ProcessRegistry(
+            self.paths.home, db, self.emit,
+            on_finish=self._on_process_finished,
+            on_awaited=self._on_process_awaited,
+        )
         self.agents = AgentStore(paths.agents_dir)
         self.agents.ensure_default()
         self.memory = MemoryStore(paths.memory_dir, limits=self._memory_limits(), db=db)
@@ -1314,6 +1362,83 @@ class Runtime:
         if payload and isinstance(payload.get("task"), dict):
             payload = {**payload, "task": public_task(payload["task"])}
         self.events.publish(task_id, type_, payload, persist=persist)
+
+    # --- background process notifications (OpenCode-style synthetic resume) ---
+    def _on_process_finished(self, task_id: str, process: dict[str, Any], output: str) -> None:
+        task = self.db.get_task(task_id)
+        if task is None or str(task.get("kind") or "task") == "quick":
+            return
+        if str(task.get("status") or "") in ("error", "interrupted", "deleted"):
+            return
+        if not self.db.list_messages(task_id):
+            return  # not an agent task turn (e.g. direct registry use)
+        sess = self.sessions.get(task_id)
+        if sess is not None and sess.stop_requested:
+            return
+        proc_id = str(process.get("id") or "")
+        command = str(process.get("command") or "")
+        status = str(process.get("status") or "exited")
+        exit_code = process.get("exit_code")
+        limit = int(self.settings.agent.shell.max_output_chars or 30_000)
+        capped = limit_output(
+            output or "",
+            max_lines=400,
+            max_bytes=min(12_000, max(2_000, limit // 4)),
+            spill_dir=self.paths.home / "cache" / "tool-output" / task_id,
+            label="background-result",
+        )
+        body = capped.text.replace("</background-result", "&lt;/background-result")
+        if not body.strip():
+            body = "(no output)"
+        state = "completed" if status == "exited" else ("cancelled" if status == "killed" else "error")
+        attrs = (
+            f'kind="shell" id="{html.escape(proc_id, quote=True)}" '
+            f'state="{html.escape(state, quote=True)}" command="{html.escape(command, quote=True)}"'
+        )
+        if exit_code is not None:
+            attrs += f' exit_code="{int(exit_code)}"'
+        content = f"<background-result {attrs}>\n{body}\n</background-result>"
+        meta = {
+            "kind": "background_result",
+            "background": {
+                "id": proc_id,
+                "command": command,
+                "status": status,
+                "exit_code": exit_code,
+            },
+        }
+        running = bool(sess and sess.is_running())
+        msg_meta = {**meta, **({"queued": True} if running else {})}
+        msg = self.db.add_message(
+            task_id, "user", content, meta=msg_meta, active=not running, epoch=task.get("prompt_epoch"),
+        )
+        self.emit(task_id, "message.created", {"message": msg})
+        if not running:
+            if sess is None:
+                sess = self.session(task_id)
+            if not sess.is_running() and not sess.stop_requested:
+                self.db.update_task(task_id, status="running", error=None)
+                self.emit(task_id, "task.updated", {"task": self.db.get_task(task_id)})
+                sess.start()
+
+    def _on_process_awaited(self, task_id: str, process_id: str) -> None:
+        """The model already obtained this result via process_manage: drop a pending notice."""
+        if not task_id or not process_id:
+            return
+        try:
+            msgs = self.db.list_messages(task_id)
+        except Exception:  # noqa: BLE001
+            return
+        for m in msgs:
+            meta = m.get("meta") or {}
+            bg = meta.get("background") if isinstance(meta.get("background"), dict) else {}
+            if (
+                meta.get("kind") == "background_result"
+                and not m.get("active")
+                and str(bg.get("id") or "") == process_id
+            ):
+                self.db.delete_message(task_id, int(m["seq"]))
+                self.emit(task_id, "message.deleted", {"seq": m["seq"]})
 
     # --- lookups ---------------------------------------------------------
     def resolve_agent(self, agent_id: str | None) -> Agent | None:

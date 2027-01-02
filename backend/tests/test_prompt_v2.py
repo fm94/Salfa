@@ -30,11 +30,13 @@ async def test_task_prompt_has_follow_through_coding_and_safety_blocks(home: Pat
     assert "Read before you edit" in p and "Never invent files, symbols, APIs or imports" in p
     assert "Make changes with tools, not prose" in p and "rewrite the enclosing function or file with `write_file`" in p
     assert "Fix root causes, not symptoms" in p
-    assert "Batch independent work into a single step" in p and "read-only calls run concurrently" in p
+    assert "Batch independent work into a single step" in p and "Tool calls in the same step run in parallel" in p
     assert "don't re-read files that haven't changed" in p
     assert "as few steps as possible" in p
     # shell / output / verification rules
     assert "Shell calls are stateless" in p and "pass `workdir`" in p
+    assert "moved to the background" in p or "moves to the background" in p
+    assert "<background-result" in p and "you will be resumed automatically" in p
     assert "Large outputs are truncated automatically (head+tail)" in p
     assert "Before you finish, verify the requested artifact once" in p
     assert "exact interpreter/command name" in p
@@ -80,7 +82,7 @@ def test_prompt_is_deterministic_and_stays_within_budget(home: Path, repo: Path)
     p2 = build_system_prompt(**kwargs)
     assert p1 == p2
     # the whole default system prompt stays lean enough for the cached prefix
-    assert len(p1) < 14_000, f"default system prompt grew to {len(p1)} chars"
+    assert len(p1) < 11_000, f"default system prompt grew to {len(p1)} chars"
     assert "## Operating rules" in p1 and "## Location" in p1
 
 
