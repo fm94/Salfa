@@ -1,7 +1,7 @@
 /* Debug tab: captured model requests (exactly what was sent, incl. injected context) and the
    raw response / SSE events, recorded while Settings → Agent & compaction → Debug is enabled. */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Bug, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { copyText } from '../lib/clipboard';
@@ -34,6 +34,40 @@ function pretty(value: unknown): string {
     }
   }
   return JSON.stringify(value, null, 2);
+}
+
+/** Lightweight JSON syntax highlighter (no extra dependency): keys, strings, numbers,
+ *  booleans/null and structural punctuation. Non-JSON text (event separators, empty markers)
+ *  passes through unchanged. */
+const JSON_TOKEN_RE = /("(?:\\.|[^"\\])*")(\s*:)?|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b(?:true|false|null)\b|[{}[\],:]/g;
+
+function highlightJson(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let key = 0;
+  let match: RegExpExecArray | null;
+  JSON_TOKEN_RE.lastIndex = 0;
+  while ((match = JSON_TOKEN_RE.exec(text)) !== null) {
+    if (match.index > last) nodes.push(text.slice(last, match.index));
+    const token = match[0];
+    if (match[1] !== undefined) {
+      if (match[2] !== undefined) {
+        nodes.push(<span key={key++} className="dbg-tok-key">{match[1]}</span>);
+        nodes.push(<span key={key++} className="dbg-tok-punct">{match[2]}</span>);
+      } else {
+        nodes.push(<span key={key++} className="dbg-tok-string">{match[1]}</span>);
+      }
+    } else if (/^-?\d/.test(token)) {
+      nodes.push(<span key={key++} className="dbg-tok-number">{token}</span>);
+    } else if (token === 'true' || token === 'false' || token === 'null') {
+      nodes.push(<span key={key++} className="dbg-tok-literal">{token}</span>);
+    } else {
+      nodes.push(<span key={key++} className="dbg-tok-punct">{token}</span>);
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes;
 }
 
 export function DebugTab({ task }: { task: Task }) {
@@ -114,6 +148,8 @@ export function DebugTab({ task }: { task: Task }) {
     if (view === 'response') return pretty(responseSummary);
     return rawEvents ? rawEvents.map((ev, i) => `── event ${i + 1} ──\n${pretty(ev)}`).join('\n\n') : '(no stream events captured — the response was not streamed)';
   }, [entry, view, responseSummary, rawEvents]);
+
+  const highlightedView = useMemo(() => highlightJson(viewText), [viewText]);
 
   const copyView = async () => {
     if (await copyText(viewText)) {
@@ -213,7 +249,7 @@ export function DebugTab({ task }: { task: Task }) {
                 {view === 'response' && 'Assembled response: assistant text, reasoning, tool calls, usage/cache numbers, finish reason — or the error that came back.'}
                 {view === 'events' && 'The raw response chunks as they arrived from the provider (SSE data events), in order.'}
               </div>
-              <pre className="dbg__pre scroll-y" data-testid="debug-json">{viewText}</pre>
+              <pre className="dbg__pre scroll-y" data-testid="debug-json" data-view={view}><code className="dbg__code">{highlightedView}</code></pre>
             </>
           )}
         </section>

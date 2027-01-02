@@ -49,7 +49,7 @@
 .dots i:nth-child(2) { animation-delay: 0.2s; }
 .dots i:nth-child(3) { animation-delay: 0.4s; }
 
-/* collapsible thinking section header (icon + tag + preview + meta in one button row) */
+/* collapsible thinking section header (icon + tag + duration/tokens/tools meta in one button row) */
 .reasoning__head {
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 9px;
   color: var(--text-3); font-size: 11.5px; text-align: left; line-height: 1.4;
@@ -59,7 +59,6 @@
 .reasoning__head svg:first-child { color: var(--violet); }
 .reasoning__label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
 .reasoning__tag { flex: none; font-weight: 650; letter-spacing: 0.02em; color: var(--text-2); font-size: 11.5px; }
-.reasoning__preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-3); }
 .reasoning__meta { font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; flex: none; }
 .turn { display: flex; flex-direction: column; gap: 10px; }
 .turn-thinking { border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel); overflow: hidden; }

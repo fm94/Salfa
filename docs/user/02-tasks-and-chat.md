@@ -116,9 +116,23 @@ can run in parallel.
 ## The task view
 
 The header is a single compact row: the title (click to rename) on the left; on the right the
-task state pill, the **PRs** button, the agent name, the approval pill, and the context
-actions. The working-directory path is not repeated in the header (the Files tab and New task
-dialog show the workspace folders).
+**Skills** dropdown, the **Workflow** on/off toggle (tasks only), the task state pill, the
+**PRs** button, the agent name, the approval pill, and the context actions. The
+working-directory path is not repeated in the header (the Files tab and New task dialog show
+the workspace folders).
+
+- **Skills** — opens the list of skills available for this chat. Check or uncheck a skill to
+  choose what is injected: only the selected names and descriptions enter this chat's skill
+  index (never the full skill bodies; the agent still loads a body with `skill_view` when it
+  applies). New tasks default to every globally enabled skill; quick chats start with none
+  and can opt in. Toggling saves the per-conversation selection (`task.skills_enabled`) and
+  rebuilds the prompt epoch, so it applies to the very next prompt.
+- **Workflow** — a small on/off button next to the title/status controls, **off by default**.
+  When on, the workflow planning instructions are injected into the system prompt and the
+  `workflow_plan` / `workflow_update` tools are offered, so the agent generates and maintains
+  the plan in the Workflow tab. When off, nothing workflow-related (instructions, tools or
+  `<workflow-status>` blocks) is sent and no workflow is generated. Toggling rebuilds the
+  prompt epoch immediately; an existing plan stays stored but inactive while off.
 
 The composer below the chat holds the message tools: the paperclip attachment button and
 **Queue / Steer** toggle on the left; the **model picker** and **effort chip** on the right,
@@ -214,12 +228,15 @@ show an image or screenshot inline by writing a `MEDIA:/absolute/path.png` line,
 image paths in tool results are displayed under the tool card. See
 [Attachments & inline screenshots](14-attachments.md).
 
-Footer (status bar) shows task status, **workspace branches** (dropdown), context usage, cache
-rate, **cache state** (cold / hot), tokens in/out, **session cost** and latency (the active
-backend is in the sidebar connection chip). The **branches** dropdown lists every opened
-workspace folder with its repository, current branch, dirty-file count and a GitHub link when
-the folder has a `github.com` remote; it refreshes after runs and file changes (see
-[Workspace folders](05-workspace-references.md)). The cost segment is present
+Footer (status bar) starts with the **server switcher** (the active backend chip: Live /
+Connected / Reconnecting… · server name, opening the server list), then task status,
+**workspace branches** (dropdown), context usage, cache rate, **cache state** (cold / hot),
+tokens in/out, **session cost** and latency; the software version (`vX.Y.Z`) sits at the far
+right. The sidebar spans the full window height and the status bar starts after it (so the
+bottom bar only runs under the main area, never under the sidebar). The **branches** dropdown
+lists every opened workspace folder with its repository, current branch, dirty-file count and
+a GitHub link when the folder has a `github.com` remote; it refreshes after runs and file
+changes (see [Workspace folders](05-workspace-references.md)). The cost segment is present
 for every task and quick chat: `$…` when a cost is known, `—` when the provider reports none
 and no pricing is configured (hover it for the source and token totals). The chat meta line
 under an answer shows the model, tokens, that call's cost (when reported) and latency — cache
@@ -261,16 +278,21 @@ Messages, tool calls, approvals and questions all appear in one timeline:
   *steer* or *queued* (see below). Messages that referenced files/symbols show small **ref
   chips** instead of the injected raw content.
 - **One thinking section per question** — everything that happens between your question and
-  the final answer collapses into a single **Thought · N rounds** bar: every round's
-  reasoning, intermediate narration, tool calls and their results. Click it to expand the
-  rounds (reasoning in dimmer, smaller text; each tool call as a card with its output). While
-  the agent is working, the word **Thinking** appears once in that section's header; the
-  in-progress round sits inside the expanded section as **Round N** (live reasoning or
-  *Waiting for the model…*) and, when the round completes, it is appended to the history and
-  the round count in the header grows (`Thinking · 1 round`, `Thinking · 2 rounds`, …).
-  There is no second thinking box and no separate reasoning preview — the live answer streams
-  below in a growing bubble with a caret. Internal loop nudges (length/empty continuations,
-  budget reminders, verification prompts) are not shown as chat messages.
+  the final answer collapses into a single **Thought · N rounds** (or **Thought**) bar: every
+  round's reasoning, intermediate narration, tool calls and their results. The collapsed
+  header no longer previews the thinking text; instead it shows the **total execution time**
+  for the whole turn (model rounds, tool calls and waits together), the **number of tokens**
+  used in that turn (real model usage, input + output; hover for the input/cached/output
+  breakdown) and the **number of tool calls**, right after the round count. Click it to expand
+  the rounds (reasoning in dimmer, smaller text; each tool call as a card with its output).
+  While the agent is working, the word **Thinking** appears once in that section's header and
+  the elapsed time ticks live; the in-progress round sits inside the expanded section as
+  **Round N** (live reasoning or *Waiting for the model…*) and, when the round completes, it
+  is appended to the history and the round count in the header grows (`Thinking · 1 round`,
+  `Thinking · 2 rounds`, …). There is no second thinking box and no separate reasoning
+  preview — the live answer streams below in a growing bubble with a caret. Internal loop
+  nudges (length/empty continuations, budget reminders, verification prompts) are not shown as
+  chat messages.
 - **The final answer** — the last reply of the turn, rendered as Markdown with
   syntax-highlighted code, with its small meta line (time, model, tokens, cost, latency).
 - **Tool calls** live inside the thinking section (in *Everything* mode) — one card per call
@@ -367,21 +389,27 @@ visible in the transcript, dimmed. The next request starts a fresh prompt epoch.
 
 In the task header / sidebar menu: **Rename** (click the title), **Delete** (removes the task,
 its messages, approvals etc.; files on disk are not touched). Changing the agent is done at
-creation; changing the model, reasoning effort, approval mode or workflow is possible while
-  the task exists (a workflow change bumps the prompt epoch on the next message; reasoning
-  effort does not; workspace folders are chosen at creation, and the additional folders can
-  be changed via the API, `PATCH /api/tasks/{id}` with `extra_dirs`).
+creation; changing the model, reasoning effort, approval mode, skills selection or workflow
+toggle is possible while the task exists (workflow/skills changes bump the prompt epoch on
+the next message; reasoning effort does not; workspace folders are chosen at creation, and
+the additional folders can be changed via the API, `PATCH /api/tasks/{id}` with
+`extra_dirs`).
 
-## Sidebar connection chip
+## Status bar server chip
 
-The bottom-left server chip shows:
+The **first element of the status bar** is the server switcher (also shown when no task is
+open); the sidebar itself no longer has a server chip and runs the full window height. The
+chip shows:
 
 - **Live · &lt;server&gt;** — REST API reachable and the live WebSocket is connected;
 - **Connected · &lt;server&gt;** — REST API reachable while the WebSocket is still
   connecting/reconnecting (the chip tooltip says so);
 - **Reconnecting… · &lt;server&gt;** — the backend cannot be reached over REST.
 
-The connection dot is green whenever REST is connected.
+Click it to open the server menu (all servers with live status dots, active check, version
+and *Manage servers…*); the menu opens upward above the status bar. The connection dot is
+green whenever REST is connected. The active task's status pill and segments follow right
+after the server chip, and the app version is the last item on the right.
 
 ## Statuses
 
@@ -401,10 +429,13 @@ Salfa sends the model a system prompt made of sections you can toggle in
 (including its instructions/“soul”), operating rules, environment facts (OS, shell, date, git
 branch), location (host, working directory, workspace folders), project standards files
 (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, … found in the directory and its
-parents), a snapshot of memory and the skill index, the bound workflow plan and your custom
-instructions. Your typed message may get extra blocks appended server-side: referenced file
-contents for `@mentions`, and a workflow progress block when a workflow is bound. All of
-this is hidden from your message bubble; you only see the chips.
+parents), a snapshot of memory and the selected skill index, the static workflow instructions
+only when the Workflow toggle is on, and your custom instructions. Your typed message may get
+extra blocks appended server-side: referenced file contents for `@mentions`, and a workflow
+progress block when workflow planning is enabled and a plan exists. All of this is hidden
+from your message bubble; you only see the chips. Tool schemas (including
+`workflow_plan`/`workflow_update` only when the Workflow toggle is on) are sent separately in
+the request's `tools` array, not repeated as definitions inside the system prompt text.
 
 Because those blocks are placed so the beginning of the prompt never changes mid-epoch,
 provider prompt caching keeps working (the status bar shows the cache rate and cached

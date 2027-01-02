@@ -1,9 +1,21 @@
 # 6. Workflows — the live task plan
 
-Every regular task has a **Workflow** tab that shows the agent's own execution plan for that
-task as a live diagram. There are no global workflow templates or stage graphs to configure:
-the plan belongs to the task, is created by the agent when the task starts, and is updated by
-the agent while it works.
+Every regular task has a **Workflow** tab that can show the agent's own execution plan for
+that task as a live diagram. There are no global workflow templates or stage graphs to
+configure: the plan belongs to the task, is created by the agent when workflow planning is
+enabled, and is updated by the agent while it works.
+
+**Workflow planning is off by default.** Use the small **Workflow on/off** toggle in the task
+header (next to the title, state pill, PRs and agent chip) to choose per task:
+
+- **On** — the workflow planning instructions are injected into the task's system prompt and
+  the `workflow_plan` / `workflow_update` tools are offered; the agent is instructed to create
+  the plan first (if none exists) and keep it current.
+- **Off (default)** — no workflow instructions, tools or `<workflow-status>` blocks are sent,
+  a model call to `workflow_plan` / `workflow_update` is rejected, and no workflow is
+  generated. The tab explains that planning is off; an older existing plan stays stored.
+
+Toggling rebuilds the prompt epoch immediately (it changes both prompt and tool schemas).
 
 ## What the Workflow tab shows
 
@@ -30,17 +42,18 @@ executed** and **Timeline** — with the same progress summary available in the 
   planned from the beginning and what changed along the way. Its tab shows the event count.
 
 The tab is read-only: the plan is the agent's record of intent and progress. It updates live
-while the task runs and survives reloads and restarts (it is stored on the task). Planning is
-optional: the agent is told to use `workflow_plan` for tasks with several distinct phases (and
-to skip it for quick single-deliverable requests), so the Workflow tab may stay empty on small
-tasks. The empty tab explains this and offers **Ask agent to create plan**, which sends one
-short turn asking the agent to call `workflow_plan`; the diagram appears as soon as the tool
-call lands.
+while the task runs and survives reloads and restarts (it is stored on the task). With the
+Workflow toggle on, the agent is told to create the plan with `workflow_plan` as its first
+action before other tools, and to keep it current with `workflow_update`; with the toggle off
+the Workflow tab shows “Workflow planning is off for this task” and the **Ask agent to create
+plan** button is disabled. When the toggle is on but no plan exists yet, the empty tab offers
+**Ask agent to create plan** (sends one short turn asking the agent to call `workflow_plan`);
+the diagram appears as soon as the tool call lands.
 
 ## How the agent plans and updates
 
-When a task starts, the agent receives two built-in tools (they are not offered to quick
-chats; using them is optional and recommended for multi-step work):
+Only while the task's Workflow toggle is on does the agent receive the workflow planning
+instructions and two built-in tools (quick chats never get them):
 
 | Tool | Purpose |
 | --- | --- |
@@ -55,11 +68,11 @@ chats; using them is optional and recommended for multi-step work):
 - The agent is instructed to close out the plan before its final answer if a plan exists and
   to mention planned vs. added work in its summary.
 - Each subsequent user message carries a compact `<workflow-status>` block with the current
-  plan at its tail (cache-safe — the system prompt is not rebuilt mid-task). The agent's tool
-  reply also returns the updated plan and the next step to work on.
-- Existing tasks whose system prompt was frozen before this feature was added keep their
-  old prompt for their current epoch; create a new task (or use *Reload context*) to get the
-  planning instructions.
+  plan at its tail (cache-safe — the system prompt is not rebuilt mid-task) only while the
+  Workflow toggle is on. The agent's tool reply also returns the updated plan and the next
+  step to work on.
+- Existing tasks whose prompt epoch was built with workflow planning off simply turn the
+  Workflow toggle on (this rebuilds the epoch); no task recreation is needed.
 
 ## Example flow
 
@@ -79,7 +92,7 @@ chats; using them is optional and recommended for multi-step work):
 ## Quick chats
 
 Quick chats have no workspace and no workflow plan; the agent is not offered the workflow
-tools and the Workflow tab is not shown. Regular tasks keep the plan flow below.
+tools (there is no Workflow toggle or tab). Regular tasks keep the plan flow above.
 
 ## Data and legacy files
 

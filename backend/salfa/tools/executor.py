@@ -44,6 +44,8 @@ class ToolContext:
     settings: Settings
     memory: MemoryStore
     skills: SkillStore
+    # Per-task skill selection: None = follow the global catalog; a list = only these names.
+    skills_enabled: list[str] | None = None
     server_url: str = ""
     token: str = ""
     bin_dir: Path | None = None
@@ -57,7 +59,15 @@ class ToolContext:
     processes: Any = None
 
     def skill_disabled(self) -> list[str]:
-        return list(self.settings.skills.disabled)
+        disabled = set(self.settings.skills.disabled)
+        if self.skills_enabled is None:
+            return sorted(disabled)
+        try:
+            all_names = {s.name for s in self.skills.list(disabled=[])}
+        except Exception:  # noqa: BLE001 - catalog read errors must not crash a tool call
+            all_names = set()
+        disabled |= all_names - set(self.skills_enabled)
+        return sorted(disabled)
 
 
 def _err(message: str, **meta: Any) -> dict[str, Any]:
@@ -930,6 +940,8 @@ def skill_view_sync(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         sk = ctx.skills.view(name.strip(), args.get("file") or None, disabled=ctx.skill_disabled())
     except Exception as exc:  # noqa: BLE001 - SkillError
         return _err(str(exc))
+    if not sk.get("enabled", True):
+        return _err(f"skill {name.strip()!r} is not enabled for this conversation")
     header = [f"# Skill: {sk['name']}", f"{sk['description']}"]
     if sk.get("files"):
         header.append("Linked files: " + ", ".join(sk["files"][:30]))

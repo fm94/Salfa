@@ -1,10 +1,15 @@
 # 8. Task workflow plans
 
 Every regular task carries its own execution plan in `tasks.workflow` (JSON). Planning is
-optional: the agent can create a plan with the `workflow_plan` tool when a task has several
-distinct phases, and keeps it current with `workflow_update`; quick single-deliverable tasks
-may run without a plan. There is no global workflow store, no `workflows.json`, no stage palette and
-no `workflow_complete` tool anymore — those were removed in 0.6.0.
+**off by default** and controlled per task by the `workflow_enabled` toggle in the task header
+(stored on `tasks`, default 0; quick chats never have it). While the toggle is **on**, the
+static planning instructions are in the task's system prompt, the two workflow tools are
+offered and the agent creates the plan with `workflow_plan` (first action if no plan exists)
+and keeps it current with `workflow_update`. While it is **off**, none of those are sent
+(prompt text, tool schemas, `<workflow-status>` tails), runtime handlers reject calls, and the
+Workflow tab explains that planning is off; an existing plan stays stored but inactive. There
+is no global workflow store, no `workflows.json`, no stage palette and no `workflow_complete`
+tool anymore — those were removed in 0.6.0.
 
 - Pure plan logic: `backend/salfa/workflow.py` (creation, updates, validation, rendering).
 - Runtime glue: `TaskSession._handle_workflow_plan` / `_handle_workflow_update`,
@@ -69,16 +74,19 @@ flowchart LR
 
 ### Static instructions (system prompt, frozen per epoch)
 
-`Runtime.build_epoch` passes `workflow.PROMPT_INSTRUCTIONS` as `workflow_text` for every
-regular task (quick chats have no workflow instructions and never get the workflow tool
-schemas). `agent/prompt.py` renders it under `# Execution plan (Workflow tab)`.
-The prompt epoch is **not** rebuilt when the plan
-changes — the instructions are static so the cached prefix stays valid.
+`Runtime.build_epoch` passes `workflow.PROMPT_INSTRUCTIONS` as `workflow_text` only when
+`kind == "task"` and `task["workflow_enabled"]` is truthy (quick chats and toggle-off tasks
+get no workflow instructions and never get the workflow tool schemas). `agent/prompt.py`
+renders it under `# Execution plan (Workflow tab)` as the final system-prompt section.
+Toggling `workflow_enabled` through `update_task` / `PATCH /api/tasks/{tid}` rebuilds the
+prompt epoch immediately (presence of the section changes the prefix). The prompt epoch is
+**not** rebuilt when the plan itself changes — the instructions are static so the cached
+prefix stays valid.
 
 ### Tools (`tools/schemas.py`)
 
-`WORKFLOW_TOOLS` (two schemas) is appended to `tools_for_task` for regular tasks, independent
-of the agent's tool filter:
+`WORKFLOW_TOOLS` (two schemas) is appended to `tools_for_task` for regular tasks **only when
+`workflow_enabled=True`** (default False), independent of the agent's tool filter:
 
 | Tool | Arguments |
 | --- | --- |
@@ -86,7 +94,10 @@ of the agent's tool filter:
 | `workflow_update` | `step_id?`, `status?`, `note?`, `add_steps?` (`[{title, description?}]`), `insert_after?` |
 
 Both names are in `SAFE_TOOLS` (no approval) and `BUILTIN_TOOL_NAMES`; they are also returned
-by `GET /api/meta` and `GET /api/tools`. `tool_schema(name)` resolves them.
+by `GET /api/meta` and `GET /api/tools` and always appear in `tool_catalog` (the per-task
+request omits them while `workflow_enabled` is off). `tool_schema(name)` resolves them. The
+runtime handlers (`_handle_workflow_plan` / `_handle_workflow_update`) and the `<workflow-status>`
+tail-block builder reject workflow use when the task is not a workflow-enabled regular task.
 
 ### Handlers (`runtime.py`)
 

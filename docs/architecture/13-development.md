@@ -35,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 310 tests, ~30 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 326 tests, ~35 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -86,7 +86,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 60 specs, ~2.5 min (serial, 1 worker)
+npx playwright test                  # 64 specs, ~2.8 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -236,8 +236,20 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   tree clicks and tab activation switch back to the tree. The active file's root lives in
   `detail.fileRoot` (use `activeRoot` for `api.file` / `writeFile`), while the local `root`
   state is what the tree shows.
-- **Quick chat tab bar**: quick chats have no tab bar while debug capture is off — e2e
-  assertions rely on that (`tv__tabs` count 0); while capture is on they show Chat + Debug.
+- **Clarify the task header controls (skills, workflow toggle)** — `skills-pill` /
+  `skills-menu` (`skill-option` rows) edits the per-chat `skills_enabled` selection and
+  `workflow-toggle` / `workflow-toggle-state` edits `workflow_enabled` (off by default) via
+  `PATCH /api/tasks/{tid}`; both rebuild the epoch server-side. Quick chats show only the
+  Skills dropdown.
+- **Clarify the shell layout (full-height sidebar, status bar)** — `.sidebar` spans both
+  grid rows; the status bar begins at the sidebar's right edge and its first child is
+  `ServerSwitcher` (`server-switcher-statusbar`); the version (`app-version`) is the last
+  status-bar item. e2e asserts the side-by-side geometry and the first-child order.
+- **Never hide tool token costs in the prompt** — the system prompt only names tools in
+  prose; tool schema JSON lives exclusively in the request `tools` array (see
+  [05](05-tools.md)); debug captures confirm `body.system` contains no schema definitions.
+- **Review folder menu is task-scoped** — `ReviewTab` builds `[primary, ...extra_dirs]` and
+  never calls `api.recentDirs()`; do not reintroduce a recent-locations dropdown there.
 - **Auto-title with reasoning gateways**: a 40-token budget is spent on hidden reasoning
   (CommandCode + DeepSeek ignores `thinking: disabled`), leaving `text` empty → always give
   the title call room (512 tokens) and retry with 1 536 when `finish_reason == "length"` and
@@ -269,10 +281,14 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   edited_paths)` now also accepts interpreter invocations that mention an edited file/module
   stem (`python3 script.py`, inline heredocs, `node -e …`) and recognises `py_compile` /
   `node --check`; tests in `test_agent_loop_v2.py` cover both accepted and rejected commands.
-- **Workflow tab empty on a real task**: planning is optional (the prompt recommends
-  `workflow_plan` for multi-step work and suggests skipping it for quick requests); the
-  execution-plan section remains the final system-prompt section, and the empty Workflow tab
-  offers **Ask agent to create plan** (`wf-ask-plan`) to backfill a plan in one short turn.
+- **Workflow tab empty on a real task**: workflow planning is **off by default** — the task
+  header's `workflow-toggle` controls whether the static execution-plan prompt section and
+  `workflow_plan`/`workflow_update` schemas enter the epoch (toggling rebuilds it). When on
+  and no plan exists, the agent is instructed to call `workflow_plan` first; the empty
+  Workflow tab offers **Ask agent to create plan** (`wf-ask-plan`) only while the toggle is
+  on. Quick chats have no toggle or tab. Skills per chat follow the same pattern: the
+  `skills-pill` dropdown patches `skills_enabled` (epoch rebuild), empty selection removes
+  the `# Skill index` section and blocks `skill_view` via `ToolContext.skills_enabled`.
 - **Workflow sub-tabs in e2e**: content is conditionally mounted, so `wf-breakdown-panel` and
   `wf-timeline-panel` assert `toHaveCount(0)` on the default plan tab, then click
   `wf-tab-compare` / `wf-tab-timeline`; returning to the workflow task tab remounts

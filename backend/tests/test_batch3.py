@@ -130,8 +130,6 @@ async def test_debug_capture_records_request_and_response(home: Path, repo: Path
     assert body["tools"] == [
         *[t for t in BUILTIN_TOOL_NAMES if t not in ("workflow_plan", "workflow_update")],
         "subagent",
-        "workflow_plan",
-        "workflow_update",
     ]
     assert body["messages"] == [{"role": "user", "content": "hello debug world"}]
     res = full["response"]

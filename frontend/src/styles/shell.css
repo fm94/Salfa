@@ -34,12 +34,14 @@
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) var(--statusbar-h);
+  grid-template-areas:
+    "sidebar main"
+    "sidebar status";
   height: 100%;
   background: var(--bg);
 }
 .app__main {
-  grid-column: 2;
-  grid-row: 1;
+  grid-area: main;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -51,13 +53,13 @@
 /* ------------------------------------------------------------------ sidebar */
 
 .sidebar {
-  grid-column: 1;
-  grid-row: 1;
+  grid-area: sidebar;
   background: var(--chrome);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  height: 100%;
   z-index: 3;
 }
 .brand {
@@ -207,8 +209,7 @@
 /* --------------------------------------------------------------- statusbar */
 
 .statusbar {
-  grid-column: 1 / -1;
-  grid-row: 2;
+  grid-area: status;
   height: var(--statusbar-h);
   display: flex; align-items: center; gap: 2px;
   padding: 0 10px; background: var(--chrome);
@@ -217,6 +218,15 @@
   white-space: nowrap; overflow: hidden;
   z-index: 4;
 }
+.sb-servers { display: inline-flex; align-items: center; flex: none; min-width: 0; }
+.statusbar .conn {
+  width: auto; max-width: 230px; height: 22px; padding: 2px 7px; border-top: 0; border-radius: 5px;
+  gap: 6px; color: var(--text-2); font-size: 11.5px;
+}
+.statusbar .conn--btn:hover { background: var(--panel-2); color: var(--text); }
+.statusbar .conn__text { max-width: 155px; }
+.statusbar .conn__chev { margin-left: 0; }
+.sb-version { font-variant-numeric: tabular-nums; padding-right: 2px; }
 .sb-item { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 5px; min-width: 0; }
 .sb-item svg { color: var(--text-3); flex: none; }
 .sb-item b { font-weight: 600; color: var(--text); }

@@ -168,6 +168,9 @@ def test_index_respects_agent_and_disabled(tmp_path: Path):
     assert len(idx[0]["description"]) <= 51
     all_idx = store.index(agent=Agent(id="b", name="B", skills="all"), disabled=[], max_items=3)
     assert len(all_idx) == 3
+    only_idx = store.index(agent=Agent(id="b", name="B", skills="all"), disabled=[], only=["debugging", "refactoring"])
+    assert [i["name"] for i in only_idx] == ["debugging", "refactoring"]
+    assert store.index(agent=Agent(id="b", name="B", skills="all"), disabled=[], only=[]) == []
 
 
 def test_frontmatter_roundtrip():

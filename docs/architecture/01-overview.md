@@ -4,12 +4,12 @@
 
 | Goal | How the architecture serves it |
 | --- | --- |
-| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; the operating rules are kept compact (OpenCode-style, ~10.3 KB default prompt); conversation messages are append-only; anything volatile (memory, skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`, `<attachments>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (13 core builtins including `vision_analyze`, web tools while enabled, optional `workflow_plan` / `workflow_update`; quick chats use only the two web tools); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
+| **Token-efficient / high prompt-cache hit rate** | The system prompt and the tool schema list are frozen per *prompt epoch* and never edited mid-conversation; the operating rules are kept compact (OpenCode-style, ~9.8 KB default task prompt; no tool schema definitions inside it); conversation messages are append-only; anything volatile (memory, selected skills, standards, workflow plan, workspace) is stamped at epoch start; per-message extras (`<referenced-context>`, `<workflow-status>`, `<attachments>`) are appended to the *new* user message, never inserted into the history; the tool schema set is small and fixed (13 core builtins including `vision_analyze`, web tools while enabled, optional `subagent`, optional `workflow_plan` / `workflow_update` only while the task's Workflow toggle is on; quick chats use only the two web tools plus `skill_view` when skills are selected); MCP/custom tools go through the `salfa` CLI instead of being schemas. |
 | **Own agent loop, no framework** | `runtime.py` implements the loop directly on top of provider clients (`providers/*`). This gives control over the exact wire bytes (prefix stability), reasoning passthrough (`reasoning_content` echo), approvals, steering, streaming, usage/cache accounting and error retries — things third-party loops abstract away or fight against. |
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; independent tool calls in one model step (read-only, `vision_analyze`, `subagent`, approval-free `shell`) run concurrently via `asyncio.gather`, with rows persisted in call order; long commands run as tracked background jobs (`shell(background: true)` or foreground-timeout adoption) and deliver `<background-result>` completion notices; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 324 backend tests + 62 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 326 backend tests + 64 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -26,7 +26,7 @@
 | Editor | **CodeMirror 6** (`@codemirror/*`, `@codemirror/search`) | `components/CodeView.tsx`. |
 | Markdown | **react-markdown** + `remark-gfm` + `rehype-highlight` | Streaming-aware in `tabs/chat/Markdown.tsx`. |
 | Icons | **lucide-react** | |
-| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (310), `e2e/` (60). |
+| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (326), `e2e/` (64). |
 
 No ORM, no state framework on the server, no build step for the backend.
 
@@ -74,7 +74,7 @@ backend/salfa/
 ├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
 ├── server/                    app.py (FastAPI app, WS, terminal WS, SPA), api.py (all REST handlers), terminal.py (POSIX PTY / Windows ConPTY shell sessions for the task terminal)
 ├── builtin_skills/            6 read-only SKILL.md packages
-└── tests → backend/tests/     310 pytest tests
+└── tests → backend/tests/     326 pytest tests
 frontend/src/
 ├── main.tsx, App.tsx          entry; app shell, mobile bar (← back on phones → home list), routing between home / task view / pages
 ├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts, attachments.ts (authenticated blob URL cache/download)
@@ -82,7 +82,7 @@ frontend/src/
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
 ├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/{ProvidersSettings, StatsSection, UpdateSection}
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (60 specs)
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (64 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1, build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
 packaging/                     PyInstaller entry.py + salfa.spec for standalone binaries
 desktop/                       Electron shell (main.js) + electron-builder config + build/ icons (bundles the standalone binary)
@@ -166,7 +166,7 @@ sequenceDiagram
 1. GUI composer → POST /api/tasks/{id}/messages {text}
 2. api.py → Runtime.send_message(task_id, text, mode?)
      • macro-expands @refs: appends <referenced-context> to the text (meta.refs)
-     • appends <workflow-status> tail when the task has a plan (text stored expanded)
+     • appends <workflow-status> tail when workflow planning is enabled and the task has a plan (text stored expanded)
      • if the task is running and mode=steer  → store inactive message (meta steer/pending) → WS
      • if the task is running and mode=queue  → store inactive message (meta queued) → WS
      • otherwise (idle) → store active user message → status running → WS task.updated

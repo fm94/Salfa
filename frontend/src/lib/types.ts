@@ -470,6 +470,8 @@ export interface Task {
   title_source: string;
   kind?: 'task' | 'quick';
   subagents_enabled?: boolean | number;
+  workflow_enabled?: boolean | number;
+  skills_enabled?: string[] | null;
   agent_id: string;
   workdir: string;
   extra_dirs?: WorkspaceRoot[] | null;

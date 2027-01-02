@@ -393,8 +393,8 @@ def plan_result_text(plan: dict[str, Any], prefix: str = "") -> str:
     return "\n".join(lines)
 
 
-# Static instructions stamped into the task's system prompt epoch (never rebuilt mid-task).
-PROMPT_INSTRUCTIONS = """Optional live execution plan for the Workflow tab:
-- `workflow_plan`: only for multi-phase or long tasks; skip it for quick requests and start working directly — it is never required first and never a substitute for doing the work.
-- Keep an existing plan current with `workflow_update` at milestones: active step `in_progress`, finished step `done` with a short `note`, `skipped`/`blocked` with a reason, and `add_steps` for discovered work (optionally `insert_after`); batch updates.
+# Static instructions stamped into the task's system prompt epoch when workflow planning is enabled.
+PROMPT_INSTRUCTIONS = """Execution plan for the Workflow tab (workflow planning is enabled for this task):
+- If no plan exists yet, your first action before other tools is `workflow_plan` with a short goal and 2-8 concrete, ordered, verifiable steps for the request; if a plan already exists, continue it.
+- Keep the plan current with `workflow_update` at milestones: active step `in_progress`, finished step `done` with a short `note`, `skipped`/`blocked` with a reason, and `add_steps` for discovered work (optionally `insert_after`); batch updates.
 - Before your final answer leave no completed step in progress and briefly mention what was planned vs added."""

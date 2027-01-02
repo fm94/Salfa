@@ -212,13 +212,98 @@ def test_workflow_tools_are_offered_to_regular_tasks_only(home: Path, repo: Path
     task = rt.create_task(workdir=str(repo), title="wf")
     agent = rt.agent_for(task)
     names = [t["function"]["name"] for t in tools_for_task(agent, kind="task")]
-    assert "workflow_plan" in names and "workflow_update" in names
-    assert "workflow_complete" not in names
-    assert "workflow_plan" in task["system_prompt"] and "workflow_update" in task["system_prompt"]
+    assert "workflow_plan" not in names and "workflow_update" not in names
+    assert task["workflow_enabled"] == 0
+    assert "workflow_plan" not in task["system_prompt"] and "Execution plan (Workflow tab)" not in task["system_prompt"]
+    on_task = rt.create_task(workdir=str(repo), title="wf on", workflow_enabled=True)
+    on_names = [t["function"]["name"] for t in tools_for_task(agent, kind="task", workflow_enabled=True)]
+    assert "workflow_plan" in on_names and "workflow_update" in on_names
+    assert "workflow_complete" not in on_names
+    assert "workflow_plan" in on_task["system_prompt"] and "workflow_update" in on_task["system_prompt"]
     quick = rt.create_task(kind="quick", workdir="")
     qnames = [t["function"]["name"] for t in tools_for_task(agent, kind="quick")]
     assert qnames == ["web_search", "web_extract"]
     assert "workflow_plan" not in (quick["system_prompt"] or "")
+    assert quick["workflow_enabled"] == 0
+
+
+# ---------------------------------------------------------------------------
+# per-chat skill selection
+# ---------------------------------------------------------------------------
+
+async def test_per_chat_skill_selection_tasks_and_quick_chats(home: Path, repo: Path):
+    from salfa.agent.context import task_tools
+    from salfa.tools.executor import execute_builtin
+
+    rt = mock_runtime(home)
+    async with make_client(rt) as c:
+        # tasks default to the global enabled catalog (None = untouched default)
+        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "title": "skills"})
+        assert r.status_code == 200, r.text
+        task = r.json()["task"]
+        tid = task["id"]
+        assert task["skills_enabled"] is None
+        stored = rt.db.get_task(tid)
+        assert "# Skill index" in stored["system_prompt"] and "- debugging" in stored["system_prompt"]
+
+        # narrow to one skill → epoch rebuild, only that index entry, skill_view refuses others
+        epoch0 = stored["prompt_epoch"]
+        r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"skills_enabled": ["debugging"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["task"]["skills_enabled"] == ["debugging"]
+        stored = rt.db.get_task(tid)
+        assert stored["prompt_epoch"] == epoch0 + 1
+        assert "# Skill index" in stored["system_prompt"] and "- debugging" in stored["system_prompt"]
+        assert "- refactoring" not in stored["system_prompt"]
+        ctx = rt.tool_context(stored)
+        ok = await execute_builtin(ctx, "skill_view", {"name": "debugging"})
+        assert ok["ok"] and "Reproduce" in ok["content"]
+        blocked = await execute_builtin(ctx, "skill_view", {"name": "refactoring"})
+        assert not blocked["ok"]
+
+        # empty selection removes the section/rules line completely
+        r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"skills_enabled": []})
+        assert r.status_code == 200 and r.json()["task"]["skills_enabled"] == []
+        stored = rt.db.get_task(tid)
+        assert "# Skill index" not in stored["system_prompt"]
+        assert "The skill index is below" not in stored["system_prompt"]
+        agent = rt.agent_for(stored)
+        blocked = await execute_builtin(rt.tool_context(stored), "skill_view", {"name": "debugging"})
+        assert not blocked["ok"]
+
+        # quick chats default to NO skills; enabling one injects the index + skill_view only
+        r = await c.post("/api/tasks", headers=H, json={"kind": "quick"})
+        quick = r.json()["task"]
+        qid = quick["id"]
+        assert quick["skills_enabled"] is None
+        stored_q = rt.db.get_task(qid)
+        assert "# Skill index" not in stored_q["system_prompt"]
+        assert [t["function"]["name"] for t in task_tools(stored_q, agent, rt.settings)] == ["web_search", "web_extract"]
+
+        r = await c.patch(f"/api/tasks/{qid}", headers=H, json={"skills_enabled": ["debugging"]})
+        assert r.status_code == 200, r.text
+        stored_q = rt.db.get_task(qid)
+        assert "# Skill index" in stored_q["system_prompt"] and "- debugging" in stored_q["system_prompt"]
+        assert "- refactoring" not in stored_q["system_prompt"]
+        qnames = [t["function"]["name"] for t in task_tools(stored_q, agent, rt.settings)]
+        assert "web_search" in qnames and "skill_view" in qnames
+        ctxq = rt.tool_context(stored_q)
+        ok = await execute_builtin(ctxq, "skill_view", {"name": "debugging"})
+        assert ok["ok"]
+        blocked = await execute_builtin(ctxq, "skill_view", {"name": "refactoring"})
+        assert not blocked["ok"]
+
+        r = await c.patch(f"/api/tasks/{qid}", headers=H, json={"skills_enabled": []})
+        assert r.status_code == 200
+        stored_q = rt.db.get_task(qid)
+        assert "# Skill index" not in stored_q["system_prompt"]
+        assert "skill_view" not in [t["function"]["name"] for t in task_tools(stored_q, agent, rt.settings)]
+
+        # validation
+        r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"skills_enabled": "debugging"})
+        assert r.status_code == 400
+        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "skills_enabled": [123]})
+        assert r.status_code == 400
 
 
 # ---------------------------------------------------------------------------
@@ -275,11 +360,12 @@ async def test_workflow_and_quick_task_endpoints(home: Path, repo: Path, tmp_pat
         r = await c.patch(f"/api/tasks/{quick['id']}", headers=H, json={"extra_dirs": [str(other)]})
         assert r.status_code == 400
 
-        # task with extra dirs gets the workflow planning instructions stamped in its epoch
-        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "extra_dirs": [str(other)]})
+        # task with extra dirs gets the workflow planning instructions stamped when enabled
+        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "extra_dirs": [str(other)], "workflow_enabled": True})
         assert r.status_code == 200, r.text
         task = r.json()["task"]
         assert len(task["extra_dirs"]) == 1
+        assert task["workflow_enabled"] == 1
         stored_task = rt.db.get_task(task["id"])
         assert "workflow_plan" in stored_task["system_prompt"]
         assert "Additional workspace folders" in stored_task["system_prompt"]

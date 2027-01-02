@@ -98,18 +98,26 @@ def to_wire_internal(
 
 
 def task_tools(task: dict[str, Any], agent: Agent, settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Tool schemas for this conversation: web-only for quick chats, agent tools + workflow
-    tools for regular tasks.
+    """Tool schemas for this conversation: web-only (+ opt-in skills) for quick chats;
+    agent tools, optional subagent tool and workflow tools only for regular tasks with
+    workflow planning enabled.
 
     The web tools are offered only while ``settings.web.enabled`` is true (default on); without
     settings they are included (tests and callers that don't have the settings object).
     """
     web_enabled = bool(settings.web.enabled) if settings is not None else True
+    kind = str(task.get("kind") or "task")
+    quick_skills = False
+    if kind == "quick":
+        skills_on = bool(settings.skills.enabled and settings.context.skills) if settings is not None else True
+        quick_skills = skills_on and isinstance(task.get("skills_enabled"), list) and bool(task.get("skills_enabled"))
     return tools_for_task(
         agent,
-        kind=str(task.get("kind") or "task"),
+        kind=kind,
         web_enabled=web_enabled,
         subagents_enabled=subagents_enabled_for(task, agent, settings),
+        workflow_enabled=kind == "task" and bool(task.get("workflow_enabled")),
+        skills_enabled=quick_skills,
     )
 
 

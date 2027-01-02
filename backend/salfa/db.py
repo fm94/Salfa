@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   title_source TEXT NOT NULL DEFAULT 'auto',
   kind TEXT NOT NULL DEFAULT 'task',
   subagents_enabled INTEGER NOT NULL DEFAULT 1,
+  workflow_enabled INTEGER NOT NULL DEFAULT 0,
+  skills_enabled TEXT,
   agent_id TEXT NOT NULL DEFAULT 'default',
   workdir TEXT NOT NULL,
   extra_dirs TEXT,
@@ -195,14 +197,14 @@ CREATE TABLE IF NOT EXISTS debug_log (
 CREATE INDEX IF NOT EXISTS idx_debug_log_task ON debug_log(task_id, created_at);
 """
 
-_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow", "prs", "notes")
+_TASK_JSON_FIELDS = ("baseline", "last_usage", "extra_dirs", "workflow", "prs", "notes", "skills_enabled")
 _MESSAGE_JSON_FIELDS = ("tool_calls", "meta", "usage")
 # Everything the UI needs to list/render tasks, minus the large server-only columns
 # (system_prompt, tools_hash, baseline): listing N tasks no longer deserialises/transfers
 # frozen system prompts. Full rows stay available through get_task() for the runtime.
 _TASK_LIST_COLUMNS = (
-    "id, title, title_source, kind, agent_id, workdir, extra_dirs, lifecycle, prs, workflow, "
-    "provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, "
+    "id, title, title_source, kind, subagents_enabled, workflow_enabled, skills_enabled, agent_id, workdir, extra_dirs, "
+    "lifecycle, prs, workflow, provider_id, model, reasoning_effort, approval_mode, send_mode, status, error, prompt_epoch, "
     "tokens_in, tokens_cached, tokens_out, cost_usd, context_tokens, context_window, last_usage, "
     "learned, created_at, updated_at"
 )
@@ -236,6 +238,8 @@ class Database:
                 "learned": "ALTER TABLE tasks ADD COLUMN learned INTEGER NOT NULL DEFAULT 0",
                 "kind": "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'",
                 "subagents_enabled": "ALTER TABLE tasks ADD COLUMN subagents_enabled INTEGER NOT NULL DEFAULT 1",
+                "workflow_enabled": "ALTER TABLE tasks ADD COLUMN workflow_enabled INTEGER NOT NULL DEFAULT 0",
+                "skills_enabled": "ALTER TABLE tasks ADD COLUMN skills_enabled TEXT",
                 "extra_dirs": "ALTER TABLE tasks ADD COLUMN extra_dirs TEXT",
                 "lifecycle": "ALTER TABLE tasks ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'active'",
                 "prs": "ALTER TABLE tasks ADD COLUMN prs TEXT",
@@ -277,6 +281,8 @@ class Database:
             "title_source": fields.pop("title_source", "auto"),
             "kind": fields.pop("kind", "task"),
             "subagents_enabled": 1 if fields.pop("subagents_enabled", True) else 0,
+            "workflow_enabled": 1 if fields.pop("workflow_enabled", False) else 0,
+            "skills_enabled": dumps(fields.pop("skills_enabled", None)),
             "agent_id": fields.pop("agent_id", "default"),
             "workdir": fields.pop("workdir", ""),
             "extra_dirs": dumps(fields.pop("extra_dirs", None) or []),

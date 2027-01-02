@@ -103,15 +103,19 @@ SUBAGENT_DELEGATION_RULE = (
 )
 
 
-def build_quick_prompt(settings: Settings) -> str:
-    """Quick chats: just this system prompt — no workspace, memory, skills or file tools.
+def build_quick_prompt(settings: Settings, skill_index: list[dict[str, str]] | None = None) -> str:
+    """Quick chats: just this system prompt — no workspace, memory or file tools.
 
     While Web access is enabled the quick chat gets ``web_search`` / ``web_extract`` schemas;
     if the (editable) quick prompt does not mention them yet, a short note is appended.
+    Skills are opt-in per quick chat: when selected, only their index enters the prompt and
+    ``skill_view`` loads a body on demand.
     """
     base = (settings.context.quick_chat_prompt or "").strip()
     if settings.web.enabled and "web_search" not in base:
         base = (base + "\n\n" + QUICK_WEB_NOTE) if base else QUICK_WEB_NOTE
+    if skill_index:
+        base += "\n\n# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index)
     return base + "\n"
 
 
@@ -135,7 +139,7 @@ def build_system_prompt(
 ) -> str:
     """Deterministic system prompt for one prompt epoch."""
     if kind == "quick":
-        return build_quick_prompt(settings)
+        return build_quick_prompt(settings, skill_index)
     if kind == "subagent":
         return _build_subagent_prompt(
             agent=agent,
@@ -190,7 +194,7 @@ def build_system_prompt(
             "`salfa tool call <name> '<json args>'` — run it and print the result",
         ]
         skill_bits = []
-        if settings.skills.enabled and ctx.skills:
+        if settings.skills.enabled and ctx.skills and skill_index:
             skill_bits.append("`salfa skill list` / `salfa skill view <name>` / `salfa skill create --name <n> --description <d> --body-file -` / `salfa skill patch <name> --old-file - --new-file -`")
         work_rule = (
             "Work in the working directory below. Paths in file tools are relative to it. Other workspace folders, when present, "
@@ -308,7 +312,7 @@ def build_system_prompt(
     if ctx.memory and settings.memory.enabled:
         sections.append("# Memory snapshot (frozen at epoch start)\n" + format_memory(memory_snapshot))
 
-    if ctx.skills and settings.skills.enabled:
+    if ctx.skills and settings.skills.enabled and skill_index:
         sections.append("# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index))
 
     if ctx.custom_instructions.strip():
@@ -451,7 +455,7 @@ def _build_subagent_prompt(
                 "`salfa tool call <name> '<json args>'`."
             ),
         ]
-        if settings.skills.enabled and ctx.skills:
+        if settings.skills.enabled and ctx.skills and skill_index:
             rules.append(
                 "Skills are reusable procedures. The skill index is below: before starting a task a skill covers, load it with `skill_view(name)` and follow it."
             )
@@ -473,7 +477,7 @@ def _build_subagent_prompt(
         sections.append("## Project standards (AGENTS.md and friends)\n" + (standards_text.strip() or "(none found for this project)"))
     if ctx.memory and settings.memory.enabled:
         sections.append("# Memory snapshot (frozen at start)\n" + format_memory(memory_snapshot))
-    if ctx.skills and settings.skills.enabled:
+    if ctx.skills and settings.skills.enabled and skill_index:
         sections.append("# Skill index\nCall `skill_view(name)` to load a skill's full instructions before using it.\n" + format_skills(skill_index))
     if ctx.custom_instructions.strip():
         sections.append("# Custom instructions\n" + ctx.custom_instructions.strip())
@@ -514,6 +518,7 @@ def build_subagent_system_prompt(
     workspace: list[dict[str, Any]] | None = None,
     git_branch: str = "",
     git_root: str = "",
+    skills_enabled: list[str] | None = None,
 ) -> str:
     """Assemble the fresh system prompt for a delegated subagent conversation."""
     standards_text = load_standards(workdir, settings)
@@ -524,6 +529,7 @@ def build_subagent_system_prompt(
             disabled=settings.skills.disabled,
             max_items=settings.skills.max_index_items,
             desc_limit=settings.skills.index_desc_limit,
+            only=skills_enabled,
         )
     return build_system_prompt(
         agent=agent,
@@ -543,9 +549,13 @@ def build_subagent_system_prompt(
 
 
 def tools_spec_for(
-    agent: Agent, *, kind: str = "task", web_enabled: bool = True, subagents_enabled: bool = False
+    agent: Agent, *, kind: str = "task", web_enabled: bool = True, subagents_enabled: bool = False,
+    workflow_enabled: bool = False, skills_enabled: bool = False,
 ) -> tuple[list[dict[str, Any]], str]:
-    tools = tools_for_task(agent, kind=kind, web_enabled=web_enabled, subagents_enabled=subagents_enabled)
+    tools = tools_for_task(
+        agent, kind=kind, web_enabled=web_enabled, subagents_enabled=subagents_enabled,
+        workflow_enabled=workflow_enabled, skills_enabled=skills_enabled,
+    )
     return tools, sha256_short(str([t["function"]["name"] for t in tools]), 12)
 
 
@@ -565,13 +575,31 @@ def build_epoch_payload(
     workflow_text: str = "",
     kind: str = "task",
     subagents_enabled: bool = False,
+    workflow_enabled: bool = False,
+    skills_enabled: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Everything needed to stamp a new prompt epoch (system prompt + tools hash)."""
+    """Everything needed to stamp a new prompt epoch (system prompt + tools hash).
+
+    ``skills_enabled`` is the per-conversation skill selection: ``None`` follows the global
+    enabled catalog for regular tasks (quick chats default to no skills), a list restricts
+    the injected skill index to those names.
+    """
     quick = kind == "quick"
     standards_text = "" if quick else load_standards(workdir, settings)
     skill_index: list[dict[str, str]] = []
-    if not quick and settings.skills.enabled and settings.context.skills:
-        skill_index = skills.index(agent=agent, disabled=settings.skills.disabled, max_items=settings.skills.max_index_items, desc_limit=settings.skills.index_desc_limit)
+    if settings.skills.enabled and settings.context.skills:
+        if quick:
+            selected = skills_enabled if isinstance(skills_enabled, list) else []
+            if selected:
+                skill_index = skills.index(
+                    agent=agent, disabled=settings.skills.disabled, max_items=settings.skills.max_index_items,
+                    desc_limit=settings.skills.index_desc_limit, only=selected,
+                )
+        else:
+            skill_index = skills.index(
+                agent=agent, disabled=settings.skills.disabled, max_items=settings.skills.max_index_items,
+                desc_limit=settings.skills.index_desc_limit, only=skills_enabled,
+            )
     prompt = build_system_prompt(
         agent=agent,
         settings=settings,
@@ -589,6 +617,7 @@ def build_epoch_payload(
         subagents_enabled=subagents_enabled,
     )
     tools, tools_hash = tools_spec_for(
-        agent, kind=kind, web_enabled=settings.web.enabled, subagents_enabled=subagents_enabled
+        agent, kind=kind, web_enabled=settings.web.enabled, subagents_enabled=subagents_enabled,
+        workflow_enabled=(workflow_enabled and not quick), skills_enabled=(bool(skill_index) if quick else False),
     )
     return {"system_prompt": prompt, "tools_hash": tools_hash, "tool_count": len(tools)}

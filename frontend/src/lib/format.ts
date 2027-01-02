@@ -27,6 +27,21 @@ export function fmtCost(n: number | null | undefined): string {
   return '$' + v.toFixed(2);
 }
 
+export function fmtDuration(ms: number | null | undefined): string {
+  const v = Number(ms || 0);
+  if (!Number.isFinite(v) || v <= 0) return '';
+  if (v < 1000) return `${Math.max(1, Math.round(v))}ms`;
+  const secs = v / 1000;
+  if (secs < 10) return `${secs.toFixed(1)}s`;
+  if (secs < 60) return `${Math.round(secs)}s`;
+  const total = Math.round(secs);
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  if (mins < 60) return `${mins}m ${String(rem).padStart(2, '0')}s`;
+  const hours = Math.floor(mins / 60);
+  return `${hours}h ${String(mins % 60).padStart(2, '0')}m`;
+}
+
 export function fmtPercent(n: number | null | undefined, digits = 0): string {
   return (Number(n || 0) * 100).toFixed(digits) + '%';
 }

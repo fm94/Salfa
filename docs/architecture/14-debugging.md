@@ -168,9 +168,10 @@ is; the GUI fetches the full capture on selection. `GET /api/tasks/{tid}` is unc
   **Request** (`entry.request`), **Response** (`entry.response` without `raw_events`) and
   **Stream events** (`entry.response.raw_events`, numbered `── event N ──`). JSON is displayed
   with `JSON.stringify(…, null, 2)` in a wrapping monospace `<pre>` (long system prompts wrap
-  instead of scrolling sideways); *Copy view* puts the shown text on the clipboard; *Clear*
-  deletes the task's captures. When capture is off a banner explains that existing captures
-  stay visible.
+  instead of scrolling sideways) and syntax-highlighted by a tiny JSON tokenizer (`dbg-tok-*
+  key|string|number|bool|null|punct` spans; event headers stay plain). *Copy view* puts the
+  shown text on the clipboard; *Clear* deletes the task's captures. When capture is off a
+  banner explains that existing captures stay visible.
 - `pages/SettingsPage.tsx`: `DebugSection` card (`debug-enabled` switch, `debug-max-entries`,
   `debug-max-chars` in KB) saved through the normal settings patch.
 

@@ -28,7 +28,9 @@ flowchart LR
 `shell`, `process_manage`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `vision_analyze`, `ask_user`,
 `memory`, `skill_view`, `web_search`, `web_extract` — the web pair is filtered out whenever
 `settings.web.enabled` is false (`WEB_TOOL_NAMES`) — plus `WORKFLOW_TOOLS` (`workflow_plan`,
-`workflow_update`), appended last for every regular task.
+`workflow_update`), appended last only while the task's `workflow_enabled` toggle is on (quick
+chats never get them). Quick chats normally get only the web pair; `skill_view` joins them
+only when the chat has selected skills (non-empty `skills_enabled`).
 
 `vision_analyze` looks at a local image inside the workspace (PNG/JPEG/GIF/WebP/PPM; PPM is
 converted to PNG with a stdlib-only encoder in `tools/vision.py`) by calling the auxiliary
@@ -42,9 +44,11 @@ first-class read-only tools (OpenCode's read/grep/glob trio): they replace dozen
 (`.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, …), cap previews at 2 000
 chars per line and are auto-approved in *auto* mode because they sit in `READ_ONLY_TOOLS`.
 
-**Why the file tools stay (token budget).** The core schemas serialise to ~10.5 KB of JSON;
-with the two workflow tools the full set is ~13.3 KB (≈ 3.4k tokens) — identical bytes on
-every request, so it is a cache hit;
+**Why the file tools stay (token budget).** The 13 core schemas serialise to ~10.9 KB of JSON;
+with `subagent` ~12.4 KB, with the two workflow tools ~13.3 KB at most (≈ 3.4k tokens) —
+identical bytes on every request, so it is a cache hit; a default task (subagent on, workflow
+off) sends ~12.4 KB (~3.1k tokens) of tool schemas and **zero** tool-definition text inside
+the system prompt (the prompt only names tools in its rules and CLI bridge hint).
 `read_file` + `write_file` + `edit_file` + `grep` + `glob` are ~5.7 KB. Dropping the file tools
 in favour of shell would save only a cached prefix slice while costing more in practice: every
 `cat`/`sed`/`python` edit adds an extra model round trip (extra latency + a fresh uncached
@@ -64,13 +68,17 @@ transcript stays deterministic. Writes/edits, `memory`, `ask_user`, workflow too
 barriers; `shell` batches in *ask*/*auto* mode fall back to sequential approval handling.
 
 ```python
-def tools_for_task(agent, *, kind="task", web_enabled=True, subagents_enabled=False):
+def tools_for_task(agent, *, kind="task", web_enabled=True, subagents_enabled=False,
+                   workflow_enabled=False, skills_enabled=False):
     if kind == "quick":
-        return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
+        only = set(WEB_TOOL_NAMES) | ({"skill_view"} if skills_enabled else set())
+        return tools_for_agent(agent, web_enabled=web_enabled, only=only)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
     if subagents_enabled and agent.allows_tool("subagent"):
-        tools += SUBAGENT_TOOLS
-    return tools + WORKFLOW_TOOLS
+        tools = [*tools, *SUBAGENT_TOOLS]
+    if workflow_enabled:
+        tools = [*tools, *WORKFLOW_TOOLS]
+    return tools
 
 def tools_for_agent(agent, *, web_enabled=True, only=None):
     out = []
@@ -82,13 +90,22 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
     return out
 ```
 
-- **Quick chats** pass `only=WEB_TOOL_NAMES`, so they get `web_search` + `web_extract` (while
-  `web.enabled` and the agent allows them) and nothing else — no shell, files, memory, skills
-  or workflow tools. The runtime rejects a model call to any other tool
+- **Quick chats** pass `only=WEB_TOOL_NAMES` (plus `skill_view` only when the chat has a
+  non-empty selected skill index), so they get `web_search` + `web_extract` (while
+  `web.enabled` and the agent allows them) and nothing else by default — no shell, files,
+  memory, skills or workflow tools. The runtime rejects a model call to any other tool
   (`_handle_tool_call` / `_handle_parallel_reads`), so a stale epoch cannot use one.
-- **Tasks** get the agent-filtered builtins + `WORKFLOW_TOOLS`. `workspace(task)` returns `[]`
+- **Tasks** get the agent-filtered builtins + `SUBAGENT_TOOLS` while subagents are enabled +
+  `WORKFLOW_TOOLS` only while `task.workflow_enabled` is on. `workspace(task)` returns `[]`
   for quick chats, which makes task branches, PR links, `extra_dirs` updates and
   `@references` inapplicable.
+- **Skill selection**: `TaskContext`/`ToolContext.skills_enabled` carries the per-chat
+  selection (`_skills_selection(task)`; quick chats with `None` become `[]`). `skill_view`
+  refuses any name outside that selection and the prompt only lists selected skills; regular
+  tasks still expose `skill_view` as a schema (agent filter permitting) so an explicit
+  selection can load bodies, while quick chats only get the schema when their selection is
+  non-empty. Empty selection removes the `# Skill index` section, rules mention and (for
+  quick chats) the schema.
 - **Agent filter**: `agent.tools` is `"all"` (default) or a list of names
   (`agent.allows_tool`); the same `_allows` logic governs `mcp_servers`, `custom_tools` and
   `skills` (`"all"`, or a list; an empty list means none).
@@ -106,11 +123,18 @@ def tools_for_agent(agent, *, web_enabled=True, only=None):
   agent-filtered builtins minus `{subagent, ask_user, memory, workflow_plan, workflow_update, vision_analyze}`.
   The desktop/new-task checkbox and Settings → Subagents feed `task.subagents_enabled` and
   `settings.subagents.max_parallel` (clamped 1–10, default 3).
+- **Workflow gate**: `workflow_enabled` (task column, default 0) controls the two workflow
+  schemas, the `# Execution plan (Workflow tab)` prompt section and `<workflow-status>` tail
+  blocks together; `PATCH /api/tasks/{tid} {"workflow_enabled": bool}` or creating with
+  `workflow_enabled: true` rebuilds the epoch. Runtime handlers reject workflow calls when the
+  flag is off (and always for quick chats).
 - **Determinism**: the order is the list order, independent of the agent's selection order, so
   the wire bytes are stable across requests. `tools_hash` is the sha256-prefix of the ordered
   names and is stored on the task at epoch build (`prompt.py: tools_spec_for`).
-- **Size**: the base schemas are ~13.3 KB of JSON (~3.4k tokens, counted once in the cached
-  prefix); adding `subagent` adds ~1.5 KB when the feature is on. MCP/custom tools never enter the schema list (their existence is mentioned in the
+- **Size**: the 13 base schemas are ~10.9 KB of JSON (~2.7k tokens, counted once in the cached
+  prefix); adding `subagent` adds ~1.5 KB when the feature is on, the two workflow tool
+  schemas ~2.4 KB while workflow planning is on (max ~13.3 KB / ~3.4k tokens); a default task
+  (subagent on, workflow off) sends ~12.4 KB. MCP/custom tools never enter the schema list (their existence is mentioned in the
   operating rules, and the agent calls them through the `shell` tool using the CLI).
 
 Each schema is a standard OpenAI function definition:

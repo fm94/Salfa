@@ -15,7 +15,7 @@ estimates), `agent/refs.py` (mentions), `runtime.py: build_epoch / _epoch_drifte
 ```mermaid
 flowchart TB
     subgraph Epoch["Prompt epoch — frozen, rebuilt only on explicit changes"]
-        SYS["system_prompt<br/>identity · rules · standards · memory snapshot<br/>skill index · workflow · custom · environment/location"]
+        SYS["system_prompt<br/>identity · rules · standards · memory snapshot<br/>selected skill index · workflow (if toggled) · custom · environment/location<br/>NO tool schema definitions (those are in tools only)"]
         TOOLS["tool schemas (fixed order)<br/>tools_hash"]
     end
     subgraph Conv["Append-only conversation (active=1 rows in seq order)"]
@@ -38,21 +38,24 @@ flowchart TB
 
 A task has `prompt_epoch` (int, starts at 1), `system_prompt` (text), `tools_hash` (hash of the
 ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash` and
-`skills_hash`.
+`skills_hash` (empty strings for quick chats).
 
 `Runtime.build_epoch(task_id, bump=True)`:
 
 1. resolves the agent and task kind;
-2. for a quick chat: empty memory snapshot, no standards, no skills, no workflow, no git;
+2. for a quick chat: empty memory snapshot, no standards, no git; skills only if the chat's
+   explicit `skills_enabled` list is non-empty; no workflow;
 3. otherwise reads **fresh** inputs: `memory.snapshot()` (both files), `workspace(task)`,
    git root/branch via `tracker.git_root` + `_read_git_branch`, and the static
-   `workflow.PROMPT_INSTRUCTIONS` for regular tasks;
+   `workflow.PROMPT_INSTRUCTIONS` only when the task's `workflow_enabled` toggle is on;
 4. calls `build_epoch_payload(...)` → `{system_prompt, tools_hash, tool_count}` where the
    prompt is `build_system_prompt(...)` and the tools are `tools_for_task(agent, kind,
-   web_enabled=...)` (workflow tools are appended for regular tasks);
+   web_enabled=..., workflow_enabled=..., skills_enabled=...)` (workflow tools only for tasks
+   with `workflow_enabled`; quick chats get `skill_view` only with a non-empty selected index);
 5. stores `system_prompt`, `tools_hash`, `context_window` (from the model spec, default
    128 000) and, when `bump=True`, increments `prompt_epoch`;
-6. writes `epoch_meta:<task_id>` = hashes of the memory snapshot and the skill index;
+6. writes `epoch_meta:<task_id>` = hashes of the memory snapshot and the selected skill index
+   (`_skills_hash_for(task)`; both empty for quick chats);
 7. emits `task.updated`.
 
 `build_epoch` is called:
@@ -61,20 +64,25 @@ ordered tool names) and a KV record `epoch_meta:<task_id>` holding `memory_hash`
 | --- | --- |
 | task creation (`create_task`) | `bump=False` (epoch stays 1) |
 | **Reload context** (`POST /tasks/{tid}/reload-context`) | `bump=True` |
-| changing `extra_dirs` (non-quick) | `bump=True` |
+| changing `extra_dirs`, `workflow_enabled` or `skills_enabled` (regular task or quick chat) | `bump=True` (via `update_task`) |
 | switching model/provider (`POST /tasks/{tid}/model`) | `bump=True` (via update path) |
 | compaction with `refresh = new_epoch`? — compaction keeps the epoch; see below | — |
 | memory/skills drift with `memory.refresh = "new_epoch"` | `bump=True` before the next request (`send_message` → `_epoch_drifted`) |
 
-`_epoch_drifted(task)` recomputes the memory+skill hashes and compares with `epoch_meta`;
-`send_message` rebuilds the epoch when `memory.refresh == "new_epoch"` and the hashes differ
-and the task is not quick. With the default `next_task`, existing tasks keep their frozen
-snapshot and only *new* tasks pick up changes (this is deliberate: a mid-conversation system
-prompt change throws away the provider's prefix cache).
+`_epoch_drifted(task)` returns False for quick chats; otherwise it recomputes the memory hash
+and `_skills_hash_for(task)` (selected skills only) and compares both with `epoch_meta`.
+`send_message` rebuilds the epoch when `memory.refresh == "new_epoch"` and the hashes differ.
+With the default `next_task`, existing tasks keep their frozen snapshot and only *new* tasks
+pick up changes (this is deliberate: a mid-conversation system prompt change throws away the
+provider's prefix cache). Toggling workflow planning or the per-chat skills selection is an
+explicit user action and rebuilds the epoch immediately (both the prompt section and the tool
+schemas change); the live workflow plan itself is never part of the epoch.
 
 **Invariant:** between two epoch bumps the system prompt string and the tool list are never
 modified. `build_chat_request` reads `task["system_prompt"]` verbatim; nothing injects
-"current time" or similar per request.
+"current time" or similar per request. Tool schemas are sent only in the request's `tools`
+array — the system prompt names tools in behavioural rules but never embeds their JSON-schema
+definitions (no duplicated tool-definition tokens).
 
 ## 2. Quick chats
 
@@ -88,14 +96,18 @@ if settings.web.enabled and "web_search" not in base:
 return base + "\n"
 ```
 
-and `tools_for_task(kind="quick", web_enabled=True)` returns **only the web tools**
-(`tools_for_agent(agent, web_enabled=..., only=WEB_TOOL_NAMES)` — so the default agent's
-allowlist still applies); with `web.enabled` false it returns `[]`. No identity line, no agent
-profile, no rules, no environment/location, no standards, no memory, no skills, no workflow, no
-custom instructions. `_epoch_drifted` is always False for quick chats, and `update_task`
-refuses `extra_dirs` on them and ignores workflow fields. Quick chats can still carry user
-attachments (images native, files inlined), and only serve generated images from their own
-attachment storage. The default `context.quick_chat_prompt` mentions
+and `build_epoch_payload` builds the skill index for quick chats **only** from the chat's
+explicit `skills_enabled` list (`None` or `[]` → no index, no `skill_view`), and
+`tools_for_task(kind="quick", web_enabled=..., skills_enabled=bool(skill_index))` returns the
+web tools plus `skill_view` only when skills are selected (all through `tools_for_agent`, so
+the agent's allowlist still applies); with `web.enabled` false and no selected skills it
+returns `[]`. No identity line, no agent profile, no rules, no environment/location, no
+standards, no memory, no workflow, no custom instructions. `_epoch_drifted` is always False
+for quick chats (changing their skills selection goes through `update_task` and rebuilds the
+epoch explicitly), and `update_task` refuses `extra_dirs` on them and rejects
+`workflow_enabled` on them. Quick chats can still carry user attachments (images native,
+files inlined), and only serve generated images from their own attachment storage. The
+default `context.quick_chat_prompt` mentions
 the web tools; configs that stored the pre-web-tools default verbatim are upgraded on load
 (`SettingsManager.load` compares against `OLD_QUICK_CHAT_PROMPT`), and custom prompts that
 don't mention `web_search` get `QUICK_WEB_NOTE` appended at build time. Because the prompt
@@ -115,18 +127,19 @@ Every section is deterministic given its inputs. Order and gates:
 | 2 | `## Operating rules` — bullet list (see below) | `prompt.py` | `context.rules` |
 | 3 | `## Project standards (AGENTS.md and friends)` + the loaded text or `(none found for this project)` | `load_standards(workdir, settings)` | `context.standards` **and** `standards.enabled` |
 | 4 | `# Memory snapshot (frozen at epoch start)` → `## Working memory (notes)` + text or `(empty)` + `## User profile` + text or `(empty)` | `memory.snapshot()` at epoch build | `context.memory` **and** `memory.enabled` |
-| 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines (or `(no skills available)`) | `skills.index(agent=…, disabled, max_items=skills.max_index_items (40), desc_limit=skills.index_desc_limit (160))` | `context.skills` **and** `skills.enabled` |
+| 5 | `# Skill index` — `Call skill_view(name) to load a skill's full instructions before using it.` + `- name [category]: description` lines | `skills.index(only=selection, agent=…, disabled, max_items=40, desc_limit=160)` — tasks default to all globally enabled skills, quick chats only explicit selection; the section is omitted when the resulting index is empty | `context.skills` **and** `skills.enabled` **and** non-empty index |
 | 7 | `# Custom instructions` + text | `context.custom_instructions` | non-empty |
 | 8 | `## Environment` — `OS: Linux (release)`, `Shell: bash (Linux)` (+ PowerShell hint variant on Windows/macOS), `Date: YYYY-MM-DD HH:MM TZ (Weekday)`, `Git repository: yes/no`, `Git branch: …` (only if a git repo with a readable branch) | `platform`, `datetime.now().astimezone()`, `.git/HEAD` | `context.environment` |
 | 9 | `## Location` — `Host: <hostname>`, `Working directory: <path>` + ` (git root: <path>)` when inside a repo, and, if extras exist: `Additional workspace folders (multi-root workspace):` with `- name: path — description` lines | task workdir, `extra_dirs`, `socket.gethostname()` | `context.location` |
-| 10 | `# Execution plan (Workflow tab)` + static guidance for optional `workflow_plan` / `workflow_update` (recommended for multi-step tasks, skippable for quick single-deliverable requests) | `workflow.PROMPT_INSTRUCTIONS` | regular tasks only (not quick chats); the live plan is NOT in the epoch |
+| 10 | `# Execution plan (Workflow tab)` + static guidance for optional `workflow_plan` / `workflow_update` (create the plan first if none exists; skip for trivial requests) | `workflow.PROMPT_INSTRUCTIONS` | `kind=="task"` **and** `task.workflow_enabled`; the live plan is NOT in the epoch |
 
 The order is fixed: identity → profile → rules → standards → memory → skills → custom
-instructions → environment → location → execution plan. It is **cache-friendly**: stable
-identity and rules first, then project context, and the volatile tail (host name, working
-directory, date, git branch) at the end so a date rollover or workdir move only invalidates
-the smallest possible prefix; the execution-plan guidance is deliberately the very last section
-so the model reads it last. Within one prompt epoch the bytes are frozen at epoch build. The stronger cache invariants (unchanged prefix across
+instructions → environment → location → execution plan (last, only when workflow planning is
+on). It is **cache-friendly**: stable identity and rules first, then project context, and the
+volatile tail (host name, working directory, date, git branch) at the end so a date rollover
+or workdir move only invalidates the smallest possible prefix; the execution-plan guidance is
+deliberately the very last section so the model reads it last. Within one prompt epoch the
+bytes are frozen at epoch build. The stronger cache invariants (unchanged prefix across
 requests, frozen tool list, tail-only appends on memory edits, manual reload bumps the epoch)
 are listed in §7.
 

@@ -454,10 +454,16 @@ class SkillStore:
         return installed
 
     # --- prompt index ----------------------------------------------------
-    def index(self, *, agent: Any = None, disabled: list[str] | None = None, max_items: int = 40, desc_limit: int = 160) -> list[dict[str, str]]:
+    def index(
+        self, *, agent: Any = None, disabled: list[str] | None = None, max_items: int = 40,
+        desc_limit: int = 160, only: list[str] | None = None,
+    ) -> list[dict[str, str]]:
         items: list[dict[str, str]] = []
+        only_set = set(only) if only is not None else None
         for sk in self.list(disabled):
             if not sk.enabled:
+                continue
+            if only_set is not None and sk.name not in only_set:
                 continue
             if agent is not None and not agent.allows_skill(sk.name):
                 continue

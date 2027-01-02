@@ -37,8 +37,11 @@ def test_subagent_tool_is_gated_by_task_and_settings(home: Path, repo: Path):
     enabled = rt.create_task(workdir=str(repo), title="on")
     assert enabled["subagents_enabled"] == 1
     names = _tools(rt, enabled)
-    assert "subagent" in names and "workflow_plan" in names
+    assert "subagent" in names and "workflow_plan" not in names
     assert "Delegate self-contained work with `subagent`" in (enabled["system_prompt"] or "")
+    # workflow planning is independent: it only enters the tool set when enabled on the task
+    wf = rt.create_task(workdir=str(repo), title="wf", workflow_enabled=True)
+    assert "subagent" in _tools(rt, wf) and "workflow_plan" in _tools(rt, wf)
     # quick chats never get it
     quick = rt.create_task(kind="quick")
     assert "subagent" not in _tools(rt, quick)

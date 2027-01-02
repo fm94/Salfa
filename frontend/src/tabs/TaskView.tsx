@@ -12,6 +12,7 @@ import { emptyDetail, useStore } from '../lib/store';
 import type { ApprovalMode, TabId, Task, TaskLifecycle } from '../lib/types';
 import { Badge, Button, Modal, useDismissable } from '../components/ui';
 import { QuickOpen } from '../components/QuickOpen';
+import { SkillsMenu } from '../components/SkillsMenu';
 import { TerminalPane } from '../components/TerminalPane';
 import { ChatTab } from './ChatTab';
 import { ProcessStrip } from './chat/ProcessStrip';
@@ -269,6 +270,25 @@ export function TaskView({ taskId }: { taskId: string }) {
     }
   };
 
+  const toggleWorkflow = async () => {
+    if (quick || busy) return;
+    const next = !task.workflow_enabled;
+    setBusy('workflow');
+    try {
+      const res = await api.patchTask(taskId, { workflow_enabled: next });
+      applyTaskToStore(res.task);
+      toast(
+        'info',
+        next ? 'Workflow planning enabled' : 'Workflow planning disabled',
+        next ? 'The planning instructions and tools are injected; the agent creates the workflow plan on its next prompt.' : 'Workflow instructions, tools and status are no longer sent for this task.',
+      );
+    } catch (err) {
+      toast('error', 'Could not change workflow planning', (err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const reloadContext = async () => {
     setBusy('reload');
     try {
@@ -331,6 +351,24 @@ export function TaskView({ taskId }: { taskId: string }) {
         </div>
 
         <div className="tv__controls">
+          <SkillsMenu task={task} />
+          {fullTask && (
+            <button
+              type="button"
+              className={cls('state-pill wf-toggle', !!task.workflow_enabled && 'is-on')}
+              onClick={() => void toggleWorkflow()}
+              disabled={busy === 'workflow'}
+              aria-pressed={!!task.workflow_enabled}
+              title={task.workflow_enabled
+                ? 'Workflow planning is on: the agent is instructed to generate and maintain an Execution plan (Workflow tab). Click to turn it off.'
+                : 'Workflow planning is off: no workflow instructions or tools are sent. Click to turn it on so the agent generates the workflow.'}
+              data-testid="workflow-toggle" data-enabled={task.workflow_enabled ? '1' : '0'}
+            >
+              <WorkflowIcon size={12} className={busy === 'workflow' ? 'spin' : ''} />
+              <span>Workflow</span>
+              <b className="wf-toggle__state" data-testid="workflow-toggle-state">{task.workflow_enabled ? 'on' : 'off'}</b>
+            </button>
+          )}
           <div className="pop-anchor" ref={stateRef}>
             <button
               className={cls('state-pill', `is-${lifecycle}`)}

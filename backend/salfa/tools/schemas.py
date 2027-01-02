@@ -12,7 +12,7 @@ SAFE_TOOLS = {"read_file", "grep", "glob", "skill_view", "ask_user", "memory", "
 READ_ONLY_TOOLS = {"read_file", "grep", "glob", "skill_view", "web_search", "web_extract"}
 
 # Web access tools: offered only while settings.web.enabled is true (see tools_for_task).
-# Task workflow tools: appended to every regular task (never offered in quick chats).
+# Workflow tools: offered only when the task's Workflow toggle is enabled (never in quick chats).
 BUILTIN_TOOL_NAMES = [
     "shell", "process_manage", "read_file", "write_file", "edit_file", "grep", "glob", "vision_analyze", "ask_user", "memory", "skill_view",
     "web_search", "web_extract", "workflow_plan", "workflow_update",
@@ -228,15 +228,14 @@ BUILTIN_TOOLS: list[dict[str, Any]] = [
 
 
 # Task-scoped execution plan (see workflow.py); handled by the runtime, never executed as a
-# filesystem/shell tool. Appended to every regular task regardless of the agent's tool filter.
+# filesystem/shell tool. Offered only when the task's workflow_enabled flag is on.
 WORKFLOW_TOOLS: list[dict[str, Any]] = [
     _fn(
         "workflow_plan",
         (
-            "Create the task's live execution plan (shown as a diagram in the Workflow tab). Optional: use it "
-            "when the task has several distinct phases or will take many steps; for quick single-deliverable "
-            "requests skip it and start working directly. Pass a short goal and 2-8 ordered, verifiable steps. "
-            "Call it at most once; track progress and add newly discovered work with workflow_update."
+            "Create the task's live execution plan (shown as a diagram in the Workflow tab). Workflow planning "
+            "is enabled for this task: call it first with a short goal and 2-8 ordered, verifiable steps, then "
+            "track progress and add newly discovered work with workflow_update. Call it at most once."
         ),
         {
             "goal": {"type": "string", "description": "Short one-line goal of the task."},
@@ -348,20 +347,25 @@ def subagent_max_parallel(settings: Any) -> int:
 
 
 def tools_for_task(
-    agent: Any, *, kind: str = "task", web_enabled: bool = True, subagents_enabled: bool = False
+    agent: Any, *, kind: str = "task", web_enabled: bool = True, subagents_enabled: bool = False,
+    workflow_enabled: bool = False, skills_enabled: bool = False,
 ) -> list[dict[str, Any]]:
     """Tool schemas exposed for one conversation.
 
-    Quick chats always get the fixed web tools (``web_search`` / ``web_extract`` while
-    ``web.enabled``). Regular tasks get the agent-filtered builtins, optionally ``subagent``,
-    plus ``workflow_plan`` / ``workflow_update``.
+    Quick chats get the fixed web tools (``web_search`` / ``web_extract`` while
+    ``web.enabled``) plus ``skill_view`` when the chat has skills selected. Regular tasks get
+    the agent-filtered builtins, optionally ``subagent``, plus ``workflow_plan`` /
+    ``workflow_update`` only while workflow planning is enabled for the task.
     """
     if kind == "quick":
-        return tools_for_agent(agent, web_enabled=web_enabled, only=WEB_TOOL_NAMES)
+        only = set(WEB_TOOL_NAMES) | ({"skill_view"} if skills_enabled else set())
+        return tools_for_agent(agent, web_enabled=web_enabled, only=only)
     tools = tools_for_agent(agent, web_enabled=web_enabled)
     if subagents_enabled and agent.allows_tool("subagent"):
         tools = [*tools, *SUBAGENT_TOOLS]
-    return tools + WORKFLOW_TOOLS
+    if workflow_enabled:
+        tools = [*tools, *WORKFLOW_TOOLS]
+    return tools
 
 
 def tools_for_subagent(agent: Any, *, web_enabled: bool = True) -> list[dict[str, Any]]:
@@ -376,8 +380,9 @@ def tools_for_agent(
     """The function schemas exposed to the model for this agent.
 
     ``only`` restricts the result to a subset (used for quick chats, which get the web tools
-    only); ``web_enabled=False`` removes the web tools everywhere. Workflow tools are not
-    part of the agent-filtered set here — tools_for_task appends them to every regular task.
+    plus an opt-in skill tool); ``web_enabled=False`` removes the web tools everywhere.
+    Workflow tools are not part of the agent-filtered set here — tools_for_task appends them
+    only when workflow planning is enabled for a regular task.
     """
     out: list[dict[str, Any]] = []
     for tool in BUILTIN_TOOLS:

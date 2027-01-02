@@ -170,21 +170,24 @@ export function WorkflowTab({ task }: { task: Task }) {
     [plan],
   );
 
+  const workflowOn = !!task.workflow_enabled;
   if (!plan || steps.length === 0) {
     return (
       <div className="wf wf--empty" data-testid="workflow-tab" data-has-plan="0">
         <div className="wf-empty">
           <div className="wf-empty__icon"><WorkflowIcon size={26} strokeWidth={1.6} /></div>
-          <h2 className="wf-empty__title">Waiting for the agent to plan this task</h2>
+          <h2 className="wf-empty__title">{workflowOn ? 'Waiting for the agent to plan this task' : 'Workflow planning is off for this task'}</h2>
           <p className="wf-empty__text">
-            When you send a task, the agent plans it before starting. The plan appears here as a live diagram
-            and is updated step by step: finished steps turn green, the current step pulses, and anything
-            discovered along the way is added to the flow.
+            {workflowOn
+              ? 'With the Workflow toggle on, the agent plans the task before starting. The plan appears here as a live diagram and is updated step by step: finished steps turn green, the current step pulses, and anything discovered along the way is added to the flow.'
+              : 'The Workflow toggle in the task header is off, so no workflow prompt, tools or status are sent to the model. Turn it on to have the agent generate an execution plan on its next prompt.'}
           </p>
-          <p className="wf-empty__text" data-testid="wf-empty-help">
-            No plan yet? If the agent skipped its first planning step, you can ask it to create the plan now —
-            it will run one short turn and the diagram appears as soon as it calls <code>workflow_plan</code>.
-          </p>
+          {workflowOn && (
+            <p className="wf-empty__text" data-testid="wf-empty-help">
+              No plan yet? If the agent skipped its first planning step, you can ask it to create the plan now —
+              it will run one short turn and the diagram appears as soon as it calls <code>workflow_plan</code>.
+            </p>
+          )}
           <div className="wf-empty__hint">
             <span><Target size={13} /> Plan from your request</span>
             <ArrowRight size={12} />
@@ -194,7 +197,8 @@ export function WorkflowTab({ task }: { task: Task }) {
           </div>
           <div className="row row--wrap" style={{ gap: 8, justifyContent: 'center' }}>
             <Button
-              variant="secondary" size="xs" icon={WorkflowIcon} disabled={busy || asking}
+              variant="secondary" size="xs" icon={WorkflowIcon} disabled={busy || asking || !workflowOn}
+              title={workflowOn ? undefined : 'Turn on Workflow in the task header first'}
               onClick={async () => {
                 setAsking(true);
                 try {

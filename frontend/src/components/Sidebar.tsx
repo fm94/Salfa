@@ -1,11 +1,10 @@
-/* Left sidebar: brand, new menu, task list with live status, navigation, connection chip. */
+/* Left sidebar: brand, new menu, task list with live status, navigation. */
 
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2, ChevronDown, Download, FolderPlus, GitPullRequest, Plus, Search, Trash2, X, XCircle, Zap,
 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { ServerSwitcher } from './ServerSwitcher';
 import { basename, cls, relativeTime } from '../lib/format';
 import { NAV_PAGES } from '../lib/nav';
 import type { PageId, Task } from '../lib/types';
@@ -217,8 +216,6 @@ export function Sidebar({ onNewTask }: { onNewTask: () => void }) {
           </button>
         ))}
       </nav>
-
-      <ServerSwitcher />
 
       <Modal
         open={!!confirmDelete}

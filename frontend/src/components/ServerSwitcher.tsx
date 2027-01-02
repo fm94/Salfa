@@ -1,5 +1,5 @@
-/* Server switcher: the sidebar connection chip that shows the default backend and lists every
- * known server so the default can be switched. The status bar no longer duplicates it. */
+/* Server switcher: connection chip in the status bar showing the default backend and listing
+ * every known server so the default can be switched. It is the first status-bar element. */
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -32,7 +32,7 @@ export function ServerSwitcher() {
     if (rect) {
       const width = Math.min(340, Math.max(260, window.innerWidth - 16));
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-      // The chip sits at the bottom of the sidebar, so the menu opens upward.
+      // The chip sits in the bottom status bar, so the menu opens upward.
       setPos({ left, bottom: Math.max(8, window.innerHeight - rect.top + 6), width });
     }
     setOpen(true);
@@ -73,9 +73,9 @@ export function ServerSwitcher() {
   return (
     <>
       <button
-        ref={btnRef} type="button" className="conn conn--btn" onClick={toggle}
+        ref={btnRef} type="button" className="conn conn--btn conn--status" onClick={toggle}
         title={chipTitle}
-        data-testid="server-switcher-sidebar" data-active-server={active?.name || ''}
+        data-testid="server-switcher-statusbar" data-active-server={active?.name || ''}
         data-connected={restOnline ? '1' : '0'} data-ws-open={wsOpen ? '1' : '0'}
       >
         <span className={cls('conn__dot', (wsOpen || restOnline) ? 'is-on' : 'is-off')} />

@@ -78,15 +78,20 @@ def test_workflow_update_validation():
 
 async def test_workflow_tools_lifecycle_via_mock_and_api(home: Path, repo: Path):
     rt = mock_runtime(home)
-    task = rt.create_task(workdir=str(repo), title="WF task")
+    off = rt.create_task(workdir=str(repo), title="WF off")
+    assert off["workflow_enabled"] == 0
+    assert "workflow_plan" not in off["system_prompt"]
+    assert "Execution plan (Workflow tab)" not in off["system_prompt"]
+    task = rt.create_task(workdir=str(repo), title="WF task", workflow_enabled=True)
     tid = task["id"]
     assert task["workflow"] is None
     assert "workflow_plan" in task["system_prompt"]
     assert "Execution plan (Workflow tab)" in task["system_prompt"]
-    # the optional planning guidance is the final system-prompt section (model attention is strongest there)
+    # planning guidance is the final system-prompt section (model attention is strongest there)
     sp = task["system_prompt"]
     assert sp.index("Execution plan (Workflow tab)") > sp.index("Location")
-    assert "REQUIRED FIRST ACTION" not in sp and "never required first" in sp
+    assert "workflow planning is enabled for this task" in sp
+    assert "first action before other tools is `workflow_plan`" in sp
     # tools metadata exposes the new workflow tools, not the old one
     async with make_client(rt) as c:
         r = await c.get("/api/meta", headers=H)
@@ -179,3 +184,68 @@ async def test_workflow_tools_lifecycle_via_mock_and_api(home: Path, repo: Path)
         tmsgs = [m for m in rt.db.list_messages(qid, active_only=True) if m["role"] == "tool"]
         assert "Quick chats have no workspace or workflow plan" in tmsgs[-1]["content"]
         assert rt.db.get_task(qid)["workflow"] is None
+
+
+async def test_workflow_toggle_gates_prompt_tools_and_runtime(home: Path, repo: Path):
+    from salfa.agent.context import task_tools
+
+    rt = mock_runtime(home)
+    async with make_client(rt) as c:
+        r = await c.post("/api/tasks", headers=H, json={"workdir": str(repo), "title": "Toggle"})
+        assert r.status_code == 200, r.text
+        tid = r.json()["task"]["id"]
+        task = rt.db.get_task(tid)
+        assert task["workflow_enabled"] == 0 and "workflow_plan" not in task["system_prompt"]
+        agent = rt.agent_for(task)
+        assert "workflow_plan" not in [t["function"]["name"] for t in task_tools(task, agent, rt.settings)]
+
+        # disabled: a model call to workflow_plan is refused and creates no plan
+        await rt.send_message(tid, "mock:wfplan Unexpected :: A | B")
+        await wait_idle(rt, tid)
+        tool_msgs = [m for m in rt.db.list_messages(tid, active_only=True) if m["role"] == "tool"]
+        assert "Workflow planning is off for this task" in tool_msgs[-1]["content"]
+        assert rt.db.get_task(tid)["workflow"] is None
+        users = [m for m in rt.db.list_messages(tid, active_only=True) if m["role"] == "user"]
+        assert "<workflow-status>" not in users[-1]["content"]
+
+        # enabling rebuilds the epoch with the static instructions + tool schemas
+        epoch0 = task["prompt_epoch"]
+        r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"workflow_enabled": True})
+        assert r.status_code == 200, r.text
+        assert r.json()["task"]["workflow_enabled"] == 1
+        task = rt.db.get_task(tid)
+        assert task["prompt_epoch"] == epoch0 + 1
+        assert "Execution plan (Workflow tab)" in task["system_prompt"]
+        assert "first action before other tools is `workflow_plan`" in task["system_prompt"]
+        assert "workflow_plan" in [t["function"]["name"] for t in task_tools(task, agent, rt.settings)]
+
+        await rt.send_message(tid, "mock:wfplan Ship it :: Step one | Step two")
+        await wait_idle(rt, tid)
+        assert rt.db.get_task(tid)["workflow"]["goal"] == "Ship it"
+        await rt.send_message(tid, "summarize the plan")
+        await wait_idle(rt, tid)
+        users = [m for m in rt.db.list_messages(tid, active_only=True) if m["role"] == "user"]
+        assert "<workflow-status>" in users[-1]["content"]
+
+        # turning it off removes tools, prompt section and plan status injection
+        r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"workflow_enabled": False})
+        assert r.status_code == 200 and r.json()["task"]["workflow_enabled"] == 0
+        task = rt.db.get_task(tid)
+        assert "Execution plan (Workflow tab)" not in task["system_prompt"]
+        assert "workflow_plan" not in [t["function"]["name"] for t in task_tools(task, agent, rt.settings)]
+        assert task["workflow"]["goal"] == "Ship it"  # existing plan is kept, just inactive
+        await rt.send_message(tid, "mock:wfupdate s1 done done")
+        await wait_idle(rt, tid)
+        tool_msgs = [m for m in rt.db.list_messages(tid, active_only=True) if m["role"] == "tool"]
+        assert "Workflow planning is off for this task" in tool_msgs[-1]["content"]
+        users = [m for m in rt.db.list_messages(tid, active_only=True) if m["role"] == "user"]
+        assert "<workflow-status>" not in users[-1]["content"]
+
+        # invalid PATCH types are rejected; quick chats can never enable workflow planning
+        r = await c.patch(f"/api/tasks/{tid}", headers=H, json={"workflow_enabled": "yes"})
+        # truthy string in JSON is coerced by bool() like the other boolean task flags; no crash
+        assert r.status_code == 200
+        r = await c.post("/api/tasks", headers=H, json={"kind": "quick"})
+        qid = r.json()["task"]["id"]
+        r = await c.patch(f"/api/tasks/{qid}", headers=H, json={"workflow_enabled": True})
+        assert r.status_code == 400

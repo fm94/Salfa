@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, Copy, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles, Terminal } from 'lucide-react';
 import { api } from '../lib/api';
 import { copyText } from '../lib/clipboard';
-import { cls, clockTime, fmtCost, fmtTokens, shortModel } from '../lib/format';
+import { cls, clockTime, fmtCost, fmtDuration, fmtNumber, fmtTokens, shortModel } from '../lib/format';
 import { statusLetter } from '../components/DiffView';
 import { useLiveStore, useStore, type DetailState, type LiveState } from '../lib/store';
 import type { Approval, Attachment, Message, Question, Task, ToolCall } from '../lib/types';
@@ -31,7 +31,7 @@ type Item =
   | { kind: 'user'; msg: Message }
   | { kind: 'summary'; msg: Message }
   | { kind: 'bg'; msg: Message }
-  | { kind: 'turn'; key: string; rounds: TurnStep[]; answer: TurnStep | null }
+  | { kind: 'turn'; key: string; rounds: TurnStep[]; answer: TurnStep | null; startedAt: number | null; durationMs: number }
   | { kind: 'error'; message: string }
   | { kind: 'changes' };
 
@@ -288,10 +288,18 @@ function ChangesCard({ task, detail }: { task: Task; detail: DetailState }) {
  * narration and (in `everything` mode) its tool cards, collapsed by default. An active turn
  * shows its in-progress round inside this same section — the header word "Thinking" appears
  * once, and when the round completes it is appended to the history and the round count grows. */
-function TurnThinking({ rounds, answerSeq, showTools, active, live }: {
+function TurnThinking({ rounds, answerSeq, showTools, active, live, startedAt, durationMs = 0 }: {
   rounds: TurnStep[]; answerSeq: number | null; showTools: boolean; active: boolean; live?: LiveState | null;
+  startedAt?: number | null; durationMs?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !startedAt) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt]);
   const visible = rounds.filter((step) => (step.msg.seq === answerSeq ? !!step.reasoning : !!(step.reasoning || step.content || step.calls.length || step.interrupted)));
   const roundCount = visible.length;
   const liveReasoning = active ? (live?.reasoning || '') : '';
@@ -305,17 +313,23 @@ function TurnThinking({ rounds, answerSeq, showTools, active, live }: {
   const thinkingActive = active && (!liveExists || !!liveReasoning || !liveText);
   if (roundCount === 0 && !showLiveRound) return null;
   const toolCount = rounds.reduce((n, r) => n + r.calls.length, 0);
-  const tokens = Math.round((rounds.reduce((n, r) => n + r.reasoning.length, 0) + liveReasoning.length) / 4);
-  let firstLine = '';
-  for (const step of visible) {
-    const src = step.reasoning || (step.msg.seq === answerSeq ? '' : step.content);
-    firstLine = src.split('\n').map((l) => l.trim()).find(Boolean) || '';
-    if (firstLine) break;
-  }
-  if (!firstLine && liveReasoning) {
-    firstLine = liveReasoning.split('\n').map((l) => l.trim()).find(Boolean) || '';
-  }
-  if (!firstLine && liveWaiting) firstLine = 'Waiting for the model…';
+  const usage = rounds.reduce(
+    (acc, r) => {
+      const u = r.msg.usage;
+      if (u) {
+        acc.input += Number(u.input_tokens || 0);
+        acc.cached += Number(u.cached_tokens || 0);
+        acc.output += Number(u.output_tokens || 0);
+      }
+      return acc;
+    },
+    { input: 0, cached: 0, output: 0 },
+  );
+  const tokens = usage.input + usage.output;
+  const elapsedMs = active && startedAt
+    ? Math.max(0, nowMs - startedAt * 1000)
+    : durationMs;
+  const durationText = fmtDuration(elapsedMs);
   const base = thinkingActive ? 'Thinking' : 'Thought';
   const tag = roundCount > 1
     ? `${base} · ${roundCount} rounds`
@@ -333,10 +347,20 @@ function TurnThinking({ rounds, answerSeq, showTools, active, live }: {
         <Brain size={12} className={cls(thinkingActive && 'spin-slow')} />
         <span className="reasoning__label">
           <span className="reasoning__tag">{tag}</span>
-          {!open && firstLine ? <span className="reasoning__preview">{firstLine}</span> : null}
         </span>
-        {tokens > 0 && <span className="reasoning__meta">{fmtTokens(tokens)} tok</span>}
-        {toolCount > 0 && <span className="reasoning__meta">{toolCount} tool{toolCount === 1 ? '' : 's'}</span>}
+        {durationText && (
+          <span
+            className="reasoning__meta" data-testid="turn-duration"
+            title={active ? 'Elapsed time for this turn' : `Total time for this turn — all ${rounds.length} model round${rounds.length === 1 ? '' : 's'} and tool calls`}
+          >{durationText}</span>
+        )}
+        {tokens > 0 && (
+          <span
+            className="reasoning__meta" data-testid="turn-tokens"
+            title={`Tokens this turn — input ${fmtNumber(usage.input)} (cached ${fmtNumber(usage.cached)}), output ${fmtNumber(usage.output)}`}
+          >{fmtTokens(tokens)} tok</span>
+        )}
+        {toolCount > 0 && <span className="reasoning__meta" data-testid="turn-tools">{toolCount} tool{toolCount === 1 ? '' : 's'}</span>}
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>
       {open && (
@@ -394,11 +418,11 @@ function TurnThinking({ rounds, answerSeq, showTools, active, live }: {
 
 /** Subscribes to the live stream only for the active turn's thinking section, so token
  * flushes re-render just this card instead of the whole transcript. */
-function ActiveTurnThinking({ taskId, rounds, answerSeq, showTools }: {
-  taskId: string; rounds: TurnStep[]; answerSeq: number | null; showTools: boolean;
+function ActiveTurnThinking({ taskId, rounds, answerSeq, showTools, startedAt }: {
+  taskId: string; rounds: TurnStep[]; answerSeq: number | null; showTools: boolean; startedAt?: number | null;
 }) {
   const live = useLiveStore((s) => s.streams[taskId]);
-  return <TurnThinking rounds={rounds} answerSeq={answerSeq} showTools={showTools} active live={live} />;
+  return <TurnThinking rounds={rounds} answerSeq={answerSeq} showTools={showTools} active startedAt={startedAt} live={live} />;
 }
 
 /** The final (tool-free) answer of a turn — clean markdown, no per-step thinking boxes. */
@@ -453,6 +477,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
     const attachedQuestions = new Set<string>();
     let steps: TurnStep[] = [];
     let lastAssistantFinal = false;
+    let turnStartedAt: number | null = null;
 
     // Consecutive assistant steps belong to one user turn; its last tool-free step is the
     // answer, everything before it (reasoning, narration, tool calls) is the thinking.
@@ -461,8 +486,15 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
       const rounds = steps;
       steps = [];
       const last = rounds[rounds.length - 1];
+      const first = rounds[0];
       const answer = last.calls.length === 0 && !last.interrupted ? last : null;
-      out.push({ kind: 'turn', key: `t-${rounds[0].msg.seq}`, rounds, answer });
+      // Total wall time for the whole turn (model rounds + tool execution + approvals), from
+      // the triggering user message until the last assistant step was persisted.
+      const started = turnStartedAt ?? (first.msg.created_at - (first.msg.usage?.latency_ms || 0) / 1000);
+      const endAt = rounds.reduce((mx, r) => Math.max(mx, r.msg.created_at || 0), 0) || last.msg.created_at;
+      const durationMs = Math.max(0, Math.round((endAt - started) * 1000));
+      out.push({ kind: 'turn', key: `t-${rounds[0].msg.seq}`, rounds, answer, startedAt: turnStartedAt, durationMs });
+      turnStartedAt = null;
     };
 
     for (const m of msgs) {
@@ -471,6 +503,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
         // loop-internal nudges (length / empty / verify / budget / compaction) are not chat
         if (m.meta && m.meta.kind === 'nudge') continue;
         flushTurn();
+        turnStartedAt = m.created_at;
         if (m.meta && m.meta.kind === 'background_result') out.push({ kind: 'bg', msg: m });
         else if (m.meta && m.meta.kind === 'summary') out.push({ kind: 'summary', msg: m });
         else out.push({ kind: 'user', msg: m });
@@ -504,6 +537,10 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
   const lastTurnKey = [...items].reverse().find((it) => it.kind === 'turn')?.key;
   const lastItem = items.length ? items[items.length - 1] : null;
   const hasActiveTurn = !!lastItem && lastItem.kind === 'turn' && running && !lastItem.answer;
+  const lastUserLike = [...items].reverse().find((it) => it.kind === 'user' || it.kind === 'bg' || it.kind === 'summary');
+  const activeStartedAt = lastUserLike && (lastUserLike.kind === 'user' || lastUserLike.kind === 'bg' || lastUserLike.kind === 'summary')
+    ? lastUserLike.msg.created_at
+    : null;
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -564,7 +601,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                   <AssistantOrb />
                   <div className="chat-empty__title">Quick chat — just you and the model</div>
                   <div className="chat-empty__sub">
-                    No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — but web search and page reading are available.
+                    No project context here: just the quick-chat system prompt (editable in Settings → Context &amp; learning). No workspace, files or memory — web search and page reading are available, and you can switch skills on in the header.
                   </div>
                   <div className="chat-empty__tips">
                     <span><Check size={12} /> Fast answers without loading a repository</span>
@@ -612,6 +649,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                         rounds={it.rounds}
                         answerSeq={it.answer ? it.answer.msg.seq : null}
                         showTools={level === 'everything'}
+                        startedAt={it.startedAt}
                       />
                     ) : (
                       <TurnThinking
@@ -619,6 +657,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                         answerSeq={it.answer ? it.answer.msg.seq : null}
                         showTools={level === 'everything'}
                         active={false}
+                        durationMs={it.durationMs}
                       />
                     )
                   )}
@@ -659,6 +698,7 @@ export function ChatTab({ task, detail }: { task: Task; detail: DetailState }) {
                 rounds={[]}
                 answerSeq={null}
                 showTools={level === 'everything'}
+                startedAt={activeStartedAt}
               />
             </div>
           )}

@@ -1,11 +1,13 @@
 # 3. Quick chats
 
-A **quick chat** is a task with no project context: the model receives *only* the quick-chat
-system prompt plus the conversation itself (and, while Web access is enabled, the two web
-tools `web_search` / `web_extract`). Nothing else is injected — no
-identity/environment/location sections, no `AGENTS.md` standards, no memory snapshot, no skill
-index, no workspace folders, no workflow plan and no file/shell tools. You can still **attach
-images and files** to any message (see [Attachments & inline
+A **quick chat** is a task with no project context: by default the model receives *only* the
+quick-chat system prompt plus the conversation itself (and, while Web access is enabled, the
+two web tools `web_search` / `web_extract`). Nothing else is injected — no
+identity/environment/location sections, no `AGENTS.md` standards, no memory snapshot, no
+workspace folders, no workflow plan and no file/shell tools. **Skills are opt-in**: use the
+**Skills** dropdown next to the title to inject a list of selected skills (name + description
+only) and the `skill_view` tool for this chat — quick chats start with none enabled. You can
+still **attach images and files** to any message (see [Attachments & inline
 screenshots](14-attachments.md#attachments-quick-chats-and-tasks)); the attachments are part
 of the message, not project context.
 
@@ -31,11 +33,12 @@ something needs a real project task.
 Click **New → New quick chat** in the sidebar (on a phone: the **Quick chat** button on the
 home screen). A new conversation opens immediately:
 
-- The header is clean: just the title and the task state pill (quick chats have no agent,
-  PRs or context actions; model + effort live in the composer). There are no “Quick chat ·
-  no context” or model chips repeating what those pickers already show, and the composer has
-  no “No context · just the quick-chat prompt” hint — the empty state (and this page) explains
-  the mode.
+- The header is clean: just the title, the **Skills** dropdown (empty by default; check skills
+  to inject their index for this chat) and the task state pill (quick chats have no workflow
+  toggle, agent, PRs or context actions; model + effort live in the composer). There are no
+  “Quick chat · no context” or model chips repeating what those pickers already show, and the
+  composer has no “No context · just the quick-chat prompt” hint — the empty state (and this
+  page) explains the mode.
 - The **model picker** and **effort picker** sit in the composer footer on the right, just
   before Send (switch provider/model/effort per chat if you like). The composer has no
   “Enter to send / Shift+Enter” hint line.
@@ -83,7 +86,13 @@ Only `settings.context.quick_chat_prompt` (plus tool schemas). The default is:
 If you customized the prompt and it doesn't mention `web_search`, a short note (“You can
 search the web with the `web_search` tool and read pages with `web_extract` …”) is appended
 automatically while Web access is enabled (Settings → Agent & compaction → Web access). With
-Web access disabled the quick chat gets no tools and no note.
+Web access disabled the quick chat gets no web tools and no note.
+
+If you enable one or more skills in the quick chat's **Skills** dropdown, a `# Skill index`
+section listing only those selected skills (name + description) is appended to this prompt
+and the `skill_view` tool is added for that chat; the full skill body is still loaded on
+demand by the model. Disable every skill (or leave the default empty selection) to keep the
+plain quick-chat prompt.
 
 Edit the prompt in **Settings → Context & learning → Context injection → Quick-chat system
 prompt** (the textarea is saved with the rest of the context settings). The prompt is read
@@ -94,14 +103,15 @@ verbatim are upgraded automatically on load.
 
 ## What quick chats do *not* do
 
-- **Only** the two web tools: no shell, file reads/writes, `ask_user`, `memory`, `skill_view`
+- **By default only** the two web tools: no shell, file reads/writes, `ask_user`, `memory`
   or workflow tools (`workflow_plan` / `workflow_update`) — the model isn't offered those
-  schemas, and a call to them is rejected. `web_search` / `web_extract` are read-only and
-  never ask for approval. (Attachments you add to a message still reach the model as message
-  content; they do not grant file tools.)
+  schemas, and a call to them is rejected. When you select skills in the header dropdown, the
+  only extra tool is `skill_view` (read-only) for the selected skill index. `web_search` /
+  `web_extract` are read-only and never ask for approval. (Attachments you add to a message
+  still reach the model as message content; they do not grant file tools.)
 - No memory reads or writes (no snapshot injected, no `memory` tool).
-- No workflow plan, no workspace folders, no approvals (and no PR links, Files tab or branch
-  info).
+- No workflow plan or `workflow_plan`/`workflow_update` tools, no workspace folders, no
+  approvals (and no PR links, Files tab or branch info).
 - The model is still auto-titled from your first message (unless you renamed it), and usage
   (tokens, cache, cost) is recorded for it like for any task.
 

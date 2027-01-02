@@ -32,12 +32,12 @@ frontend/src/
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
-│   ├── Sidebar.tsx       brand (Salfa mark + name, update badge, single **New** dropdown at the right of the brand row: `new-menu` → `new-task` / `new-quick-chat`; no version), search, grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + **agent name** (`task-agent`, tasks only) + PR badge (no model/status text), pages nav, connection/server switcher chip (desktop only; hidden ≤ 860 px)
+│   ├── Sidebar.tsx       brand (Salfa mark + name, update badge, single **New** dropdown at the right of the brand row: `new-menu` → `new-task` / `new-quick-chat`; no version), search, grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + **agent name** (`task-agent`, tasks only) + PR badge (no model/status text), pages nav; spans the full window height (desktop only; hidden ≤ 860 px) — no connection/server chip
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats / Tasks list, New task / Quick chat buttons, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
 │   ├── DesktopTitleBar.tsx custom frameless window chrome for Electron: drag region, centered title and our own minimize / maximize / close buttons on every platform (`window-minimize`, `window-maximize`, `window-close`) via `window.salfaDesktop` preload bridge; renders nothing in a browser
-│   ├── ServerSwitcher.tsx sidebar server chip + popover menu; chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
+│   ├── ServerSwitcher.tsx status-bar server chip + popover menu (first status-bar element, before the status pill); chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
 │   ├── AttachmentView.tsx inline `AttachmentImage`, `UserAttachments` (image thumbnails + file download chips), `GeneratedImages` (assistant/tool inline screenshots)
-│   ├── StatusBar.tsx     segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders
+│   ├── StatusBar.tsx     starts after the sidebar (bottom bar only under the main area); first element is ServerSwitcher (`server-switcher-statusbar`), then segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders; the app version (`app-version`, `vX.Y.Z`) at the far right
 │   ├── BranchSwitcher.tsx workspace-branch popover per task (`branch-switcher`, `branch-menu`, `branch-row`, GitHub links, refresh)
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, **Enable subagents** checkbox (`new-task-subagents`, checked by default; disabled/off when `settings.subagents.enabled` is false), title (tasks only — quick chats never open a dialog)
@@ -52,7 +52,7 @@ frontend/src/
 │   ├── ConnectScreen.tsx remote sign-in (base URL + token) screen
 │   └── SalfaMark.tsx     logo
 ├── tabs/
-│   ├── TaskView.tsx      compact single-row header (editable title on the left; right: state pill, PR dialog button (tasks only), agent chip `task-agent-chip` (tasks only), approval pill (non-quick), reload/compact/learn (tasks only)), `.tv__workspace` column with `.tv__content` (tab bar — regular tasks: Chat/Notes/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the **ProcessStrip** of running background jobs (`process-strip` / `process-bar` / `process-kill`, from `detail.processes`) and the tab body) and `TerminalPane` at the bottom for regular tasks only, shortcuts (task-only), children. Model/effort pickers and the attach/Queue/Steer/send controls live in the composer; the workdir path and composer hint line were removed
+│   ├── TaskView.tsx      compact single-row header (editable title on the left; right: Skills dropdown `skills-pill` with `skills-menu` checkboxes, Workflow toggle `workflow-toggle` (tasks only; off by default), state pill, PR dialog button (tasks only), agent chip `task-agent-chip` (tasks only), approval pill (non-quick), reload/compact/learn (tasks only)), `.tv__workspace` column with `.tv__content` (tab bar — regular tasks: Chat/Notes/Files/Changes/Review/Workflow + Debug while debug.enabled; quick chats: no tab bar, or Chat + Debug while capture is on — plus the **ProcessStrip** of running background jobs (`process-strip` / `process-bar` / `process-kill`, from `detail.processes`) and the tab body) and `TerminalPane` at the bottom for regular tasks only, shortcuts (task-only), children. Model/effort pickers and the attach/Queue/Steer/send controls live in the composer; the workdir path and composer hint line were removed
 │   ├── NotesTab.tsx      lazy-loaded per-task note list (`notes-tab`): composer (`notes-input`, Ctrl/Cmd+Enter, `notes-add`), cards (`note-item`, `note-text`, `note-edit` → inline `note-edit-input`/`note-save`/`note-cancel`, `note-delete`), empty state (`notes-empty`); notes live on `task.notes` and are never sent to the model
 │   ├── Pull-request dialog in TaskView: repository selector + PR URL only (`pr-url`) — the title is inferred from `/pull/<number>` (`#123`), no label field; `api.addPr({root, url})`
 │   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). ActiveTurnThinking subscribes to the live stream only for the active turn and renders its in-progress round inside the same section (single "Thinking" header; round count grows on completion); LiveSlot renders the streaming answer text (LiveText, `live-message`/`live-text`) plus `LiveRevealStart` for the smooth reveal handoff, and in Answers-only mode a `thinking-line`. User bubbles strip `<attachments>`/refs/workflow blocks, render `UserAttachments` and carry a copy button (`copy-user-message`, clipboard helper with fallback) that copies the cleaned prompt; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`); internal nudges hidden, error banner, empty state (quick / task)
@@ -65,9 +65,9 @@ frontend/src/
 │   ├── chat/useSmoothText.ts  adaptive smooth reveal hook (16 ms timer)
 │   ├── FilesTab.tsx      root switcher + tree that follows/highlights the active file, file context menu (`file-context-menu`: Rename / Duplicate / Copy path / Copy contents / Delete, portals + modals, updates tabs/drafts/active file on rename/delete), multi-tab strip (`file-tabs` / `file-tab` / `file-tab-close`, per-tab mode & draft), viewer (CodeView editable / diff / markdown preview), inline binary-image preview (`files__image` / `file-image-preview` / `file-image` via authenticated blob fetch `api.fileBlob` → object URL, click opens a new tab; PNG/JPEG/GIF/WebP/BMP/AVIF/SVG/ICO), unsaved badge, search panel
 │   ├── ChangesTab.tsx    file list, hunk diffs, accept/reject hunk/file, added/deleted/renamed badges
-│   ├── ReviewTab.tsx     repo path + Run, status, working copy, compare branches, stashes, commits, diff pane
+│   ├── ReviewTab.tsx     task-folder selector (only primary + extra workspace folders, no recent locations/browser), Run, status, working copy, compare branches, stashes, commits, diff pane
 │   ├── WorkflowTab.tsx   read-only live task plan with three sub-tabs (`wf-tabs` / `wf-tab-plan` **Execution plan** — goal, progress bar, step cards; `wf-tab-compare` **Planned vs executed** — planned/added breakdown; `wf-tab-timeline` **Timeline** — event history with count badge; only the selected tab's content is mounted); empty state has help copy + **Ask agent to create plan** (`wf-ask-plan`, sends a message asking for `workflow_plan` when the agent skipped it) (`wf-*` test ids)
-│   └── DebugTab.tsx      captured model calls: list (purpose/status/attempt/sizes) + detail views Request / Response / Stream events, Copy view, Clear, disabled banner
+│   └── DebugTab.tsx      captured model calls: list (purpose/status/attempt/sizes) + detail views Request / Response / Stream events, JSON syntax highlighting (`dbg-tok-key|string|number|bool|null|punct`), Copy view, Clear, disabled banner
 ├── pages/
 │   ├── Pages.tsx         page switch
 │   ├── ToolsPage.tsx     builtin tools + custom YAML tool list + YAML editor modal (template, save) + MCP summary
@@ -230,7 +230,7 @@ Rendering per `level`:
   `data-open`, `data-rounds` = visible rounds, `data-steps` = all rounds, `data-live` while the
   turn is active, collapsed by default). Its header is the old reasoning header style
   (`Brain`, `Thinking`/`Thought`, `· N rounds` when N > 1 or while active with 1 round,
-  first-line preview, reasoning-token estimate, tool count, chevron); the body lists rounds
+  duration, total tokens (input+output), tool count, chevron; no reasoning preview); the body lists rounds
   with `Round N` + time + ↑/↓ tokens, the reasoning (`data-testid="turnstep-reasoning"`,
   11.5 px muted pre-wrap) and the round's narration. In `everything` mode each work round
   also renders its `ToolCard`s with results and waiting-approval state; in `thinking` mode
@@ -297,19 +297,23 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
   `useSmoothText` at `startAt` and switches to the normal `<Markdown>` when caught up
   (`onDone` clears `revealRef`). If the reveal had already completed, the message renders
   statically.
-- The thinking header (`TurnThinking`) shows `Thinking · N rounds` / `Thought · N rounds`
-  + first-line preview + whole token estimate (`Math.round(len/4)` via `fmtTokens`), click
-  toggles the body (11.5 px muted pre-wrap reasoning, `turnstep--live` with caret while live).
+- `TurnThinking` accepts `startedAt`/`durationMs` (task-level turn timing) and sums real
+  per-message `usage` (input + output; cached in the tooltip) and tool-call count. Its
+  collapsed header shows `Thinking`/`Thought`, `· N rounds`, then `turn-duration`,
+  `turn-tokens` (`6.8k tok`) and `turn-tools` (`2 tools`); there is no first-line reasoning
+  preview anymore. While active a 250 ms ticker updates `nowMs` so elapsed time ticks live.
 - `useLayoutEffect` on `detail.messages.length`/`liveActive`/pending counts keeps the scroll
   pinned to the bottom when `atBottom`; the LiveText `onGrow` callback scrolls during the
   reveal (only when `atBottomRef.current`).
 - `Markdown` hoists its `remarkPlugins`/`rehypePlugins`/`components` constants so memoised
   blocks keep stable identities; `rich`/`plain` variants are `React.memo` on `text`.
 - Task header: `.tv__titleblock` is `flex: 1 1 auto; min-width: 0` so the title takes the
-  leftover header width while `.tv__controls` stays a single right-hand row (state pill, PRs,
-  agent chip, approval, reload/compact/learn) — the model/effort pickers now sit in the
-  composer footer, so the header is one compact line (about 48 px tall) with no workdir path.
-  Quick chats keep only the title + state pill in the header. The status-bar cost segment has **no** hover tooltip — the cost
+  leftover header width while `.tv__controls` stays a single right-hand row (Skills dropdown
+  `skills-pill`/`skills-menu`, Workflow toggle `workflow-toggle` + `workflow-toggle-state`
+  (tasks only, off by default), state pill, PRs, agent chip, approval, reload/compact/learn)
+  — the model/effort pickers now sit in the composer footer, so the header is one compact
+  line (about 48 px tall) with no workdir path. Quick chats keep only the title + Skills
+  dropdown + state pill in the header. The status-bar cost segment has **no** hover tooltip — the cost
   derivation is help text under the status-bar toggles in `SettingsPage.tsx`
   (`data-testid="status-cost-help"`).
 
@@ -346,7 +350,11 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
 `TaskView.tsx` (itself lazy-loaded by `App.tsx` with a `Suspense` boundary):
 
 - Header: a single compact row — editable title (`data-testid="task-title"`) on the left;
-  right-hand controls: task state pill (`task-state-pill` → Active/Done/Abandoned), PR dialog
+  right-hand controls: **Skills** dropdown (`skills-pill` → portal `skills-menu` of
+  `skill-option` rows with checkboxes + enable-all/none; saves `skills_enabled` via
+  `patchTask`), **Workflow** on/off toggle (`workflow-toggle`, `data-enabled` 0/1,
+  `workflow-toggle-state`; tasks only, off by default; saves `workflow_enabled` via
+  `patchTask`), task state pill (`task-state-pill` → Active/Done/Abandoned), PR dialog
   button (`pr-button`, `pr-count`, tasks only), agent chip (`task-agent-chip`, tasks only),
   approval pill (`approval-pill`, non-quick; quick chats have read-only web tools only),
   and for tasks the icon buttons *Reload context* (`reload-context`), *Compact*
@@ -366,7 +374,8 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
   unless the debug tab is selected and capture is on; regular tasks fall back to `chat` when
   the debug tab is open while capture is off. Runtime status badges: number of changed files
   on Changes, `done/total` steps on Workflow (`workflow-badge`), pending approvals indicator.
-- Quick chats therefore use the simple chat layout: title + state pill in the header, chat
+- Quick chats therefore use the simple chat layout: title + Skills dropdown + state pill in
+  the header (no Workflow toggle), chat
   transcript and composer (with model/effort pickers), with the quick-chat empty-state copy
   and no Files/Changes/Review/Workflow tabs, no `@` mentions, no PR/reload/compact/learn
   buttons, and no terminal panel.
@@ -482,7 +491,10 @@ finishes fills it in automatically. The Refresh button calls `fetchChanges(id, t
 
 Local state only: `path` (default task workdir), `data` (`GET /review/status?path=`), sections
 (working copy files + diff, branch compare `base`/`compare` selects → `/review/diff?mode=branch&base=&head=`,
-stashes → diff, commits → files + diff), a "Run" button and auto-run on mount. Status and diff
+stashes → diff, commits → files + diff), a "Run" button and auto-run on mount. The folder
+dropdown (`repo-picker` → `repo-menu`) lists **only the folders loaded into the task**
+(`[task.workdir, ...task.extra_dirs]`, labelled “Task folders”; `repo-option` carries
+`data-path`), never recent locations and no arbitrary folder browser. Status and diff
 results are served from the backend's short-lived ReviewService cache on repeated tab opens;
 the explicit **Refresh** button requests both with `refresh=1` (fresh git probes, parallelized
 on the backend).
@@ -491,7 +503,9 @@ on the backend).
 
 See [08 §4](08-workflows-engine.md#4-gui-rendering-workflowtabtsx). Reads-only from
 `task.workflow` (no API calls); the live plan comes from `task.updated` / `workflow.updated`.
-Empty state when `task.workflow` is null (waiting copy + `wf-ask-plan` button); otherwise three sub-tabs (`wf-tabs`:
+Empty state when `task.workflow` is null: if the task's Workflow toggle is off it shows the
+“Workflow planning is off for this task” copy with `wf-ask-plan` disabled; when on it shows
+the waiting copy + enabled `wf-ask-plan` button; otherwise three sub-tabs (`wf-tabs`:
 `wf-tab-plan` default **Execution plan** with goal/progress/diagram, `wf-tab-compare`
 **Planned vs executed** with `PlanBreakdown`, `wf-tab-timeline` **Timeline** with history and
 count badge). Only the selected sub-tab's content is in the DOM (`data-testid="wf-tab-panel"`
@@ -573,7 +587,10 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   (`home-list`, `home-new-task`, `home-quick-chat`, `home-search`, `home-row[data-kind]`,
   `home-quick-section`, `home-task-section`, `home-pages`, `pages-sheet`, `home-page-<page>`); at ≥ 861 px `.home` is `display: none`.
 - Sidebar / prompt / file / terminal test ids: `new-menu`, `new-menu-popover`, `new-task`,
-  `new-quick-chat`, `copy-user-message`, `file-context-menu`, `file-menu-rename`,
+  `new-quick-chat`, `copy-user-message`, `skills-pill`, `skills-menu`, `skill-option`,
+  `workflow-toggle`, `workflow-toggle-state`, `turn-duration`, `turn-tokens`, `turn-tools`,
+  `server-switcher-statusbar`, `app-version`, `repo-picker`, `repo-menu`, `repo-option`,
+  `debug-json`, `dbg-tok-key`, `file-context-menu`, `file-menu-rename`,
   `file-menu-duplicate`, `file-menu-copy-path`, `file-menu-copy-contents`, `file-menu-delete`,
   `rename-file-input`, `rename-file-confirm`, `confirm-delete-file`, `terminal-rail`,
   `terminal-open`, `terminal-pane`, `terminal-resize`, `terminal-tab`, `terminal-tab-name`,
@@ -660,9 +677,12 @@ pane on the right for the selected file (`changes-file-view`).
   switches and opens the task) and `createQuickChat` (always the local profile: creates the
   quick chat through `apiFor(local)` while a remote server is active, then switches back and
   opens it).
-- UI: `components/ServerSwitcher.tsx` renders only the sidebar `Live · <name>` chip (the
-  status-bar backend segment was removed and `drop-statusbar-backend` migrates old configs);
-  its portal-rendered popover lists every server with status dot, URL/version, active check,
+- UI: `components/ServerSwitcher.tsx` renders the status-bar `Live · <name>` chip as the
+  **first element of the status bar** (`server-switcher-statusbar`; the status bar starts
+  after the full-height sidebar, and the version `vX.Y.Z` is its last item); the old sidebar
+  chip and the removable `backend` status-bar segment are gone (`drop-statusbar-backend`
+  migrates old configs);
+  its portal-rendered popover opens upward and lists every server with status dot, URL/version, active check,
   click-to-switch and *Manage servers…*. Settings → Backend lists the servers (status,
   *local*/*default* badges, *Use as default*, *Remove*), *Check connections* and the
   *Add & connect* form. `NewTaskDialog` has a Server `<select>`: for the active server it

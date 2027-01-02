@@ -91,6 +91,46 @@ def public_task(task: dict[str, Any] | None) -> dict[str, Any] | None:
         return task
     return {k: v for k, v in task.items() if k not in _TASK_PRIVATE_FIELDS}
 
+
+MAX_SKILL_SELECTION = 200
+
+
+def _skills_selection(task: dict[str, Any]) -> list[str] | None:
+    """Per-conversation skill selection stored on a task: None = default catalog behavior."""
+    raw = task.get("skills_enabled")
+    if not isinstance(raw, list):
+        return None
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        name = item.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def _clean_skills_enabled(value: Any) -> list[str] | None:
+    """Validate the API/task ``skills_enabled`` field (a list of skill names, or null)."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError("skills_enabled must be a list of skill names or null")
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("skills_enabled entries must be skill names")
+        name = item.strip()
+        if not name:
+            continue
+        if len(name) > 120:
+            raise ValueError("skill name is too long")
+        if name not in out:
+            out.append(name)
+    if len(out) > MAX_SKILL_SELECTION:
+        raise ValueError(f"too many selected skills (max {MAX_SKILL_SELECTION})")
+    return out
+
 # Files-tab editor + project search limits (parameters of the product, not secrets).
 WORKFILE_MAX_WRITE = 2_000_000
 SEARCH_SKIP_DIRS = {
@@ -962,6 +1002,9 @@ class TaskSession:
         if str(fresh.get("kind") or "task") == "quick":
             await finish(False, "Quick chats have no workspace or workflow plan.")
             return
+        if not bool(fresh.get("workflow_enabled")):
+            await finish(False, "Workflow planning is off for this task — enable the Workflow toggle in the task header first.")
+            return
         existing = fresh.get("workflow")
         if isinstance(existing, dict) and existing.get("steps"):
             await finish(
@@ -995,6 +1038,9 @@ class TaskSession:
         fresh = db.get_task(task_id) or task
         if str(fresh.get("kind") or "task") == "quick":
             await finish(False, "Quick chats have no workspace or workflow plan.")
+            return
+        if not bool(fresh.get("workflow_enabled")):
+            await finish(False, "Workflow planning is off for this task — enable the Workflow toggle in the task header first.")
             return
         current = fresh.get("workflow")
         if not isinstance(current, dict) or not current.get("steps"):
@@ -1737,11 +1783,14 @@ class Runtime:
         send_mode: str | None = None,
         kind: str = "task",
         subagents_enabled: bool = True,
+        workflow_enabled: bool = False,
+        skills_enabled: list[Any] | None = None,
         extra_dirs: list[Any] | None = None,
         defer_baseline: bool = False,
     ) -> dict[str, Any]:
         settings = self.settings
         kind = kind if kind in ("task", "quick") else "task"
+        skills_selection = _clean_skills_enabled(skills_enabled)
         agent = self.resolve_agent(agent_id or "default")
         if agent is None:
             raise ValueError("no agent profiles exist")
@@ -1781,6 +1830,8 @@ class Runtime:
             agent_id=agent.id,
             kind=kind,
             subagents_enabled=bool(subagents_enabled) if kind == "task" else False,
+            workflow_enabled=bool(workflow_enabled) if kind == "task" else False,
+            skills_enabled=skills_selection,
             workdir=str(wd) if wd else "",
             extra_dirs=extras,
             provider_id=provider_id,
@@ -1871,7 +1922,9 @@ class Runtime:
         wd = Path(task["workdir"]) if (task.get("workdir") and kind == "task") else None
         git_root = self.tracker.git_root(str(wd)) if (wd and not quick) else None
         has_git = git_root is not None
-        workflow_text = workflow_mod.PROMPT_INSTRUCTIONS if kind == "task" else ""
+        workflow_on = kind == "task" and bool(task.get("workflow_enabled"))
+        workflow_text = workflow_mod.PROMPT_INSTRUCTIONS if workflow_on else ""
+        skills_selection = _skills_selection(task)
         subagents_on = kind == "task" and subagents_enabled_for(task, agent, settings)
         payload = build_epoch_payload(
             agent=agent,
@@ -1888,6 +1941,8 @@ class Runtime:
             workflow_text=workflow_text,
             kind=kind,
             subagents_enabled=subagents_on,
+            workflow_enabled=workflow_on,
+            skills_enabled=skills_selection,
         )
         cfg = self.sm.get_provider_config(task["provider_id"])
         mspec = cfg.model(task["model"]) if cfg else None
@@ -1903,7 +1958,7 @@ class Runtime:
             f"epoch_meta:{task_id}",
             {
                 "memory_hash": "" if quick else sha256_text(memory_snap.get("memory", "") + "\x00" + memory_snap.get("user", "")),
-                "skills_hash": "" if quick else (sha256_text(dumps(self.skills.index(disabled=settings.skills.disabled, max_items=999, desc_limit=50))) if settings.skills.enabled else ""),
+                "skills_hash": "" if quick else self._skills_hash_for(task),
             },
         )
         if updated:
@@ -1928,6 +1983,19 @@ class Runtime:
             workspace=roots,
             git_branch=_read_git_branch(git_root),
             git_root=str(git_root or ""),
+            skills_enabled=_skills_selection(task),
+        )
+
+    def _skills_hash_for(self, task: dict[str, Any]) -> str:
+        if not self.settings.skills.enabled:
+            return ""
+        selection = _skills_selection(task)
+        return sha256_text(
+            dumps(
+                self.skills.index(
+                    disabled=self.settings.skills.disabled, max_items=999, desc_limit=50, only=selection,
+                )
+            )
         )
 
     def _epoch_drifted(self, task: dict[str, Any]) -> bool:
@@ -1936,18 +2004,31 @@ class Runtime:
         meta = self.db.kv_get(f"epoch_meta:{task['id']}", {}) or {}
         snap = self.memory.snapshot() if self.settings.memory.enabled else {"memory": "", "user": ""}
         mem_hash = sha256_text(snap.get("memory", "") + "\x00" + snap.get("user", ""))
-        skills_hash = sha256_text(dumps(self.skills.index(disabled=self.settings.skills.disabled, max_items=999, desc_limit=50))) if self.settings.skills.enabled else ""
+        skills_hash = self._skills_hash_for(task)
         return mem_hash != meta.get("memory_hash") or skills_hash != meta.get("skills_hash")
 
     def update_task(self, task_id: str, **fields: Any) -> dict[str, Any]:
         task = self.db.get_task(task_id)
         if task is None:
             raise ValueError("task not found")
-        allowed = {"title", "approval_mode", "send_mode", "reasoning_effort", "extra_dirs", "lifecycle"}
+        allowed = {
+            "title", "approval_mode", "send_mode", "reasoning_effort", "extra_dirs", "lifecycle",
+            "workflow_enabled", "skills_enabled",
+        }
         clean: dict[str, Any] = {}
         rebuild_epoch = False
         if str(task.get("kind") or "task") == "quick" and "extra_dirs" in fields:
             raise ValueError("this conversation has no workspace folders")
+        if "workflow_enabled" in fields:
+            if str(task.get("kind") or "task") == "quick":
+                if fields["workflow_enabled"]:
+                    raise ValueError("quick chats have no workflow plan")
+            else:
+                clean["workflow_enabled"] = 1 if fields["workflow_enabled"] else 0
+                rebuild_epoch = True
+        if "skills_enabled" in fields:
+            clean["skills_enabled"] = _clean_skills_enabled(fields["skills_enabled"])
+            rebuild_epoch = True
         if "lifecycle" in fields:
             life = str(fields["lifecycle"] or "").strip().lower()
             if life not in ("active", "done", "abandoned"):
@@ -2204,7 +2285,7 @@ class Runtime:
             block = attachments_mod.attachments_block(att_rows, self.paths.home)
             text = f"{text}\n\n{block}" if text else block
             base_meta["attachments"] = [attachments_mod.public_attachment(r) for r in att_rows]
-        if kind == "task":
+        if kind == "task" and bool(task.get("workflow_enabled")):
             status = workflow_mod.status_text(task.get("workflow"))
             if status:
                 text = text + "\n\n" + status
@@ -2690,12 +2771,16 @@ class Runtime:
         for w in self.workspace(task):
             if not w.get("primary") and w.get("path"):
                 extra_roots[str(w["name"])] = Path(str(w["path"]))
+        selection = _skills_selection(task)
+        if str(task.get("kind") or "task") == "quick" and selection is None:
+            selection = []  # quick chats default to no skills until selected per chat
         return ToolContext(
             workdir=self._task_fs_root(task),
             task_id=task["id"],
             settings=self.settings,
             memory=self.memory,
             skills=self.skills,
+            skills_enabled=selection,
             server_url=self.server_url,
             token=self.token,
             bin_dir=self.paths.bin_dir,

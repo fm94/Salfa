@@ -79,6 +79,9 @@ test('connects and shows the landing screen on a fresh install', async ({ page }
   await expect(page.getByTestId('statusbar')).toContainText('Idle');
   await expect(page.getByTestId('statusbar')).toContainText('mock');
   await expect(page.getByTestId('landing')).toHaveCount(0);
+  // bottom-right shows the software version, not "prompt epoch"
+  await expect(page.getByTestId('statusbar')).not.toContainText('prompt epoch');
+  await expect(page.getByTestId('app-version')).toHaveText(/^v\d+\.\d+\.\d+/);
 });
 
 test('task terminal: bottom tabbed collapsible shell opens in the task directory', async ({ page }) => {
@@ -366,6 +369,16 @@ test('review tab: branch compare, stash and commit diffs', async ({ page }) => {
   await expect(page.getByTestId('review-tab')).toBeVisible();
   await expect(page.getByTestId('repo-picker')).toContainText('.repo');
   await expect(page.locator('.review__bar')).toContainText('main');
+
+  // the folder dropdown only lists folders loaded into this task — no recent locations/browser
+  await page.getByTestId('repo-picker').click();
+  const folderMenu = page.getByTestId('repo-menu');
+  await expect(folderMenu).toContainText('Task folders');
+  await expect(page.getByTestId('repo-option')).toHaveCount(1);
+  await expect(page.getByTestId('repo-option').first()).toHaveAttribute('data-path', /\.repo$/);
+  await expect(folderMenu).not.toContainText('Recent locations');
+  await expect(folderMenu).not.toContainText('Choose a folder');
+  await page.getByTestId('repo-picker').click();
 
   // compare the current branch with feature/calc
   await page.getByTestId('compare-run').click();
@@ -687,6 +700,32 @@ test('task view: compact single-row header, composer pickers and sidebar New but
   expect(Math.abs(headerLayout.titleTop - headerLayout.controlsTop)).toBeLessThan(12);
   expect(headerLayout.titleRight).toBeLessThanOrEqual(headerLayout.controlsLeft + 2);
 
+  // layout: sidebar spans the full height; the status bar starts after the sidebar, with the
+  // server switcher as its first element and the version at the far right.
+  const layout = await page.evaluate(() => {
+    const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect();
+    const status = document.querySelector('[data-testid="statusbar"]')!.getBoundingClientRect();
+    const switcher = document.querySelector('[data-testid="server-switcher-statusbar"]')!.getBoundingClientRect();
+    const statusPill = document.querySelector('.sb-pill')!.getBoundingClientRect();
+    const app = document.querySelector('.app')!.getBoundingClientRect();
+    const firstIsSwitcher = !!document.querySelector('[data-testid="statusbar"]')!.firstElementChild?.querySelector('[data-testid="server-switcher-statusbar"]');
+    return {
+      appBottom: app.bottom, sidebarBottom: sidebar.bottom, sidebarRight: sidebar.right,
+      statusLeft: status.left, statusBottom: status.bottom, switcherLeft: switcher.left,
+      pillLeft: statusPill.left, firstIsSwitcher,
+    };
+  });
+  expect(layout.firstIsSwitcher).toBe(true);
+  expect(layout.sidebarBottom).toBeGreaterThanOrEqual(layout.statusBottom - 2);
+  expect(layout.sidebarBottom).toBeGreaterThanOrEqual(layout.appBottom - 2);
+  expect(layout.statusLeft).toBeGreaterThanOrEqual(layout.sidebarRight - 2);
+  expect(layout.switcherLeft).toBeLessThan(layout.pillLeft);
+
+  // new header controls: workflow is off by default; the skills picker is present
+  await expect(page.getByTestId('workflow-toggle')).toHaveAttribute('data-enabled', '0');
+  await expect(page.getByTestId('workflow-toggle-state')).toHaveText('off');
+  await expect(page.getByTestId('skills-pill')).toBeVisible();
+
   // model + effort moved from the header into the composer footer before send
   await expect(page.locator('.tv__head').getByTestId('model-picker')).toHaveCount(0);
   await expect(page.locator('.tv__head').getByTestId('effort-picker')).toHaveCount(0);
@@ -712,6 +751,8 @@ test('quick chat: no workspace, no tabs, just the system prompt', async ({ page 
   await expect(page.locator('.tv__tabs')).toHaveCount(0);
   await expect(page.getByTestId('approval-pill')).toHaveCount(0);
   await expect(page.getByTestId('reload-context')).toHaveCount(0);
+  await expect(page.getByTestId('workflow-toggle')).toHaveCount(0);
+  await expect(page.getByTestId('skills-pill')).toBeVisible();
   await expect(page.getByTestId('chat-empty-title')).toHaveCount(0);
   await expect(page.locator('.chat-empty__title')).toContainText('Quick chat');
   await expect(page.getByTestId('quick-chats-section')).toBeVisible();
@@ -760,7 +801,62 @@ test('quick chat header gives the title the remaining horizontal space (long tit
   expect(sizes.titleScroll).toBeLessThanOrEqual(sizes.titleClient + 1);
 });
 
-test('multiple servers: add remote backend, switch from sidebar, create task on it, quick chats stay local', async ({ page }) => {
+test('skills dropdown chooses which skills enter a task or quick chat prompt', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E skills picker');
+  const pill = page.getByTestId('skills-pill');
+  await expect(pill).toBeVisible();
+  await expect.poll(async () => Number(await pill.getAttribute('data-skills-total'))).toBeGreaterThan(0);
+  const total = Number(await pill.getAttribute('data-skills-total'));
+  // tasks default to every globally enabled skill
+  await expect(pill).toHaveAttribute('data-skills-on', String(total));
+
+  await pill.click();
+  const menu = page.getByTestId('skills-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu).toContainText('Skills for this chat');
+  await expect(menu).toContainText('name and description');
+  expect(await page.getByTestId('skill-option').count()).toBeGreaterThanOrEqual(total);
+  const debugOpt = page.locator('[data-testid="skill-option"][data-skill-name="debugging"]');
+  await expect(debugOpt).toHaveAttribute('data-checked', '1');
+  await debugOpt.locator('input[type=checkbox]').click();
+  await expect(debugOpt).toHaveAttribute('data-checked', '0');
+  await expect(pill).toHaveAttribute('data-skills-on', String(total - 1));
+
+  // persisted on the task (per-chat selection, epoch rebuilt server-side)
+  const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
+  const taskId = await page.locator('.task-item.is-active').getAttribute('data-task-id');
+  const readTask = async (id: string) => {
+    const r = await page.request.get(`/api/tasks/${id}`, { headers: { 'x-salfa-token': token } });
+    return (await r.json()).task as { skills_enabled: string[] | null };
+  };
+  await expect.poll(async () => (await readTask(taskId || '')).skills_enabled?.includes('debugging')).toBe(false);
+
+  // enable it back from the same dropdown
+  await debugOpt.locator('input[type=checkbox]').click();
+  await expect(debugOpt).toHaveAttribute('data-checked', '1');
+  await expect(pill).toHaveAttribute('data-skills-on', String(total));
+  await expect.poll(async () => (await readTask(taskId || '')).skills_enabled?.includes('debugging')).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
+  // quick chats start with no skills and can opt into individual ones before sending
+  await openQuickChat(page);
+  const quickPill = page.getByTestId('skills-pill');
+  await expect(quickPill).toHaveAttribute('data-skills-on', '0');
+  await quickPill.click();
+  await expect(page.getByTestId('skills-menu')).toBeVisible();
+  const quickOpt = page.locator('[data-testid="skill-option"][data-skill-name="debugging"]');
+  await expect(quickOpt).toHaveAttribute('data-checked', '0');
+  await quickOpt.locator('input[type=checkbox]').click();
+  await expect(quickOpt).toHaveAttribute('data-checked', '1');
+  await expect(quickPill).toHaveAttribute('data-skills-on', '1');
+  const quickId = await page.locator('.task-item.is-active').getAttribute('data-task-id');
+  await expect.poll(async () => (await readTask(quickId || '')).skills_enabled).toEqual(['debugging']);
+  await page.keyboard.press('Escape');
+});
+
+test('multiple servers: add remote backend, switch from status bar, create task on it, quick chats stay local', async ({ page }) => {
   const REMOTE_HOME = path.join(E2E_DIR, '.home-remote');
   const REMOTE_REPO = path.join(E2E_DIR, '.repo-remote');
   fs.rmSync(REMOTE_HOME, { recursive: true, force: true });
@@ -810,7 +906,7 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     }, { timeout: 20_000 }).toBe(true);
 
     await boot(page);
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Local');
 
     // Settings → Backend: the local server is listed by default; add the remote one
     await page.locator('.navitem', { hasText: 'Settings' }).click();
@@ -864,19 +960,21 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await page.unroute('http://127.0.0.1:8793/api/system/restart');
     await page.unroute('http://127.0.0.1:8793/api/health');
 
-    // Sidebar server chip lists every server (with live status dots) and switches the default;
-    // the status bar no longer duplicates the switcher.
-    await expect(page.getByTestId('server-switcher-statusbar')).toHaveCount(0);
-    await page.getByTestId('server-switcher-sidebar').click();
+    // The status bar starts with the server chip, listing every server (with live status dots)
+    // and switching the default; the sidebar no longer carries a duplicate.
+    await expect(page.getByTestId('server-switcher-sidebar')).toHaveCount(0);
+    const firstStatusChild = await page.getByTestId('statusbar').evaluate((el) => !!el.firstElementChild?.querySelector('[data-testid="server-switcher-statusbar"]'));
+    expect(firstStatusChild).toBe(true);
+    await page.getByTestId('server-switcher-statusbar').click();
     await expect(page.getByTestId('server-menu')).toBeVisible();
     await expect(page.getByTestId('server-option')).toHaveCount(2);
     await expect(page.locator('[data-testid="server-option"][data-server-name="Remote Box"] .srv-dot.is-online')).toBeVisible();
     await page.locator('[data-testid="server-option"][data-server-name="Remote Box"]').click();
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
 
     // Quick chat has no server picker: it always creates on the local server (and switches back)
     await openQuickChat(page);
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Local');
     await expect(page.getByTestId('task-view')).toBeVisible();
     await expect(page.locator('.tv__meta')).toHaveCount(0);
     const remoteBefore = await (await fetch('http://127.0.0.1:8793/api/tasks', { headers: { 'x-salfa-token': remoteToken } })).json();
@@ -900,7 +998,7 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await page.getByTestId('create-task').click();
     await expect(page.getByTestId('task-view')).toBeVisible();
     await expect(page.getByTestId('task-title')).toHaveText('Remote task');
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
     await expect.poll(async () => {
       const r = await fetch('http://127.0.0.1:8793/api/tasks', { headers: { 'x-salfa-token': remoteToken } });
       const j = await r.json();
@@ -910,7 +1008,7 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     // Reload: the remote default + server list persist (local token comes from page injection)
     await page.reload();
     await expect(page.locator('.app')).toBeVisible();
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
     await expect(page.getByTestId('task-title')).toHaveText('Remote task');
     await page.locator('.navitem', { hasText: 'Settings' }).click();
     await page.getByTestId('settings-nav-backend').click();
@@ -922,16 +1020,16 @@ test('multiple servers: add remote backend, switch from sidebar, create task on 
     await page.evaluate(() => localStorage.clear());
     await page.reload();
     await expect(page.locator('.app')).toBeVisible();
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Remote Box');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
     await page.locator('.navitem', { hasText: 'Settings' }).click();
     await page.getByTestId('settings-nav-backend').click();
     await expect(page.locator('[data-testid="server-row"]')).toHaveCount(2);
     await expect(page.locator('[data-testid="server-row"][data-active="1"]')).toHaveAttribute('data-server-name', 'Remote Box');
 
     // Leave the shared fixture on the local server so later tests boot normally.
-    await page.getByTestId('server-switcher-sidebar').click();
+    await page.getByTestId('server-switcher-statusbar').click();
     await page.locator('[data-testid="server-option"][data-server-name="Local"]').click();
-    await expect(page.getByTestId('server-switcher-sidebar')).toContainText('Live · Local');
+    await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Local');
 
     // Modify an existing server: the modal is prefilled, saves the new name and closes
     await page.locator('.navitem', { hasText: 'Settings' }).click();
@@ -1031,6 +1129,16 @@ test('multi-root workspace: extra folder, root switcher and cross-root search', 
   await expect(page.locator('.tv__meta')).toHaveCount(0);
   await expect(page.getByTestId('task-agent-chip')).toHaveText('Default');
 
+  // Review folder dropdown lists only the two task folders, never recent locations
+  await page.getByTestId('tab-review').click();
+  await expect(page.getByTestId('review-tab')).toBeVisible();
+  await page.getByTestId('repo-picker').click();
+  await expect(page.getByTestId('repo-menu')).toContainText('Task folders');
+  await expect(page.getByTestId('repo-option')).toHaveCount(2);
+  await expect(page.getByTestId('repo-option').nth(1)).toContainText('e2e-other');
+  await expect(page.getByTestId('repo-menu')).not.toContainText('Recent locations');
+  await expect(page.getByTestId('repo-menu')).not.toContainText('Choose a folder');
+
   await page.getByTestId('tab-files').click();
   const rootSel = page.getByTestId('root-select');
   await expect(rootSel).toBeVisible();
@@ -1123,17 +1231,35 @@ test('@ mentions reference files and symbols like Copilot', async ({ page }) => 
   await expect(page.locator('.chat__inner')).toContainText('Mock reply:');
 });
 
-test('workflow tab: agent plans the task, steps turn green, added steps and full timeline are shown', async ({ page }) => {
+test('workflow tab: toggle gates planning, steps turn green, added steps and full timeline are shown', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E workflow');
+  // workflow planning is off by default: no workflow prompt/tools are sent
+  const toggle = page.getByTestId('workflow-toggle');
+  await expect(toggle).toHaveAttribute('data-enabled', '0');
+  await expect(page.getByTestId('workflow-toggle-state')).toHaveText('off');
   await page.getByTestId('tab-workflow').click();
   const wf = page.getByTestId('workflow-tab');
   await expect(wf).toBeVisible();
   await expect(wf).toHaveAttribute('data-has-plan', '0');
-  await expect(wf).toContainText('Waiting for the agent to plan this task');
-  await expect(page.getByTestId('wf-ask-plan')).toBeVisible();
-  await expect(page.getByTestId('wf-empty-help')).toContainText('workflow_plan');
+  await expect(wf).toContainText('Workflow planning is off for this task');
+  await expect(page.getByTestId('wf-ask-plan')).toBeDisabled();
   await expect(page.locator('[data-testid="wf-stage"]')).toHaveCount(0); // old palette is gone
+
+  // with the toggle off a mock workflow_plan call is rejected and no plan appears
+  await page.getByTestId('tab-chat').click();
+  await send(page, 'mock:wfplan Skipped :: A | B');
+  await expect(page.locator('.chat__inner')).toContainText('Workflow planning is off for this task');
+  await expect(page.getByTestId('workflow-badge')).toHaveCount(0);
+
+  // turning the toggle on injects the workflow instructions/tools and unlocks planning
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('data-enabled', '1');
+  await expect(page.getByTestId('workflow-toggle-state')).toHaveText('on');
+  await page.getByTestId('tab-workflow').click();
+  await expect(wf).toContainText('Waiting for the agent to plan this task');
+  await expect(page.getByTestId('wf-ask-plan')).toBeEnabled();
+  await expect(page.getByTestId('wf-empty-help')).toContainText('workflow_plan');
 
   // the agent creates the plan when the task starts
   await page.getByTestId('tab-chat').click();
@@ -1424,7 +1550,7 @@ test('assistant replies stream progressively and thinking is collapsed until exp
   const tt = page.getByTestId('turn-thinking').last();
   await expect(tt).toHaveAttribute('data-open', '0');
   await expect(tt.getByTestId('turn-thinking-body')).toHaveCount(0);
-  await expect(tt).toContainText('Thinking');
+  await expect(tt).toContainText('Thought');
   // collapsed header: icon + label must be laid out as a flex row with a real gap and the
   // small thinking font (a missing .reasoning__head rule glued the brain SVG to "Thought").
   const collapsedHeader = await tt.getByTestId('turn-thinking-toggle').evaluate((el) => {
@@ -1496,7 +1622,7 @@ test('live thinking appears once and folds into the turn section while streaming
   const tt = page.getByTestId('turn-thinking').last();
   await expect(tt).toHaveAttribute('data-rounds', '1');
   await expect(tt).toHaveAttribute('data-open', '0');
-  await expect(tt).toContainText('Thinking');
+  await expect(tt).toContainText('Thought');
   await tt.getByTestId('turn-thinking-toggle').click();
   await expect(tt.getByTestId('turnstep-reasoning')).toContainText('Thinking about the request.');
   await expect(tt.getByTestId('turn-step')).toHaveCount(1);
@@ -1513,6 +1639,36 @@ test('gateway inline <think> blocks become the turn thinking section', async ({ 
   await expect(tt).toHaveAttribute('data-open', '0');
   await tt.getByTestId('turn-thinking-toggle').click();
   await expect(tt.getByTestId('turnstep-reasoning')).toContainText('hidden chain of thought');
+});
+
+test('turn header shows total time, tokens and tool count instead of the reasoning preview', async ({ page }) => {
+  await boot(page);
+  await createTask(page, 'E2E turn metrics');
+
+  // single reasoning round: the collapsed header no longer previews the thinking text,
+  // instead showing duration + token count next to "Thought"
+  await send(page, 'mock:reason hidden preview text');
+  await expect(page.locator('.chat__inner')).toContainText('hidden preview text');
+  const tt = page.getByTestId('turn-thinking').last();
+  await expect(tt).toHaveAttribute('data-open', '0');
+  await expect(tt.locator('.reasoning__preview')).toHaveCount(0);
+  await expect(tt).not.toContainText('Thinking about the request.');
+  await expect(tt.getByTestId('turn-duration')).toHaveText(/\d+(\.\d+)?(ms|s)|m/);
+  await expect(tt.getByTestId('turn-tokens')).toContainText('tok');
+  // the token figure is the real model usage sum, and its tooltip breaks input/output down
+  await expect(tt.getByTestId('turn-tokens')).toHaveAttribute('title', /input .*cached .*output/);
+
+  // tool turn: tools + total time and token usage are shown alongside "Thought"
+  await send(page, 'mock:reads README.md|src/math.js');
+  await expect(page.locator('.chat__inner')).toContainText('Done — read_file');
+  const tt2 = page.getByTestId('turn-thinking').last();
+  await expect(tt2).toHaveAttribute('data-rounds', '1');
+  await expect(tt2).toContainText('Thought');
+  await expect(tt2.locator('.reasoning__preview')).toHaveCount(0);
+  await expect(tt2.getByTestId('turn-tools')).toHaveText('2 tools');
+  await expect(tt2.getByTestId('turn-tokens')).toContainText('tok');
+  await expect(tt2.getByTestId('turn-duration')).toHaveText(/\d+(\.\d+)?(ms|s)|m/);
+  await expect(tt2.getByTestId('turn-duration')).toHaveAttribute('title', /Total time for this turn/);
 });
 
 test('web tools: listed on the Tools page and gated from Settings → Web access', async ({ page }) => {
@@ -1620,6 +1776,10 @@ test('debug tab: captures requests (system prompt, history) and responses when e
   // Request view: the exact outbound body — system prompt + messages + tool names
   const pre = page.getByTestId('debug-json');
   await expect(pre).toContainText('"system"');
+  // JSON syntax highlighting tokens are rendered (keys + strings + numbers)
+  await expect(pre.locator('.dbg-tok-key').first()).toBeVisible();
+  await expect(pre.locator('.dbg-tok-string').first()).toBeVisible();
+  await expect(pre.locator('.dbg-tok-key').first()).toHaveCSS('color', 'rgb(96, 165, 250)');
   await expect(pre).toContainText('Salfa');
   await expect(pre).toContainText('Operating rules');
   await expect(pre).toContainText('hello debug e2e');

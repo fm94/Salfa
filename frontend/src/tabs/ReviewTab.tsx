@@ -6,12 +6,11 @@ import {
   History, Loader2, RefreshCw, User,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { cls, dateTime, parseErrorText, relativeTime, shortenPath } from '../lib/format';
+import { basename, cls, dateTime, parseErrorText, relativeTime, shortenPath } from '../lib/format';
 import { useStore } from '../lib/store';
 import type { ReviewDiff, ReviewStatus, Task } from '../lib/types';
 import { DiffView, statusLetter } from '../components/DiffView';
 import { Button, EmptyState, InlineError, Select, useDismissable } from '../components/ui';
-import { DirBrowser } from '../components/DirBrowser';
 
 type Selection = { kind: 'working' } | { kind: 'branch'; base: string; head: string } | { kind: 'stash'; ref: string } | { kind: 'commit'; sha: string };
 
@@ -24,8 +23,15 @@ function selectionKey(s: Selection | null): string {
 }
 
 export function ReviewTab({ task }: { task: Task }) {
-  const meta = useStore((s) => s.meta);
   const toast = useStore((s) => s.toast);
+  const taskFolders = useMemo(() => {
+    const out: { name: string; path: string; primary: boolean }[] = [];
+    if (task.workdir) out.push({ name: basename(task.workdir) || 'root', path: task.workdir, primary: true });
+    for (const d of task.extra_dirs || []) {
+      if (d?.path) out.push({ name: d.name || basename(d.path) || d.path, path: d.path, primary: false });
+    }
+    return out;
+  }, [task.workdir, task.extra_dirs]);
   const [repoPath, setRepoPath] = useState<string | null>(null);
   const [status, setStatus] = useState<ReviewStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
@@ -38,8 +44,6 @@ export function ReviewTab({ task }: { task: Task }) {
   const [base, setBase] = useState('');
   const [compare, setCompare] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [browsing, setBrowsing] = useState(false);
-  const [recent, setRecent] = useState<string[]>(meta?.recent_dirs || []);
   const pickerRef = useDismissable<HTMLDivElement>(pickerOpen, () => setPickerOpen(false));
   const initialised = useRef(false);
 
@@ -83,7 +87,6 @@ export function ReviewTab({ task }: { task: Task }) {
         setSelection(null);
         setRepoPath(path);
       }
-      api.recentDirs().then((r) => setRecent(r.recent)).catch(() => undefined);
     } catch (err) {
       setStatusError(parseErrorText(err));
       setStatus(null);
@@ -139,24 +142,26 @@ export function ReviewTab({ task }: { task: Task }) {
         <div className="pop-anchor" ref={pickerRef}>
           <button className="repochip" onClick={() => setPickerOpen((o) => !o)} data-testid="repo-picker">
             <FolderOpen size={14} />
-            <span className="repochip__name">{repoPath ? (repoPath.split(/[\\/]/).filter(Boolean).pop() || repoPath) : 'Choose a repository…'}</span>
+            <span className="repochip__name">{repoPath ? (repoPath.split(/[\\/]/).filter(Boolean).pop() || repoPath) : 'Choose a task folder…'}</span>
             {repoPath && <span className="repochip__path mono truncate">{shortenPath(repoPath, 44)}</span>}
             <ChevronDown size={13} />
           </button>
           {pickerOpen && (
-            <div className="popover" style={{ top: 'calc(100% + 6px)', left: 0, minWidth: 340 }}>
-              <div className="menu__label">Recent locations</div>
-              {recent.length === 0 && <div className="menu__item" style={{ opacity: 0.5 }}>Nothing yet</div>}
-              {recent.map((r) => (
-                <button key={r} className={cls('menu__item', r === repoPath && 'is-active')} onClick={() => { setPickerOpen(false); void loadStatus(r); }} title={r}>
-                  <GitBranch size={13} />
-                  <span className="truncate grow">{shortenPath(r, 40)}</span>
+            <div className="popover" style={{ top: 'calc(100% + 6px)', left: 0, minWidth: 340 }} data-testid="repo-menu">
+              <div className="menu__label">Task folders</div>
+              {taskFolders.length === 0 && <div className="menu__item" style={{ opacity: 0.5 }}>No folders loaded in this task</div>}
+              {taskFolders.map((f) => (
+                <button
+                  key={`${f.primary ? 'primary' : 'extra'}:${f.path}`}
+                  className={cls('menu__item', (repoPath === f.path || repoPath === f.path.replace(/[\\/]+$/, '')) && 'is-active')}
+                  onClick={() => { setPickerOpen(false); void loadStatus(f.path); }}
+                  title={f.path} data-testid="repo-option" data-path={f.path}
+                >
+                  <FolderOpen size={13} />
+                  <span className="truncate grow">{f.name}{f.primary ? ' (primary)' : ''}</span>
+                  <small className="mono reproot">{shortenPath(f.path, 28)}</small>
                 </button>
               ))}
-              <div className="menu__sep" />
-              <button className="menu__item" onClick={() => { setPickerOpen(false); setBrowsing(true); }}>
-                <FolderOpen size={13} /> Choose a folder…
-              </button>
             </div>
           )}
         </div>
@@ -175,8 +180,7 @@ export function ReviewTab({ task }: { task: Task }) {
         <EmptyState
           icon={GitCompareArrows}
           title={statusError.includes('not a git') ? 'This folder is not a git repository' : 'Could not open this location'}
-          hint={<>{statusError.startsWith('not a git') ? 'The Review tab compares branches, stashes and history — pick a git repository or any folder inside one.' : statusError}</>}
-          action={<Button variant="secondary" onClick={() => setBrowsing(true)} icon={FolderOpen}>Choose another folder</Button>}
+          hint={<>{statusError.includes('not a git') ? 'The Review tab compares branches, stashes and history — pick one of this task\'s folders that is inside a git repository.' : statusError}</>}
         />
       )}
 
@@ -325,17 +329,11 @@ export function ReviewTab({ task }: { task: Task }) {
             )}
 
             {!diff && !diffLoading && !diffError && (
-              <EmptyState icon={GitCompareArrows} title="Pick a location to start" hint="Select a repository folder to inspect its working copy, compare branches, read stashes and commit history." action={<Button variant="secondary" icon={FolderOpen} onClick={() => setBrowsing(true)}>Choose a repository</Button>} />
+              <EmptyState icon={GitCompareArrows} title="Pick a task folder" hint="Select one of the folders loaded in this task to inspect its working copy, compare branches, read stashes and commit history." />
             )}
           </section>
         </div>
       )}
-
-      <DirBrowser
-        open={browsing} onClose={() => setBrowsing(false)} title="Choose a repository or a folder inside one"
-        selectLabel="Open this location"
-        onSelect={(p) => { setBrowsing(false); void loadStatus(p); }}
-      />
     </div>
   );
 }

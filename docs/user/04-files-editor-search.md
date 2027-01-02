@@ -135,8 +135,9 @@ the task was created is listed here, independent of whether the directory is a g
 ## The Review tab
 
 The Review tab is a git inspector, independent of the task's change tracking. At the top you
-pick a repository folder (defaults to the task's working directory; *Browse* to pick another
-one) and press **Run** to load its state:
+pick one of the folders loaded into this task (the primary working directory plus its extra
+workspace folders); the dropdown lists **only those task folders**, never recent locations,
+and there is no arbitrary folder browser here:
 
 - **Status** — branch, HEAD commit, dirty flag, number of changed files.
 - **Working copy** — files changed in the working tree or index vs `HEAD`, each with its diff;

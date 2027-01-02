@@ -5,7 +5,7 @@ Salfa has three long-term stores that make it better over time:
 | Store | File(s) | How the agent uses it |
 | --- | --- | --- |
 | **Memory** | `memory/MEMORY.md` (agent's own notes) and `memory/USER.md` (who you are) | a snapshot is injected into every task's system prompt; the agent can edit it with the `memory` tool |
-| **Skills** | `skills/…/SKILL.md` + bundled builtin skills | the *index* (name + description) is injected into every task; the agent loads the full body on demand with `skill_view` |
+| **Skills** | `skills/…/SKILL.md` + bundled builtin skills | the *index* (name + description) of the skills selected for the chat is injected into its system prompt; the agent loads the full body on demand with `skill_view` |
 | **Learnings** | `state.db` (inbox) | proposals from a manual reflection (Learn now) that you can accept, dismiss or undo |
 
 ## Skills
@@ -29,13 +29,22 @@ optionally supporting files (`references/`, `scripts/`, `assets/`).
 
 - The **Skills** page lists every skill (built-in and yours) with its category, description and
   an enable/disable toggle. Disabled skills are hidden from the index and from `skill_view`.
-- The agent sees the **skill index** in its system prompt (one line per skill: name, category,
-  description — bounded by Settings → *Skills index*: max items 40, description 160 chars) and
-  calls `skill_view(name)` to read the body (or `skill_view(name, file)` for a linked file such
-  as `references/api.md`). You can also ask in chat: “load the code-review skill and review
-  my last commit”.
-- A **skill stage** in a [workflow](06-workflows.md) references a skill by name and instructs
-  the model to load it for that stage.
+- The agent sees the **skill index** in its system prompt (one line per selected skill: name,
+  category, description — bounded by Settings → *Skills index*: max items 40, description
+  160 chars) and calls `skill_view(name)` to read the body (or `skill_view(name, file)` for a
+  linked file such as `references/api.md`). Only the list (names + descriptions) is injected
+  — never the full skill contents; the body loads on demand and does not bloat the cache
+  prefix. You can also ask in chat: “load the code-review skill and review my last commit”.
+- **Choose skills per chat** — the **Skills** dropdown in the conversation header (tasks and
+  quick chats) shows every skill with its checkbox. Checked skills are the ones injected into
+  this chat's prompt; unchecking removes a skill from the index and blocks `skill_view` for it
+  in this conversation. New tasks default to all globally enabled skills; quick chats default
+  to none (opt in from the same dropdown). The choice is stored on the conversation
+  (`task.skills_enabled`; `null` = default) and immediately rebuilds the prompt epoch, so it
+  applies to the next message you send. Globally disabled skills stay unchecked and show
+  “Disabled globally in Skills settings”.
+- Quick chats can use selected skills too: with at least one selected, the quick-chat prompt
+  gets the `# Skill index` list and the `skill_view` tool (still no shell/files/memory).
 
 ### Creating and editing skills
 
@@ -65,8 +74,10 @@ Skills also exist on the CLI: `salfa skill list`, `salfa skill view <name> [--fi
 - **Skills enabled** — master switch (off = no index, no `skill_view`, learning won't create
   skills).
 - **Skills index limits** — max items and description length.
-- **Disabled skills** — toggled from the Skills page.
-- **Context injection → Skills** — whether the index is injected (quick chats never get it).
+- **Disabled skills** — toggled from the Skills page (hidden everywhere).
+- **Context injection → Skills** — whether the skill index is injected at all (when the
+  setting is off no chat gets a skill index; quick chats are opt-in per chat even when it is
+  on, and tasks can narrow the selection per chat in the header dropdown).
 - **Agent skills restriction** — an agent's *Skills* selector can be restricted to a subset
   of skills (default **All**); restricted skills are hidden from its index and `skill_view`.
 
@@ -86,10 +97,10 @@ instead, exactly like a careful editor.
 
 ### How memory reaches the model
 
-- At **prompt-epoch** time (task creation, *Reload context*, a model switch, a workflow/workspace
-  change, compaction) Salfa takes a **snapshot** of both files and embeds it in the system
-  prompt (section *Memory*, gated by Settings → Context injection → Memory and the agent's
-  memory switch).
+- At **prompt-epoch** time (task creation, *Reload context*, a model switch, a workflow toggle
+  / skills selection / workspace change, compaction) Salfa takes a **snapshot** of both files
+  and embeds it in the system prompt (section *Memory*, gated by Settings → Context injection
+  → Memory and the agent's memory switch).
 - When the snapshot is refreshed (Settings → Context & learning → Memory refresh policy):
   - **next task** (default) — new tasks get the current memory; running tasks keep their
     snapshot until they reload/compact;

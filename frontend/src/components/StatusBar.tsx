@@ -1,9 +1,11 @@
-/* Bottom status bar — configurable segments (Settings → Appearance → Status bar). */
+/* Bottom status bar — server switcher first, then configurable segments
+   (Settings → Appearance → Status bar) and the app version at the far right. */
 
-import type { ReactElement } from 'react';
+import { Fragment, type ReactElement } from 'react';
 import { ArrowDown, ArrowUp, Coins, Cpu, Flame, Gauge, Hash, Snowflake, Timer, Zap } from 'lucide-react';
 import { useStore, useActiveTask } from '../lib/store';
 import { BranchSwitcher } from './BranchSwitcher';
+import { ServerSwitcher } from './ServerSwitcher';
 import { cls, fmtCost, fmtNumber, fmtPercent, fmtTokens, shortModel, statusLabel } from '../lib/format';
 
 export const STATUS_ITEMS: { id: string; label: string }[] = [
@@ -24,21 +26,35 @@ function cacheClass(rate: number): string {
   return 'bad';
 }
 
+function VersionTag({ version }: { version?: string }) {
+  if (!version) return null;
+  return (
+    <span className="sb-item sb-item--muted sb-version" data-testid="app-version" title={`Salfa v${version}`}>
+      v{version}
+    </span>
+  );
+}
+
 export function StatusBar() {
   const task = useActiveTask();
   const settings = useStore((s) => s.settings);
+  const version = useStore((s) => s.meta?.version);
   const wsOpen = useStore((s) => s.wsOpen);
   const items = settings?.ui.status_bar?.length ? settings.ui.status_bar : ['status', 'branches', 'model', 'context', 'tokens', 'cache', 'cache_state', 'cost', 'latency'];
 
   if (!task) {
     return (
       <footer className="statusbar" data-testid="statusbar">
+        <span className="sb-servers"><ServerSwitcher /></span>
+        <span className="sb-sep" />
         <span className="sb-item sb-item--muted">Salfa</span>
         <span className="sb-grow" />
         <span className="sb-item sb-item--muted">
           <span className={cls('conn__dot', wsOpen ? 'is-on' : 'is-off')} style={{ width: 6, height: 6 }} />
           {wsOpen ? 'Live updates on' : 'Reconnecting…'}
         </span>
+        {version && <span className="sb-sep" />}
+        <VersionTag version={version} />
       </footer>
     );
   }
@@ -122,16 +138,19 @@ export function StatusBar() {
 
   return (
     <footer className="statusbar" data-testid="statusbar">
-      {items.map((id, i) => (
-        <span key={id} className="sb-cell" style={{ display: 'inline-flex', alignItems: 'center' }}>
-          {i > 0 && <span className="sb-sep" />}
-          {seg[id] ?? null}
-        </span>
-      ))}
+      <span className="sb-servers"><ServerSwitcher /></span>
+      {items.map((id) => {
+        const node = seg[id];
+        if (!node) return null;
+        return (
+          <Fragment key={id}>
+            <span className="sb-sep" />
+            <span className="sb-cell" style={{ display: 'inline-flex', alignItems: 'center' }}>{node}</span>
+          </Fragment>
+        );
+      })}
       <span className="sb-grow" />
-      <span className="sb-item sb-item--muted" title="Prompt epoch — bumps when the system prompt is rebuilt (context reload)">
-        prompt epoch {task.prompt_epoch}
-      </span>
+      <VersionTag version={version} />
     </footer>
   );
 }

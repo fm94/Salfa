@@ -68,7 +68,7 @@ database, config, frontend build, token and reports readable answers.
   (`Ctrl+Shift+R`).
 - **GUI shows “Reconnecting…”** — the backend stopped or restarted; check the terminal
   running `salfa serve` and the logs in `<home>/logs/`. When it is back the page reconnects
-  and resyncs by itself. The sidebar chip shows **Live** while the WebSocket is open and
+  and resyncs by itself. The status-bar server chip shows **Live** while the WebSocket is open and
   **Connected** when the REST API answers but live updates are still connecting; a stale
   WebSocket close from a previous server no longer overwrites the new connection's state, so
   switching to a remote backend stops leaving the chip on *Reconnecting…*. If it still says
@@ -164,12 +164,12 @@ database, config, frontend build, token and reports readable answers.
   idle with a summary of what is done and what is left. Send “continue” to keep going, split
   the work into smaller requests, raise the limit, or let the agent plan with the
   [Workflow](06-workflows.md) tab to keep it focused.
-- **The Workflow tab stays on “Waiting for the agent to plan this task”** — the agent did not
-  call `workflow_plan`. Planning is optional, so this is normal on quick single-deliverable
-  tasks; click **Ask agent to create plan** in the empty Workflow tab to request one, or send
-  a message asking the agent to plan multi-step work. Older prompt epochs may have the former
-  mandatory plan-first wording; press *Reload context* to rebuild the task's prompt epoch with
-  the current instructions.
+- **The Workflow tab says planning is off** — workflow planning is off by default. Turn on the
+  **Workflow** toggle in the task header to inject the planning instructions and tools; the
+  agent then calls `workflow_plan` on the next prompt. The empty tab's **Ask agent to create
+  plan** button is disabled while the toggle is off. With the toggle on but no plan yet, the
+  agent may not have called `workflow_plan`; click **Ask agent to create plan** to send one
+  short turn requesting it.
 - **The agent keeps ending right after editing without running tests** — the verify nudge
   (`agent.verify_nudge`, on by default) usually catches this; if the model still skips tests,
   mention the exact test command in your request. Verification detection covers pytest,
@@ -250,12 +250,11 @@ database, config, frontend build, token and reports readable answers.
 
 ## Workflows (task plan)
 
-- **The Workflow tab says the agent is waiting to plan** — planning is optional and used for
-  multi-step tasks; on small tasks the empty tab offers **Ask agent to create plan** to send
-  one short turn asking for `workflow_plan`. If your task was created before 0.6.0 and its
-  existing prompt epoch has no workflow instructions, start a new task (or use *Reload
-  context*) so the agent gets them; otherwise check the chat for a tool error (plan already
-  exists → the agent must use `workflow_update`; quick chats cannot have a plan).
+- **The Workflow tab says planning is off** — the per-task **Workflow** toggle (off by
+  default) hides the planning instructions and `workflow_plan`/`workflow_update` tools; turn
+  it on in the task header. With it on, the agent is instructed to create the plan first; if
+  it still skips it, the empty tab offers **Ask agent to create plan**. A plan already exists →
+  the agent must use `workflow_update`; quick chats cannot have a plan.
 - **A step stays "in progress"** — the agent updates the plan with `workflow_update`. You can
   steer it: “mark the current workflow step done and continue”. Marking a step `done` or
   `skipped` starts the next pending one automatically.
@@ -266,9 +265,9 @@ database, config, frontend build, token and reports readable answers.
 - **Workflow missing after switching from an older version** — `workflows.json` and the old
   binding are no longer used; they can be deleted. Plans live on tasks (`tasks.workflow`) and
   are created fresh by the agent.
-- **No planning tools in the request** — check the Tools/Debug tab: the two workflow tools are
-  appended to every regular task's tool list regardless of the agent's tool selection; quick
-  chats never get them.
+- **No planning tools in the request** — check the **Workflow** toggle in the task header:
+  the two workflow tools are only sent when it is on (and quick chats never get them).
+  Enabling the toggle rebuilds the prompt epoch; the tools appear in the next request.
 
 ## Memory, skills, learning
 
@@ -281,10 +280,12 @@ database, config, frontend build, token and reports readable answers.
   Reflection needs a working auxiliary model (or the task's model).
 - **A learning was applied that I don't want** — open the Memory & learning page, find it in
   the Learnings list and press **Undo**; or restore the previous memory version from history.
-- **Skill not visible to the agent** — it may be disabled on the Skills page, excluded by the
-  agent's skills selection, over the index limit (Settings → Skills index), or its folder is
-  missing a valid `SKILL.md` frontmatter (`name`, `description`). The Skills page shows a
-  *learned/user/installed/builtin* badge — check the origin.
+- **Skill not visible to the agent** — it may be disabled on the Skills page, unchecked in
+  this chat's **Skills** dropdown (new tasks start with every globally enabled skill checked;
+  quick chats start with none), excluded by the agent's skills selection, over the index limit
+  (Settings → Skills index), or its folder is missing a valid `SKILL.md` frontmatter (`name`,
+  `description`). The Skills page shows a *learned/user/installed/builtin* badge — check the
+  origin. The header dropdown toggles the per-chat selection and rebuilds the prompt epoch.
 - **Skill install from git fails** — needs `git` on PATH and network access; only remote
   `https://`, `ssh://`, `git://` or `git@host:repo` URLs are accepted (local paths, `file://` and
   option-like values are rejected); private repos need credentials available to git. Zip
@@ -293,10 +294,12 @@ database, config, frontend build, token and reports readable answers.
 
 ## Tools, MCP and the CLI bridge
 
-- **A task doesn't have a tool I expect** — check the agent's tool allowlist and Web access
-  (`web.enabled`); workflow tools are task-only and quick chats always get only the web
-  tools. For MCP servers/custom tools keep `shell` enabled and use the CLI bridge
-  (`salfa tool list` / `salfa tool schema` / `salfa tool call`).
+- **A task doesn't have a tool I expect** — check the agent's tool allowlist, Web access
+  (`web.enabled`) and the task's **Workflow** toggle (`workflow_plan`/`workflow_update` are
+  offered only when it is on); quick chats normally get only the two web tools (plus
+  `skill_view` when you select skills in the header). For MCP servers/custom tools keep
+  `shell` enabled and use the CLI bridge (`salfa tool list` / `salfa tool schema` /
+  `salfa tool call`).
 - **A message with an image fails at the model** — the provider rejected image input for that
   model (not every model accepts `image_url` parts). Switch to a vision-capable model or send
   the content as text/file; text attachments never use vision support. Upload limits are 8

@@ -27,7 +27,8 @@ budget and retries once with 1 536 tokens when a reply ended truncated without t
 single `title` capture shows the attempt that produced the title (or the error if it fell
 back to the message-derived title).
 
-## The Debug tab
+The Debug tab shows the exact request and response as syntax-highlighted JSON (keys, strings,
+numbers, booleans/null and punctuation):
 
 - **Capture list** (left): one row per model call — `#n`, the purpose (`main` for chat turns;
   `title`, `compaction`, `reflection` for the auxiliary calls), status (`ok`, `error`,
@@ -44,7 +45,11 @@ back to the message-derived title).
     location/workspace folders, `AGENTS.md` standards, memory snapshot, skill index, workflow
     instructions (static; the live plan is in `task.workflow`, not the epoch), custom
     instructions. Anthropic/Copilot/mock requests are shown in their own wire
-    shape.
+    shape. The system prompt text does **not** contain the tool schema definitions — those
+    are sent only in the separate top-level `tools` array (and `messages[0].content` only
+    mentions tools in its behavioural rules and the CLI bridge hint), so there is no
+    duplicate tool-definition token cost in the prompt. Workflow instructions and the two
+    workflow tool schemas appear only when the task's Workflow toggle is on.
   - **Response** — the assembled result: `text`, `reasoning`, `tool_calls`, `usage`
     (including `cached_tokens`), `finish_reason`, the HTTP status — or the `error` (HTTP body
     for 4xx/5xx, timeout, stream error, cancellation).
@@ -87,9 +92,11 @@ each turn's number comes from the provider's own usage report. Things to know:
    epoch boundary and keeping history strictly append-only.
 4. **What legitimately resets the cache** (the next request re-sends a different prefix):
    *Reload context*, switching **model/provider**, **compaction**, changing workspace folders,
-   toggling **Web access** (the tool list changes) — for existing tasks the change applies
-   after *Reload context*. The task workflow plan updates live without a new epoch. Changing
-   only the **reasoning effort** or the approval mode does *not* reset it.
+   toggling the **Workflow** switch or the per-chat **Skills** selection (both rebuild the
+   prompt epoch), toggling **Web access** (the tool list changes) — for existing tasks the
+   Web-access change applies after *Reload context*. The task workflow plan updates live
+   without a new epoch. Changing only the **reasoning effort** or the approval mode does *not*
+   reset it.
 5. **How to check**: open the Debug tab and look at a `main` capture's **Response** view —
    `usage.cached_tokens` and `usage.input_tokens` are exactly what the provider reported. Compare
    two consecutive turns: the second request's `messages` should start byte-identical to the

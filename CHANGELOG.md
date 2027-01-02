@@ -9,6 +9,46 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+### Added
+
+- **Workflow planning is now opt-in per task** — new `workflow_enabled` column/toggle in the
+  task header (default **off**). On: the workflow instructions, `workflow_plan` /
+  `workflow_update` tools and `<workflow-status>` tail blocks are injected and the agent
+  creates/maintains the plan. Off: none of them are sent, workflow tool calls are rejected and
+  no workflow is generated. Toggling rebuilds the prompt epoch immediately; the Workflow tab
+  explains the off state and disables *Ask agent to create plan*.
+- **Per-chat skills picker** — a **Skills** dropdown in the task/quick-chat header lists every
+  skill with a checkbox (`task.skills_enabled`, JSON list or `null`). Only selected skills
+  enter the `# Skill index` (name + description, never full bodies) and `skill_view` enforces
+  the selection. Tasks default to all globally enabled skills; quick chats default to none and
+  can opt in, gaining `skill_view` without other tools. New tasks/quick chats start clean and
+  changes rebuild the epoch immediately.
+- **Chat turn metrics** — the collapsed `Thought · N rounds` header now shows total execution
+  time for the turn (wall time across model rounds, tools and waits; ticking live while
+  active), real token usage (input + output, with cached/input/output breakdown in the
+  tooltip) and the number of tool calls; the first-line reasoning preview was removed.
+- **Debug JSON syntax highlighting** — request/response/stream-event JSON in the Debug tab is
+  highlighted (keys, strings, numbers, booleans/null, punctuation) without new dependencies.
+
+### Changed
+
+- **Status bar layout** — the server switcher moved from the sidebar to the **first element
+  of the status bar** (before the status pill); the sidebar now spans the full window height
+  and the status bar starts after it. The status bar's right end shows the bare software
+  version (`vX.Y.Z`) instead of the prompt-epoch readout.
+- **Review tab folder dropdown** — lists only the folders loaded into the task (primary
+  working directory + extra workspace folders), never recent locations; the arbitrary folder
+  browser was removed from the Review tab.
+- **Prompt audit** — confirmed (and documented in Debugging → Request view) that the system
+  prompt embeds no tool schema definitions; tool schemas are sent only in the `tools` array.
+  The system prompt now omits the skill index section/rules when no skills are selected, and
+  the default task prompt is ~9.8 KB with workflow planning off.
+
+### Fixed
+
+- **Skills index now matches the selection in every path** — subagent prompts, epoch drift
+  hashing and tool gating use the per-chat `skills_enabled` selection consistently.
+
 ## [0.15.0] - 2027-01-02
 
 ### Added

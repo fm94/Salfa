@@ -743,6 +743,8 @@ async def create_task(request: Request, body: dict = Body(...)) -> dict[str, Any
             send_mode=body.get("send_mode") or None,
             kind=kind,
             subagents_enabled=bool(body.get("subagents_enabled", True)),
+            workflow_enabled=bool(body.get("workflow_enabled", False)),
+            skills_enabled=body.get("skills_enabled") if "skills_enabled" in body else None,
             extra_dirs=body.get("extra_dirs") if isinstance(body.get("extra_dirs"), list) else None,
             defer_baseline=True,
         )
@@ -788,7 +790,7 @@ async def patch_task(request: Request, tid: str, body: dict = Body(...)) -> dict
     try:
         task = rt.update_task(
             tid,
-            **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort", "lifecycle", "extra_dirs") if k in body},
+            **{k: body[k] for k in ("title", "approval_mode", "send_mode", "reasoning_effort", "lifecycle", "extra_dirs", "workflow_enabled", "skills_enabled") if k in body},
         )
     except ValueError as exc:
         raise _bad(str(exc)) from exc
