@@ -258,6 +258,18 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `frontend/src/assets/fonts/`). Only the sidebar wordmark uses it; fallbacks are local
   script fonts (`Brush Script MT`, `Segoe Script`, `cursive`). e2e asserts the computed
   `fontFamily` and `document.fonts.check`.
+- **Composer model/effort controls are flat text, not buttons** — `ModelPicker` and
+  `EffortPicker` render `button.composer-textpick` (`--model` / `--effort`) with no border,
+  radius, background or box-shadow, no chevron, one icon + label (`mock`; `default` / `off` /
+  `low` / `high` / `max`, no `effort:` prefix). They still open the picker popovers via
+  `data-testid="model-picker"` / `"effort-picker"`; e2e asserts computed border 0 /
+  transparent background / no shadow / one svg and the exact labels.
+- **Server restart lives in one store action** — `restartServer(id)` in `store.ts` performs
+  POST `/api/system/restart`, waits for the down→up health cycle, reloads for the active
+  server or calls `refreshServerStatuses()` for others, and toasts success/error. Both
+  Settings → Backend and every row of the status-bar `server-menu` (`server-option` pick
+  button + sibling `server-restart` icon, no nested buttons) call it. e2e mocks the remote
+  restart/health routes and asserts both entry points.
 - **Never hide tool token costs in the prompt** — the system prompt only names tools in
   prose; tool schema JSON lives exclusively in the request `tools` array (see
   [05](05-tools.md)); debug captures confirm `body.system` contains no schema definitions.

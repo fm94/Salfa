@@ -328,8 +328,8 @@
   .composer-wrap { padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
   .composer__input { font-size: 16px; }
   .composer__right { flex-wrap: wrap; justify-content: flex-end; }
-  .composer__right .modelchip { max-width: 135px; }
-  .composer__right .effortchip { max-width: 130px; }
+  .composer__right .composer-textpick--model { max-width: 140px; }
+  .composer__right .composer-textpick--effort { max-width: 110px; }
   .search-panel__input, .input, .textarea, .select, select, input, textarea { font-size: 16px; }
   .mentions { max-height: 46vh; }
 
@@ -363,10 +363,6 @@
   .preset-grid { grid-template-columns: minmax(0, 1fr); }
   .landing__inner { padding: 20px 14px; }
 }
-
-/* ------------------------------------------------------------ header effort picker */
-
-.effortchip.is-set { border-color: var(--accent-line); color: var(--accent-strong); }
 
 /* ------------------------------------------------------------ workspace folder tag */
 

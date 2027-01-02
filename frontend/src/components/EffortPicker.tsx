@@ -1,7 +1,7 @@
 /* Reasoning-effort picker for the composer — changes apply from the next turn. */
 
 import { useState } from 'react';
-import { Check, ChevronDown, Lightbulb } from 'lucide-react';
+import { Check, Lightbulb } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls } from '../lib/format';
 import { useStore } from '../lib/store';
@@ -49,14 +49,14 @@ export function EffortPicker({ task }: { task: Task }) {
   return (
     <div className="pop-anchor" ref={ref}>
       <button
-        className={cls('modelchip effortchip', current && 'is-set')}
+        type="button"
+        className={cls('composer-textpick composer-textpick--effort', current && 'is-set')}
         onClick={() => setOpen((o) => !o)}
         title={`Reasoning effort: ${effortLabel(current)} — click to change (applies from the next turn)`}
         data-testid="effort-picker"
       >
         <Lightbulb size={13} />
-        <span className="modelchip__name">effort: {effortLabel(current)}</span>
-        <ChevronDown size={12} />
+        <span className="composer-textpick__label">{effortLabel(current).toLowerCase()}</span>
       </button>
       {open && (
         <div className="popover modelpicker" style={{ bottom: 'calc(100% + 6px)', right: 0, left: 'auto', minWidth: 250 }}>

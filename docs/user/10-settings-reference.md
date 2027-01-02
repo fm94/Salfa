@@ -255,14 +255,15 @@ compaction summary and error/retry cards are visible in every mode.
   online/offline dot, the server version, a *local*/*default* badge, **Restart** (all
   servers), *Use as default* for the other servers, **Modify** for remote servers (opens the
   same modal prefilled to edit its name/URL/token and reconnect) and *Remove* (remote servers
-  only). **Restart** calls `POST /api/system/restart` on that backend, waits for it to go
+  only). **Restart** (also available as the ⟳ icon on every row of the status-bar server
+  menu) calls `POST /api/system/restart` on that backend, waits for it to go
   down and come back on the same port, then reloads the page when it is the active server
   (other servers refresh their status). Running tasks on that backend are interrupted and
   can be resumed. *Check connections* re-pings every server. Profiles (including remote
   tokens) are saved in
   `~/.salfa/servers.json` on the default backend (`0600`) and mirrored in localStorage, so
   desktop restarts/updates (which change the local port) keep the list and the active server.
-  The default server is switched from the sidebar's `Live · <server>` chip. When creating a task you can pick any
+  The default server is switched from the status bar's `Live · <server>` chip. When creating a task you can pick any
   server — agents, providers/models, folders and *Browse* come from it. **Quick chats always
   use the local server** (starting one while a remote server is default creates it locally
   and switches back).

@@ -33,6 +33,13 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ### Changed
 
+- **Composer model/effort controls are plain text** — the model and effort pickers in the
+  composer footer no longer look like bordered pills/buttons: they show only an icon + text
+  (model icon + model name; light bulb + lowercase `default` / `off` / `low` / `high` /
+  `max`, without the “effort:” prefix, no chevron). Clicking them still opens the pickers.
+- **Restart backends from the server menu** — every backend row in the status-bar server
+  dropdown now has a restart icon (⟳) that calls the same shared restart flow as Settings →
+  Backend → Restart (POST `/api/system/restart`, wait for down→up health, reload/refresh).
 - **Status bar layout** — the status bar spans the full width along the bottom and is split
   at the sidebar divider: the left generic cell under the sidebar holds the server switcher
   and the task status (Idle / …), while the right cell holds the task-specific segments

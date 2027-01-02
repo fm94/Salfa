@@ -1,7 +1,7 @@
 /* Model picker popover for the composer — switching keeps the conversation. */
 
 import { useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Cpu } from 'lucide-react';
+import { Check, ChevronRight, Cpu } from 'lucide-react';
 import { api } from '../lib/api';
 import { cls, shortModel } from '../lib/format';
 import { useStore } from '../lib/store';
@@ -38,10 +38,12 @@ export function ModelPicker({ task }: { task: Task }) {
 
   return (
     <div className="pop-anchor" ref={ref}>
-      <button className="modelchip" onClick={toggleOpen} title="Switch model" data-testid="model-picker">
+      <button
+        type="button" className="composer-textpick composer-textpick--model"
+        onClick={toggleOpen} title="Switch model" data-testid="model-picker"
+      >
         <Cpu size={13} />
-        <span className="modelchip__name">{shortModel(task.model)}</span>
-        <ChevronDown size={12} />
+        <span className="composer-textpick__label">{shortModel(task.model)}</span>
       </button>
       {open && (
         <div className="popover modelpicker" style={{ bottom: 'calc(100% + 6px)', right: 0, left: 'auto' }}>

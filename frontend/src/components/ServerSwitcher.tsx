@@ -3,9 +3,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Settings2 } from 'lucide-react';
+import { Check, ChevronDown, Loader2, RefreshCw, Settings2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { serverUrl } from '../lib/servers';
+import { serverUrl, type ServerProfile } from '../lib/servers';
 import { cls } from '../lib/format';
 
 export function ServerSwitcher() {
@@ -15,10 +15,12 @@ export function ServerSwitcher() {
   const conn = useStore((s) => s.conn);
   const switchServer = useStore((s) => s.switchServer);
   const refreshServerStatuses = useStore((s) => s.refreshServerStatuses);
+  const restartServer = useStore((s) => s.restartServer);
   const openPage = useStore((s) => s.openPage);
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [restartingId, setRestartingId] = useState<string | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const active = servers.find((s) => s.id === activeServerId) || servers.find((s) => s.isLocal) || servers[0];
@@ -64,6 +66,16 @@ export function ServerSwitcher() {
     setBusyId(null);
   };
 
+  const restart = async (s: ServerProfile) => {
+    if (restartingId) return;
+    setRestartingId(s.id);
+    try {
+      await restartServer(s.id);
+    } finally {
+      setRestartingId(null);
+    }
+  };
+
   const restOnline = conn === 'connected';
   const chipLabel = wsOpen ? 'Live' : restOnline ? 'Connected' : 'Reconnecting…';
   const chipTitle = active
@@ -91,29 +103,41 @@ export function ServerSwitcher() {
           <div className="menu__label">Servers <span className="servermenu__hint">· active is checked</span></div>
           {servers.map((s) => {
             const isActive = s.id === activeServerId;
+            const restarting = restartingId === s.id;
             return (
-              <button
-                key={s.id} type="button" className={cls('menu__item servermenu__item', isActive && 'is-active')}
-                disabled={busyId !== null} onClick={() => pick(s.id)}
-                data-testid="server-option" data-server-id={s.id} data-server-name={s.name}
-              >
-                <span
-                  className={cls('srv-dot', `is-${s.status}`)}
-                  title={s.error || (s.status === 'online' ? 'Connected' : s.status === 'offline' ? 'Offline' : 'Checking…')}
-                />
-                <span className="servermenu__text">
-                  <span className="servermenu__name">
-                    {s.name}
-                    {s.isLocal && <span className="servermenu__tag">local</span>}
+              <div key={s.id} className="servermenu__row">
+                <button
+                  type="button" className={cls('menu__item servermenu__item', isActive && 'is-active')}
+                  disabled={busyId !== null || restartingId !== null} onClick={() => pick(s.id)}
+                  data-testid="server-option" data-server-id={s.id} data-server-name={s.name}
+                >
+                  <span
+                    className={cls('srv-dot', `is-${s.status}`)}
+                    title={s.error || (s.status === 'online' ? 'Connected' : s.status === 'offline' ? 'Offline' : 'Checking…')}
+                  />
+                  <span className="servermenu__text">
+                    <span className="servermenu__name">
+                      {s.name}
+                      {s.isLocal && <span className="servermenu__tag">local</span>}
+                    </span>
+                    <small>
+                      {s.isLocal ? 'this device' : serverUrl(s)}
+                      {s.version ? ` · v${s.version}` : ''}
+                      {s.status === 'offline' && s.error ? ` · ${s.error}` : ''}
+                    </small>
                   </span>
-                  <small>
-                    {s.isLocal ? 'this device' : serverUrl(s)}
-                    {s.version ? ` · v${s.version}` : ''}
-                    {s.status === 'offline' && s.error ? ` · ${s.error}` : ''}
-                  </small>
-                </span>
-                {busyId === s.id ? <span className="servermenu__busy">…</span> : isActive ? <Check size={13} className="menu__check" /> : null}
-              </button>
+                  {busyId === s.id ? <span className="servermenu__busy">…</span> : isActive ? <Check size={13} className="menu__check" /> : null}
+                </button>
+                <button
+                  type="button" className="iconbtn servermenu__restart"
+                  title={`Restart ${s.name} backend`} aria-label={`Restart ${s.name} backend`}
+                  disabled={busyId !== null || restartingId !== null}
+                  onClick={() => void restart(s)}
+                  data-testid="server-restart" data-server-id={s.id} data-server-name={s.name}
+                >
+                  {restarting ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+                </button>
+              </div>
             );
           })}
           <div className="menu__sep" />

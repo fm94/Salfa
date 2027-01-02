@@ -117,12 +117,13 @@ GUI — on the desktop app and localhost it signs in automatically) is always pr
 4. **Quick chats always use the local server** — there is no server picker for them;
    starting one while a remote server is active creates the conversation locally and
    switches back.
-5. Every server row in **Settings → Backend** has a **Restart** button. It calls
-   `POST /api/system/restart` on that server, waits for it to go down and come back on the
-   same port, then reloads the page if it is the active server (other servers just refresh
-   their status dot). Restarting interrupts tasks running on that backend; pending work can
-   be resumed from the task. The remote server must run a Salfa version that has the restart
-   endpoint.
+5. Every server row in **Settings → Backend** has a **Restart** button, and every backend in
+   the status-bar server menu has a restart icon (⟳) on the right for the same action. It
+   calls `POST /api/system/restart` on that server, waits for it to go down and come back on
+   the same port, then reloads the page if it is the active server (other servers just
+   refresh their status dot). Restarting interrupts tasks running on that backend; pending
+   work can be resumed from the task. The remote server must run a Salfa version that has the
+   restart endpoint.
 
 Remote server profiles (including their tokens) are persisted by the local backend in
 `~/.salfa/servers.json` (`0600`) and cached in the browser's localStorage. That keeps them

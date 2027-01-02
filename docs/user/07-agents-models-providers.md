@@ -10,8 +10,8 @@ start; create more on the **Agents** page (New agent / edit / delete). Fields:
 | **Name** | Shown in the sidebar task rows and in the prompt (“Agent profile”); not repeated in the task header. |
 | **Description** | One line about the agent's purpose. |
 | **Soul / instructions** | Markdown text injected as the agent's profile — its role, style, rules (“you are a careful reviewer; never touch migrations; always run tests”). |
-| **Provider / Model** (optional) | Default model for this agent's tasks (`inherit` = the global default model). A task can override it in the header model picker. |
-| **Reasoning effort** (optional) | Default reasoning effort for the agent's tasks (off / low / high / max; `provider default` lets the provider decide). Any task can override it at any time from the **effort chip** in the task header — see [Tasks & chat](02-tasks-and-chat.md). |
+| **Provider / Model** (optional) | Default model for this agent's tasks (`inherit` = the global default model). A task can override it in the composer's model control. |
+| **Reasoning effort** (optional) | Default reasoning effort for the agent's tasks (off / low / high / max; `provider default` lets the provider decide). Any task can override it at any time from the **effort control** in the composer footer — see [Tasks & chat](02-tasks-and-chat.md). |
 | **Approval mode** (optional) | Default approval mode for its tasks; a task can change it. |
 | **Tools** | Which of the built-in tools are offered: `shell`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `ask_user`, `memory`, `skill_view`, `web_search`, `web_extract`. The selector starts on **All**; click *All* off to choose specific tools (nothing selected = no tools). `web_search`/`web_extract` are also gated by Settings → Web access. Quick chats always use only the web tools; tasks use this agent allowlist plus the workflow tools. |
 | **MCP servers** | Which configured MCP servers this agent may call through the CLI bridge — **All** by default; click *All* off to allow only specific servers. |
@@ -25,7 +25,7 @@ task starts, which is why changing an agent affects new tasks (existing tasks ke
 frozen profile until their prompt epoch is rebuilt). The agent name is shown on each task row
 in the sidebar — it is not repeated in the task header.
 
-> The model actually used by a task: task override (header model picker) → agent default →
+> The model actually used by a task: task override (composer model control) → agent default →
 > Settings → Models & auxiliary → *Default model*. If nothing is configured, the agent shows
 > an error asking you to add a provider.
 
@@ -141,7 +141,8 @@ Settings → **Models & auxiliary**:
 
 ## Models available per task
 
-The **model picker** in the composer footer lists every enabled provider, but providers start
+The **model control** in the composer footer (plain icon + model name text) opens a picker
+that lists every enabled provider, but providers start
 **collapsed**: click a provider row to show its models (opening one collapses the others,
 clicking the open provider again collapses it; the current provider shows its model name and
 model count on the row). Choosing a different model for a task switches provider/model for

@@ -136,18 +136,21 @@ dialog show the workspace folders).
   prompt epoch immediately; an existing plan stays stored but inactive while off.
 
 The composer below the chat holds the message tools: the paperclip attachment button and
-**Queue / Steer** toggle on the left; the **model picker** and **effort chip** on the right,
-just before Stop / Send.
+**Queue / Steer** toggle on the left; the **model** and **effort** text controls on the right,
+just before Stop / Send. Both are flat, text-like controls (icon + label, no border,
+background, pill or chevron) — clicking either still opens its picker menu.
 
-- **Model picker** — switch provider/model for *this task*. Providers start collapsed in the
-  picker: click a provider to expand its models, click another to switch (only one provider is
-  open at a time), and click the open one again to collapse it. A new model starts a fresh
-  prompt epoch (the next request re-sends the system prompt; caches warm up again). You can
-  also set “inherit from agent”.
-- **Effort chip** (`effort: default | Off | Low | High | Max`) — change the **reasoning
-  effort** of this task at any time, mid-conversation. Unlike a model switch this does *not*
-  rebuild the prompt epoch: it is just a request parameter, so the cached prefix stays valid
-  and the new effort applies from the very next turn.
+- **Model control** — shows the model icon and the model name (`mock`, `deepseek-v4.1-flash`,
+  …) as plain text; click it to switch provider/model for *this task*. Providers start
+  collapsed in the picker: click a provider to expand its models, click another to switch
+  (only one provider is open at a time), and click the open one again to collapse it. A new
+  model starts a fresh prompt epoch (the next request re-sends the system prompt; caches warm
+  up again). You can also set “inherit from agent”.
+- **Effort control** — shows the light bulb icon and the current reasoning effort as plain
+  text (`default | off | low | high | max` — no “effort:” prefix); click it to change the
+  **reasoning effort** of this task at any time, mid-conversation. Unlike a model switch this
+  does *not* rebuild the prompt epoch: it is just a request parameter, so the cached prefix
+  stays valid and the new effort applies from the very next turn.
 - **Approval pill** — shows the approval mode (Manual / Auto / YOLO); click to change it for
   the rest of the task. It has the same fully rounded pill shape as the state and PR pills.
 - **Compact** — summarise the older part of the conversation to free context window space
@@ -408,10 +411,14 @@ The chip shows:
   connecting/reconnecting (the chip tooltip says so);
 - **Reconnecting… · &lt;server&gt;** — the backend cannot be reached over REST.
 
-Click it to open the server menu (all servers with live status dots, active check, version
-and *Manage servers…*); the menu opens upward above the status bar. The connection dot is
-green whenever REST is connected. The active task's status pill and segments follow right
-after the server chip, and the app version is the last item on the right.
+Click it to open the server menu (all servers with live status dots, active check, version,
+a restart icon next to every backend and *Manage servers…*); the menu opens upward above the
+status bar. Clicking a restart icon calls `POST /api/system/restart` on that backend (same
+behaviour as Settings → Backend → Restart: waits for a down→up cycle, reloads the page for the
+active server, and just refreshes the status dot for the others). The connection dot is
+green whenever REST is connected. The server switcher and the active task's status pill sit
+in the left generic cell; the task segments (branches, model, …) are in the right cell, and
+the app version is the last item on the right.
 
 ## Statuses
 

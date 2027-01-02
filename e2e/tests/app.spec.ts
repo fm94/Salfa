@@ -1019,6 +1019,32 @@ test('multiple servers: add remote backend, switch from status bar, create task 
     await page.getByTestId('server-switcher-statusbar').click();
     await expect(page.getByTestId('server-menu')).toBeVisible();
     await expect(page.getByTestId('server-option')).toHaveCount(2);
+    // every backend in the status-bar menu has its own restart icon; restart the remote one
+    await expect(page.locator('[data-testid="server-menu"] [data-testid="server-restart"]')).toHaveCount(2);
+    let menuRestartHealthFailed = false;
+    await page.route('http://127.0.0.1:8793/api/system/restart', async (route) => {
+      menuRestartHealthFailed = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, restarting: true, host: '127.0.0.1', port: 8793 }),
+      });
+    });
+    await page.route('http://127.0.0.1:8793/api/health', async (route) => {
+      if (menuRestartHealthFailed) {
+        menuRestartHealthFailed = false;
+        await route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false}' });
+        return;
+      }
+      await route.continue();
+    });
+    const menuRestart = page.locator('[data-testid="server-menu"] [data-testid="server-restart"][data-server-name="Remote Box"]');
+    await menuRestart.click();
+    await expect(page.locator('.toast', { hasText: 'Remote Box restarted' }).last()).toBeVisible({ timeout: 15_000 });
+    await expect(menuRestart).toBeEnabled();
+    await expect(page.getByTestId('server-menu')).toBeVisible();
+    await page.unroute('http://127.0.0.1:8793/api/system/restart');
+    await page.unroute('http://127.0.0.1:8793/api/health');
     await expect(page.locator('[data-testid="server-option"][data-server-name="Remote Box"] .srv-dot.is-online')).toBeVisible();
     await page.locator('[data-testid="server-option"][data-server-name="Remote Box"]').click();
     await expect(page.getByTestId('server-switcher-statusbar')).toContainText('Live · Remote Box');
@@ -1774,7 +1800,25 @@ test('composer: reasoning effort can be changed mid-chat and persists', async ({
   await boot(page);
   await createTask(page, 'E2E effort');
   const picker = page.getByTestId('effort-picker');
-  await expect(picker).toContainText('effort: default');
+  // model + effort are flat text controls (icon + label), not bordered buttons
+  await expect(picker).toHaveText('default');
+  await expect(picker).not.toContainText('effort:');
+  for (const id of ['model-picker', 'effort-picker']) {
+    const look = await page.getByTestId(id).evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        borderTop: s.borderTopWidth, borderLeft: s.borderLeftWidth, borderRight: s.borderRightWidth,
+        background: s.backgroundColor, shadow: s.boxShadow, svg: el.querySelectorAll('svg').length,
+      };
+    });
+    expect(look.borderTop).toBe('0px');
+    expect(look.borderLeft).toBe('0px');
+    expect(look.borderRight).toBe('0px');
+    expect(look.background).toBe('rgba(0, 0, 0, 0)');
+    expect(look.shadow).toBe('none');
+    expect(look.svg).toBe(1);
+  }
+  await expect(page.getByTestId('model-picker')).toHaveText('mock');
   // switching effort does not need a new task — it applies from the next turn
   await send(page, 'hello effort');
   await expect(page.locator('.chat__inner')).toContainText('Mock reply: hello effort');
@@ -1782,7 +1826,7 @@ test('composer: reasoning effort can be changed mid-chat and persists', async ({
   await expect(page.getByTestId('effort-option-off')).toBeVisible();
   await page.getByTestId('effort-option-high').click();
   await expect(page.locator('.toast', { hasText: 'Reasoning effort: High' })).toBeVisible();
-  await expect(picker).toContainText('effort: High');
+  await expect(picker).toHaveText('high');
   // persisted on the backend (PATCH /api/tasks/{id} reasoning_effort)
   const token = fs.readFileSync(path.join(HOME, 'token'), 'utf8').trim();
   await expect.poll(async () => {
@@ -1794,7 +1838,7 @@ test('composer: reasoning effort can be changed mid-chat and persists', async ({
   // back to the model default
   await picker.click();
   await page.getByTestId('effort-option-default').click();
-  await expect(picker).toContainText('effort: default');
+  await expect(picker).toHaveText('default');
   await expect.poll(async () => {
     const res = await page.request.get('/api/tasks', { headers: { 'x-salfa-token': token } });
     const data = await res.json();

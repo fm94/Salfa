@@ -100,6 +100,7 @@ interface Store {
   removeServer: (id: string) => Promise<void>;
   switchServer: (id: string) => Promise<boolean>;
   refreshServerStatuses: () => Promise<void>;
+  restartServer: (id: string) => Promise<boolean>;
   createTaskOnServer: (serverId: string, body: Record<string, unknown>) => Promise<Task | null>;
   createQuickChat: () => Promise<Task | null>;
   loadEverything: () => Promise<void>;
@@ -644,6 +645,58 @@ export const useStore = create<Store>((set, get) => ({
         return r ? { ...p, status: r.status, version: r.version, error: r.error } : p;
       }),
     }));
+  },
+
+  restartServer: async (id) => {
+    const s = get();
+    const profile = s.servers.find((p) => p.id === id);
+    if (!profile) {
+      s.toast('error', 'Server not found', 'Refresh and try again.');
+      return false;
+    }
+    if (!profile.token) {
+      s.toast('error', 'No access token', `Add the access token for ${profile.name} first.`);
+      return false;
+    }
+    try {
+      const target = apiFor({ baseUrl: profile.baseUrl, token: profile.token });
+      await target.restartBackend();
+      // The backend answers before it exits; wait for the actual down→up cycle so we never
+      // reload or report success against the old process.
+      const downDeadline = Date.now() + 12_000;
+      let sawDown = false;
+      while (Date.now() < downDeadline) {
+        await new Promise((r) => window.setTimeout(r, 300));
+        try {
+          await target.health();
+        } catch {
+          sawDown = true;
+          break;
+        }
+      }
+      if (!sawDown) throw new Error('The backend did not restart in time.');
+      const upDeadline = Date.now() + 50_000;
+      let up = false;
+      while (Date.now() < upDeadline) {
+        await new Promise((r) => window.setTimeout(r, 400));
+        try {
+          const h = await target.health();
+          if (h?.ok) { up = true; break; }
+        } catch { /* still starting */ }
+      }
+      if (!up) throw new Error('The restarted backend did not come back in time.');
+      if (get().activeServerId === id) {
+        get().toast('success', `${profile.name} restarted`, 'Reloading…');
+        window.setTimeout(() => window.location.reload(), 400);
+        return true;
+      }
+      await get().refreshServerStatuses();
+      get().toast('success', `${profile.name} restarted`);
+      return true;
+    } catch (err) {
+      get().toast('error', `Could not restart ${profile.name}`, (err as Error).message || 'Backend restart failed.');
+      return false;
+    }
   },
 
   createTaskOnServer: async (serverId, body) => {

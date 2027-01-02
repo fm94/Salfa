@@ -185,7 +185,10 @@
 /* server switcher popover (fixed-positioned in a portal so the status bar can't clip it) */
 .servermenu { max-height: min(440px, 65vh); }
 .servermenu__hint { font-weight: 450; text-transform: none; letter-spacing: 0; }
-.servermenu__item { align-items: flex-start; }
+.servermenu__row { display: flex; align-items: stretch; gap: 2px; }
+.servermenu__row .servermenu__item { flex: 1 1 auto; width: auto; min-width: 0; align-items: flex-start; }
+.servermenu__restart { width: 30px; height: auto; align-self: stretch; border-radius: var(--r-xs); color: var(--text-3); }
+.servermenu__restart:hover { background: var(--panel-3); color: var(--text); }
 .servermenu__text { flex: 1; min-width: 0; }
 .servermenu__name { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12.5px; }
 .servermenu__tag {

@@ -39,9 +39,10 @@ home screen). A new conversation opens immediately:
   “Quick chat · no context” or model chips repeating what those pickers already show, and the
   composer has no “No context · just the quick-chat prompt” hint — the empty state (and this
   page) explains the mode.
-- The **model picker** and **effort picker** sit in the composer footer on the right, just
-  before Send (switch provider/model/effort per chat if you like). The composer has no
-  “Enter to send / Shift+Enter” hint line.
+- The **model** and **effort** controls sit in the composer footer on the right, just
+  before Send, as flat icon+text controls (model icon + name; light bulb + `default` / `off`
+  / `low` / `high` / `max`) — click them to switch provider/model/effort per chat if you
+  like. The composer has no “Enter to send / Shift+Enter” hint line.
 - The status bar shows the session **cost** for quick chats exactly as for tasks (see
   [Tasks & chat → Session cost](02-tasks-and-chat.md#session-cost)).
 - A new quick chat starts with the placeholder title **Quick chat** and is auto-titled from

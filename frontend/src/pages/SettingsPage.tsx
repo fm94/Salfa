@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import { cls } from '../lib/format';
 import { applySettingsPatch } from '../lib/settings';
-import { apiFor } from '../lib/api';
 import { useStore } from '../lib/store';
 import { serverUrl, type ServerProfile } from '../lib/servers';
 import { STATUS_ITEMS } from '../components/StatusBar';
@@ -779,6 +778,7 @@ function BackendSection() {
   const removeServer = useStore((s) => s.removeServer);
   const switchServer = useStore((s) => s.switchServer);
   const refreshServerStatuses = useStore((s) => s.refreshServerStatuses);
+  const restartServer = useStore((s) => s.restartServer);
   const toast = useStore((s) => s.toast);
   const [modal, setModal] = useState<{ mode: 'add' | 'edit'; id?: string } | null>(null);
   const [name, setName] = useState('');
@@ -845,48 +845,9 @@ function BackendSection() {
   };
 
   const restart = async (s: ServerProfile) => {
-    if (!s.token) {
-      toast('error', 'No access token', `Add the access token for ${s.name} first.`);
-      return;
-    }
     setRestartingId(s.id);
     try {
-      const target = apiFor({ baseUrl: s.baseUrl, token: s.token });
-      await target.restartBackend();
-      // The backend answers before it exits; wait for the actual down→up cycle so we never
-      // reload against the old process.
-      const downDeadline = Date.now() + 12_000;
-      let sawDown = false;
-      while (Date.now() < downDeadline) {
-        await new Promise((r) => window.setTimeout(r, 300));
-        try {
-          await target.health();
-        } catch {
-          sawDown = true;
-          break;
-        }
-      }
-      if (!sawDown) throw new Error('The backend did not restart in time.');
-      const upDeadline = Date.now() + 50_000;
-      let up = false;
-      while (Date.now() < upDeadline) {
-        await new Promise((r) => window.setTimeout(r, 400));
-        try {
-          const h = await target.health();
-          if (h?.ok) { up = true; break; }
-        } catch { /* still starting */ }
-      }
-      if (!up) throw new Error('The restarted backend did not come back in time.');
-      const profile = useStore.getState().servers.find((p) => p.id === s.id);
-      if (profile && useStore.getState().activeServerId === s.id) {
-        toast('success', `${s.name} restarted`, 'Reloading…');
-        window.setTimeout(() => window.location.reload(), 400);
-        return;
-      }
-      await refreshServerStatuses();
-      toast('success', `${s.name} restarted`);
-    } catch (err) {
-      toast('error', `Could not restart ${s.name}`, (err as Error).message || 'Backend restart failed.');
+      await restartServer(s.id);
     } finally {
       setRestartingId(null);
     }
@@ -896,7 +857,7 @@ function BackendSection() {
     <>
       <SectionCard
         title="Servers"
-        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. The list is stored in ~/.salfa/servers.json on the default server so updates and desktop restarts keep it. Switch the default here or from the sidebar chip; new tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
+        description="Salfa talks to one default backend at a time and remembers the others you add. The local server (the one serving this page) is always in the list; add remote servers with their URL and access token. The list is stored in ~/.salfa/servers.json on the default server so updates and desktop restarts keep it. Switch the default here or from the status-bar server chip; new tasks let you pick any server (directories, agents and models load from it); quick chats always use the local server."
         actions={
           <Button variant="primary" size="sm" icon={Plus} onClick={openAdd} data-testid="server-add-button">Add backend</Button>
         }
