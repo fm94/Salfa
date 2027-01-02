@@ -85,8 +85,17 @@ def _task_or_404(rt, task_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 @router.get("/health")
-async def health() -> dict[str, Any]:
-    return {"ok": True, "name": "salfa", "version": __version__}
+async def health(request: Request) -> dict[str, Any]:
+    rt = rt_of(request)
+    return {
+        "ok": True,
+        "name": "salfa",
+        "version": __version__,
+        # Trusted source for phones/Mac when dictation is opened on a plain-HTTP origin:
+        # Tailscale Serve publishes Salfa at its HTTPS tailnet hostname (empty when not set up).
+        "trusted_url": getattr(rt, "tailscale_url", "") or "",
+        "trusted_enable_url": getattr(rt, "tailscale_enable_url", "") or "",
+    }
 
 
 @router.get("/auth/verify", dependencies=[Depends(require_auth)])
@@ -290,13 +299,11 @@ async def restart_backend(request: Request) -> dict[str, Any]:
     rt = rt_of(request)
     host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
     desktop = os.environ.get("SALFA_DESKTOP") == "1"
-    tls_flag = "https" if getattr(rt, "tls_enabled", False) else "http"
     try:
         update_mod.spawn_restart(
             str(rt.paths.home), str(host), int(port),
             desktop=desktop,
             watch_parent_pid=update_mod.desktop_parent_pid() if desktop else None,
-            tls=tls_flag,
         )
     except Exception as exc:  # noqa: BLE001
         raise _bad(f"could not restart the backend: {exc}", 500) from exc
@@ -323,13 +330,11 @@ async def update_apply(request: Request, body: dict = Body(default={})) -> dict[
     if res.get("ok") and cfg.restart and body.get("restart", True):
         host, port = getattr(rt, "serve_host_port", None) or (rt.sm.settings.server.host, rt.sm.settings.server.port)
         desktop = os.environ.get("SALFA_DESKTOP") == "1"
-        tls_flag = "https" if getattr(rt, "tls_enabled", False) else "http"
         try:
             update_mod.spawn_restart(
                 str(rt.paths.home), str(host), int(port),
                 desktop=desktop,
                 watch_parent_pid=update_mod.desktop_parent_pid() if desktop else None,
-                tls=tls_flag,
             )
             res["restarting"] = True
             asyncio.create_task(_finish_update_restart(rt))

@@ -35,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 337 tests, ~38 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 339 tests, ~37 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -284,14 +284,22 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `pcm-worklet.js` resamples the device-rate mic to 16 kHz mono. `Composer.tsx` mic first click
   starts capture + prewarms worker/model, second click stops and appends transcript to the
   draft; never auto-sends. `applySettingsPatch` and a Composer effect terminate the worker on
-  `stt.enabled: false`. The mic needs a secure context: desktop app / localhost or HTTPS —
-  plain-HTTP LAN pages cannot call `getUserMedia` on Mac/iPhone. `salfa serve` therefore
-  serves HTTPS automatically for non-loopback hosts using `salfa/local_tls.py` (local CA +
-  RSA-2048 leaf with hostname/all-IP SANs, 365-day leaf renewed 30 days early and on IP
-  changes, CA key 0600 under `<home>/tls`; `/tls` help page + `/tls/ca.crt` download; config
-  `server.https` default true, `--http` for reverse proxies, `--https` to force on loopback;
-  restarts preserve the scheme). Composer shows “Dictation needs HTTPS” with the current
-  origin, marks the mic `data-secure="0"` and uses a matching tooltip on insecure pages.
+  `stt.enabled: false`. The mic needs a secure context: desktop app / localhost or HTTPS.
+  Salfa keeps plain HTTP as the listener (localhost, LAN, tailnet IP) so the desktop app and
+  agents keep working. `salfa/tailscale.py` detects the local Tailscale client
+  (`tailscale status --json`); when bound to a non-loopback host and the tailnet has MagicDNS
+  + HTTPS Certificates enabled for the node FQDN, it configures
+  `tailscale serve --bg --yes --https=<443|8443|9443> http://127.0.0.1:<port>` (reusing an
+  existing mapping for our target, skipping occupied ports) and returns the trusted
+  `https://<host>.<tailnet>.ts.net/` URL; when HTTPS is off it returns the one-time
+  `/f/serve?node=<id>` link. `cmd_serve` stores `rt.tailscale_url`/`rt.tailscale_enable_url`
+  and prints them; a daemon watcher retries (15 s → 120 s) so enabling HTTPS publishes the
+  URL without a restart. `/api/health` returns `trusted_url`/`trusted_enable_url`; on insecure
+  pages Composer fetches health and shows the trusted URL / enable link in the error and
+  tooltip. `server.tailscale_serve` defaults to true (non-loopback only). Proxy headers
+  (`x-forwarded-*`, `forwarded`, `x-real-ip`) block `_can_inject_local_token` so Tailscale
+  Serve requests (which arrive from 127.0.0.1) never get the local token; WebSocket origin
+  checks accept a loopback proxy's `X-Forwarded-Host`. No local CA/certificate installs.
   Required security plumbing: CSP `script-src 'self' 'wasm-unsafe-eval'`
   (plus nonce), `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, Electron
   permission handlers allow `media` only with audio mediaTypes. e2e stubs

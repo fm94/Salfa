@@ -142,12 +142,15 @@ the composer also starts the download automatically if the model is missing. Whi
 is loaded it uses roughly 120 MB of RAM; turning **Enable dictation** off immediately hides
 the mic button and terminates the worker to release that memory (the model stays on disk).
 The mic button needs a secure context — the desktop app, `http://127.0.0.1` / `localhost`, or
-an `https://` address. Salfa serves HTTPS automatically when bound to a non-loopback host
-(`--host 0.0.0.0` / a LAN IP) using a local CA + server certificate (`server.https: true`,
-the default; `--http` forces plain HTTP behind a reverse proxy, `--https` forces HTTPS on
-loopback). Trust the CA once per phone/Mac at `https://<host>:<port>/tls` (see
-[Install & setup](01-install-setup.md#opening-the-gui-from-another-device)). Allow microphone
-access in the browser/OS the first time.
+an `https://` address. Plain-HTTP LAN/tailnet IPs are blocked by the browser’s microphone
+policy (browser restriction, not Salfa). On Tailscale, Salfa automatically publishes its
+trusted address through Tailscale Serve when MagicDNS + HTTPS Certificates are enabled for
+the tailnet (`https://<host>.<tailnet>.ts.net/`, printed as *Trusted:* in the banner —
+Tailscale manages the certificate, so nothing needs to be installed on phones or Macs).
+If HTTPS Certificates are off, the banner and the mic error show the one-time Tailscale
+admin enable link; clicking it publishes the URL automatically. On a plain-HTTP phone page
+the iOS/Android keyboard microphone also works for dictation. Allow microphone access in the
+browser/OS the first time.
 
 ### Debug
 
@@ -336,7 +339,6 @@ number of configured providers.
 
 `GET /api/settings` returns the full settings object (with API keys replaced by a
 `api_key_set` flag), `PATCH /api/settings` merges a partial object (used by every GUI page).
-The on-disk layout mirrors the keys above (`server` incl. `https`, `model`, `auxiliary`,
-`providers`, `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`,
-`web`, `debug`, `stt`, `mcp_servers`, `ui`, `update`). Unknown keys are ignored; invalid
-values are rejected with a message.
+The on-disk layout mirrors the keys above (`server`, `model`, `auxiliary`, `providers`,
+`agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `mcp_servers`,
+`ui`, `update`). Unknown keys are ignored; invalid values are rejected with a message.

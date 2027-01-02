@@ -73,6 +73,8 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   const [recording, setRecording] = useState(false);
   const [openingMic, setOpeningMic] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [trustedUrl, setTrustedUrl] = useState('');
+  const [trustedEnableUrl, setTrustedEnableUrl] = useState('');
   const micRef = useRef<MicCapture | null>(null);
   const activeTaskRef = useRef(task.id);
   activeTaskRef.current = task.id;
@@ -94,6 +96,23 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   // instead of crashing or calling endpoints that do not exist yet.
   const sttEnabled = useStore((s) => s.settings?.stt?.enabled === true);
   const micNeedsHttps = typeof window !== 'undefined' && window.isSecureContext === false;
+
+  // On a plain-HTTP page, ask the backend for a trusted HTTPS address (Tailscale Serve) or the
+  // one-time tailnet enable link so the error message offers a working next step.
+  useEffect(() => {
+    if (!micNeedsHttps) return;
+    let cancelled = false;
+    api.health()
+      .then((h) => {
+        if (cancelled) return;
+        setTrustedUrl(h.trusted_url || '');
+        setTrustedEnableUrl(h.trusted_enable_url || '');
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [micNeedsHttps]);
   const quick = task.kind === 'quick';
   const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
 
@@ -306,7 +325,20 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
       // Warm the worker and model while the user speaks so the stop usually transcribes at once.
       void prewarmStt().catch(() => undefined);
     } catch (err) {
-      toast('error', micNeedsHttps ? 'Dictation needs HTTPS' : 'Microphone unavailable', (err as Error).message || 'Could not start recording.');
+      if (micNeedsHttps) {
+        const msg = (err as Error).message || 'Could not start recording.';
+        let detail = msg;
+        if (trustedUrl && !msg.includes(trustedUrl)) {
+          detail = `${msg} Open ${trustedUrl} on this device (trusted Tailscale HTTPS, no certificate setup) or use the Salfa desktop app.`;
+        } else if (trustedEnableUrl && !msg.includes(trustedEnableUrl)) {
+          detail = `${msg} Enable Tailscale HTTPS once at ${trustedEnableUrl} — Salfa then publishes a trusted https:// address automatically — or use the Salfa desktop app / keyboard microphone.`;
+        } else if (!trustedUrl && !trustedEnableUrl && !/desktop app|keyboard/i.test(msg)) {
+          detail = `${msg} Open Salfa via its trusted Tailscale https:// address, use the Salfa desktop app, or use your keyboard's microphone.`;
+        }
+        toast('error', 'Dictation needs HTTPS', detail);
+      } else {
+        toast('error', 'Microphone unavailable', (err as Error).message || 'Could not start recording.');
+      }
     } finally {
       if (activeTaskRef.current === taskId) setOpeningMic(false);
     }
@@ -681,7 +713,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
               <button
                 type="button"
                 className={cls('iconbtn composer__mic', recording && 'is-recording')}
-                title={micNeedsHttps ? 'Dictation needs HTTPS — open Salfa via https:// or localhost (the desktop app)' : recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
+                title={micNeedsHttps ? (trustedUrl ? `Dictation needs HTTPS — open ${trustedUrl} (trusted Tailscale HTTPS) or use the desktop app` : 'Dictation needs HTTPS — open Salfa via its trusted Tailscale https:// address or the desktop app') : recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
                 aria-label={recording ? 'Stop dictation' : 'Start dictation'}
                 aria-pressed={recording}
                 onClick={() => void toggleDictation()}

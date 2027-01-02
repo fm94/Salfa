@@ -89,11 +89,15 @@ background tasks), and mounts the WebSocket + SPA routes.
   `GZipMiddleware` compresses JSON/JS/CSS/HTML responses above 1 KB for clients sending
   `Accept-Encoding: gzip` (SSE and already-compressed media are skipped by Starlette; the
   initial app load drops from ~916 KB to ~269 KB on the wire).
-- **Local HTTPS**: `salfa serve` serves TLS automatically for non-loopback hosts
-  (`server.https` default true, `--http` opt-out, `--https` force on loopback) using
-  `salfa/local_tls.py` (local CA + leaf in `<home>/tls`; fetch CA at `GET /tls/ca.crt`,
-  onboarding page at `GET /tls`; both unauthenticated because the CA certificate is public).
-  `server.https` / restart flags are preserved by self-update restarts (`spawn_restart(tls=…)`).
+- **Trusted tailnet HTTPS**: on non-loopback binds with Tailscale present, `salfa/tailscale.py`
+  publishes Salfa through Tailscale Serve at `https://<node>.<tailnet>.ts.net` when the tailnet
+  has MagicDNS + HTTPS Certificates enabled (reusing an existing mapping for our target,
+  skipping 443/8443/9443 if occupied; Tailscale renews the cert). Otherwise the CLI banner
+  surfaces the one-time `/f/serve?node=…` enable link and a watcher configures Serve once
+  enabled. `/api/health` returns `trusted_url`/`trusted_enable_url` (public, no secret) so
+  the composer can guide insecure-origin users. `_can_inject_local_token` refuses
+  `x-forwarded-*`/`forwarded`/`x-real-ip` requests (Tailscale Serve arrives from 127.0.0.1),
+  and `_websocket_origin_allowed` trusts `X-Forwarded-Host` only from loopback proxies.
 - **Active content stays inert**: attachments and workspace raw files are served inline only
   for raster images (`png/jpeg/gif/webp/bmp`) that pass magic-byte sniffing (extension alone
   never promotes bytes to an image). Everything else — HTML, SVG, JS, PDFs, opaque uploads —

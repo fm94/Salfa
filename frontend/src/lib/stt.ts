@@ -190,7 +190,7 @@ export async function startMicCapture(): Promise<MicCapture> {
   if (!navigator.mediaDevices?.getUserMedia) {
     if (typeof window !== 'undefined' && window.isSecureContext === false) {
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      throw new Error(`Browsers only allow the microphone on HTTPS or localhost. This page is ${origin} (plain HTTP), so dictation is blocked — open Salfa via its https:// address (visit /tls on that server once to trust the Salfa certificate) or from the desktop app, then click the mic again.`);
+      throw new Error(`Browsers only allow the microphone on HTTPS or localhost. This page is ${origin} (plain HTTP), so dictation is blocked — open Salfa via its trusted Tailscale https:// address (see the server banner / /api/health) or from the desktop app, then click the mic again.`);
     }
     throw new Error('This browser does not expose microphone capture. Open Salfa in the desktop app or a browser over HTTPS/localhost.');
   }

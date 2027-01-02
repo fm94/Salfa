@@ -260,10 +260,10 @@ class UISettings(_Model):
 class ServerSettings(_Model):
     host: str = "127.0.0.1"
     port: int = 8788
-    # Serve HTTPS with a locally generated CA certificate when binding a non-loopback host
-    # (e.g. --host 0.0.0.0) so phones/Macs can use the microphone over direct IP. Loopback
-    # binds stay HTTP unless `salfa serve --https` is passed explicitly.
-    https: bool = True
+    # When bound to a non-loopback host and the machine is on a tailnet with HTTPS Certificates
+    # enabled, automatically publish the trusted https://<node>.<tailnet>.ts.net address through
+    # Tailscale Serve (no per-device certificate setup). Plain HTTP remains the default listener.
+    tailscale_serve: bool = True
 
 
 class UpdateSettings(_Model):

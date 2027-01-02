@@ -75,9 +75,7 @@ Useful `serve` options:
 
 | Option | Meaning |
 | --- | --- |
-| `--host 0.0.0.0` | listen on all interfaces so other devices (your phone, another PC) can connect — HTTPS is enabled automatically for non-loopback hosts |
-| `--https` | force HTTPS with the local CA certificate even on loopback |
-| `--http` | force plain HTTP for non-loopback hosts (e.g. when a TLS reverse proxy terminates HTTPS) |
+| `--host 0.0.0.0` | listen on all interfaces so other devices (your phone, another PC) can connect |
 | `--port 8788` | change the port |
 | `--home <dir>` | use a different Salfa home instead of `~/.salfa` (or set `SALFA_HOME`) |
 | `--no-open` | do not open a browser |
@@ -89,33 +87,33 @@ starting Salfa (see [Troubleshooting → Providers and models](12-troubleshootin
 
 ### Opening the GUI from another device
 
-Start with `--host 0.0.0.0`. Salfa then serves **HTTPS automatically** with a locally generated
-CA + server certificate covering the machine's hostname and all local IP addresses
-(`server.https: true` is the default; `--http` opts out behind an HTTPS reverse proxy). The
-GUI served on a **non-local** hostname shows a sign-in screen asking for the token (printed
-in the banner and stored in `~/.salfa/token`). Paste it — the browser remembers it. On
-localhost the token is injected automatically.
+Start with `--host 0.0.0.0`. Salfa keeps serving **plain HTTP** on the LAN/tailnet IP (so the
+desktop app, CLI and agents keep working as before). The GUI served on a **non-local**
+hostname shows a sign-in screen asking for the token (printed in the banner and stored in
+`~/.salfa/token`). Paste it — the browser remembers it. On localhost the token is injected
+automatically.
 
-Because the CA is local, each phone/computer must trust it **once**: open
-`https://<computer-ip>:8788/tls` (accept the one-time certificate warning → *visit this
-website*), tap **Download Salfa CA certificate**, then:
+**Trusted HTTPS on Tailscale (for phone/Mac browser dictation).** Browsers only expose the
+microphone on `localhost` or HTTPS. If the machine is on a tailnet and **MagicDNS + HTTPS
+Certificates** are enabled for the tailnet, Salfa automatically publishes itself through
+Tailscale Serve at its trusted address `https://<host>.<tailnet>.ts.net/` and prints it as
+*Trusted:* in the banner. Tailscale issues and renews the certificate — there is **no
+certificate setup on the Mac or phone**. Open that URL on the devices, sign in once with the
+token, and the microphone works. When HTTPS Certificates are off for the tailnet, the banner
+prints a one-time Tailscale admin enable link (`https://login.tailscale.com/f/serve?node=…`,
+also visible in Settings via `/api/health`); clicking it once is enough — Salfa's background
+watcher configures Serve within seconds and prints the trusted URL without a restart. Set
+`server.tailscale_serve: false` in `config.yaml` to disable auto-publishing. For the Mac
+itself you can also use the **Salfa desktop app**: its window is served on `127.0.0.1`
+(secure context), so the mic works even while it drives a plain-HTTP remote server.
 
-- **iPhone/iPad:** Settings → Profile Downloaded → Install; Settings → General → About →
-  Certificate Trust Settings → enable full trust for *Salfa Local CA*.
-- **macOS:** double-click `salfa-ca.crt`, open it in Keychain Access and set **Always Trust**
-  (or `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain salfa-ca.crt`).
-- **Windows/Android/Linux:** import it into the device/browser trusted root store.
-
-The CA key stays on the Salfa machine (`~/.salfa/tls/ca.key`, `0600`); the leaf certificate is
-renewed automatically before expiry and whenever a new IP appears (the CA stays the same, so
-you only trust it once). Delete `~/.salfa/tls/` to rotate both.
-
-> **Security:** the token is the only thing protecting the API. Anyone with it (and a trusted
-> certificate) can read files and run shell commands on the backend host. Only expose the
-> server on networks you trust; the token is stored in `~/.salfa/token` (`0600`, inside a
-> private `0700` home) and is never printed to the desktop app's log. If the token ever leaks,
-> delete `~/.salfa/token` and restart Salfa to generate a new one (all browsers will ask for
-> it again).
+> **Security:** the token is the only thing protecting the API. Anyone with it can read files
+> and run shell commands on the backend host. Only expose the server on networks you trust
+> (prefer the trusted Tailscale HTTPS address for browsers; plain HTTP is fine inside an
+> encrypted tailnet or behind a TLS reverse proxy). The token is stored in
+> `~/.salfa/token` (`0600`, inside a private `0700` home) and is never printed to the desktop
+> app's log. If the token ever leaks, delete `~/.salfa/token` and restart Salfa to generate a
+> new one (all browsers will ask for it again).
 
 ### Multiple servers (local + remote backends)
 

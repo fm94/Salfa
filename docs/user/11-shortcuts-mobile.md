@@ -66,16 +66,18 @@ The GUI is responsive; below **860 px** width it switches to a phone layout:
 1. On the computer start Salfa listening on all interfaces: `salfa serve --host 0.0.0.0`
    (or `./scripts/run.sh --host 0.0.0.0`). Note the **token** in the banner
    (`~/.salfa/token`).
-2. On the phone (same Wi-Fi / LAN / VPN), open `https://<computer-ip>:8788`. Non-loopback
-   hosts are served over HTTPS automatically with a local CA, so the first visit shows a
-   certificate warning: choose “Show details” → “visit this website”, open
-   `https://<computer-ip>:8788/tls`, download and trust the **Salfa Local CA** once (Settings →
-   Profile Downloaded → Install; then Settings → General → About → Certificate Trust
-   Settings → enable full trust). Reload `https://<computer-ip>:8788/`: the sign-in screen
-   asks for the token — paste it once, the browser stores it. Dictation and the microphone now
-   work on the phone and on a Mac browser directly (no tunnel needed).
-   If you front Salfa with your own HTTPS reverse proxy, run `salfa serve --host 0.0.0.0 --http`
-   (or set `server.https: false`) and use a certificate the devices already trust.
+2. On the phone (same Wi-Fi / LAN / VPN), open `http://<computer-ip>:8788`. The sign-in screen
+   asks for the token — paste it once, the browser stores it.
+   For **dictation** on a phone (or a Mac browser over the network) the page
+   must be a secure origin. With Tailscale on the host and devices, Salfa publishes itself
+   automatically on the trusted tailnet address when **MagicDNS + HTTPS Certificates** are
+   enabled for the tailnet: open the **Trusted:** URL printed by Salfa
+   (`https://<host>.<tailnet>.ts.net/`) on the phone and sign in once with the same token.
+   If the banner says trusted HTTPS is off, open its one-time Tailscale enable link (or
+   Tailscale admin console → DNS → enable MagicDNS and HTTPS Certificates); Salfa detects it
+   and publishes the URL automatically — no certificate or profile install on the phone/Mac.
+   On the Mac, the **Salfa desktop app** also works without HTTPS: its window is localhost
+   (secure context) and can drive a plain-HTTP remote server over the tailnet.
 3. The backend must be reachable through your firewall for port 8788 (and keep the computer
    awake). Only expose it on networks you trust — the token grants shell access to your
    projects.

@@ -124,7 +124,7 @@ function buildApi(getTarget: () => ApiTarget) {
 
   return {
   // meta / auth
-  health: () => request<{ ok: boolean; version: string }>('GET', '/api/health'),
+  health: () => request<{ ok: boolean; version: string; trusted_url?: string; trusted_enable_url?: string }>('GET', '/api/health'),
   verify: () => get<{ ok: boolean; version: string; home: string }>('/api/auth/verify'),
   meta: () => get<Meta>('/api/meta'),
 

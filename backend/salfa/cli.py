@@ -69,18 +69,7 @@ def _bridge_request(method: str, path: str, body: dict | None = None, *, timeout
 
     base, token, _ = _bridge_env()
     try:
-        verify = httpx_verify()
-        if base.startswith("https://"):
-            from urllib.parse import urlsplit
-
-            from .local_tls import is_loopback_bind, local_server_verify
-
-            home = Path(os.environ.get("SALFA_HOME") or get_salfa_home())
-            if is_loopback_bind(urlsplit(base).hostname or ""):
-                local_verify = local_server_verify(home)
-                if local_verify is not None:
-                    verify = local_verify
-        resp = httpx.request(method, base + path, headers={"x-salfa-token": token}, json=body, timeout=timeout, verify=verify)
+        resp = httpx.request(method, base + path, headers={"x-salfa-token": token}, json=body, timeout=timeout, verify=httpx_verify())
     except httpx.HTTPError as exc:
         print(f"salfa: could not reach the Salfa server at {base}: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
@@ -245,35 +234,19 @@ def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from .cli_boot import build_runtime
-    from .local_tls import LocalTLS, ensure_local_tls, is_loopback_bind, local_server_verify, reachable_ips, resolve_tls_mode
     from .server.app import create_app
+    from .tailscale import ensure_serve, is_loopback_bind
 
     rt, token = build_runtime(home=args.home, server_url=None, port_override=(args.host, args.port))
     ensure_cli_shim(rt.paths)
+    app = create_app(rt)
     host = args.host or rt.settings.server.host
     port = args.port or rt.settings.server.port
-    try:
-        tls_enabled = resolve_tls_mode(
-            bool(rt.settings.server.https), str(host),
-            force_https=bool(getattr(args, "https", False)),
-            force_http=bool(getattr(args, "http", False)),
-        )
-    except ValueError as exc:
-        print(f"salfa: {exc}", file=sys.stderr)
-        return 2
-    tls: LocalTLS | None = None
-    if tls_enabled:
-        try:
-            tls = ensure_local_tls(rt.paths.home, [str(host)])
-        except Exception as exc:  # noqa: BLE001 - certificate generation failed; refuse to start half-configured
-            print(f"salfa: could not prepare the local HTTPS certificate: {exc}", file=sys.stderr)
-            return 1
-    scheme = "https" if tls else "http"
-    rt.server_url = f"{scheme}://127.0.0.1:{port}"
-    rt.tls_enabled = tls is not None
+    rt.server_url = f"http://127.0.0.1:{port}"
     rt.serve_host_port = (host, port)  # remembered for self-update restarts
-    app = create_app(rt)
-    local_url = f"{scheme}://127.0.0.1:{port}/"
+    rt.tailscale_url = ""
+    rt.tailscale_enable_url = ""
+    local_url = f"http://127.0.0.1:{port}/"
     print(BANNER)
     print(f"  Salfa {__version__} — backend {rt.paths.home}")
     print(f"  Open:  {local_url}")
@@ -282,47 +255,55 @@ def cmd_serve(args: argparse.Namespace) -> int:
         print(f"  Token: (hidden — stored in {rt.paths.token_file})")
     else:
         print(f"  Token: {token}")
-    if tls is not None:
-        # Local trust helper for curl / scripts: the CA cert path is printed; retry once with
-        # `curl --cacert <cafile> https://127.0.0.1:<port>/api/health` if needed.
-        _ = local_server_verify(rt.paths.home)
-        print(f"  HTTPS: enabled — local CA: {tls.cafile}")
-        if is_loopback_bind(host):
-            urls = [local_url]
-        elif host in ("0.0.0.0", "::", "*"):
-            urls = [f"https://{ip}:{port}/" for ip in reachable_ips(tls)] or [local_url]
-        else:
-            urls = [f"https://{host}:{port}/"] + [f"https://{ip}:{port}/" for ip in reachable_ips(tls) if ip != host]
-        for url in urls[:8]:
-            print(f"  Open:  {url}")
-        if host not in ("127.0.0.1", "localhost", "::1"):
-            print(f"  Trust the CA once on phones/Macs: open {urls[0].rstrip('/')}/tls and download the certificate,")
-            print("  or open /tls/ca.crt (first visit shows a certificate warning until the CA is trusted).")
     if host not in ("127.0.0.1", "localhost", "::1"):
-        if tls is None:
-            print(f"  Listening on {host}:{port} (remote clients sign in with the token above)")
-            print("  Security: this is plain HTTP — use a trusted network/VPN or a TLS reverse proxy;")
-            print("            anyone with the token can read files and run commands on this host.")
-            print("  Dictation: browsers only allow microphones on HTTPS/localhost — serve HTTPS for phones/Mac")
-            print("             (remove --http / set server.https: true) or use the desktop app.")
-        else:
-            print(f"  Listening on {host}:{port} over HTTPS (remote clients sign in with the token above)")
-            print("  Security: anyone with the token and a trusted CA can read files and run commands on this host.")
+        print(f"  Listening on {host}:{port} (remote clients sign in with the token above)")
+        print("  Security: plain HTTP for LAN/tailnet clients — use tailnet isolation or a TLS")
+        print("            reverse proxy; anyone with the token can read files and run commands here.")
+        ts_enabled = bool(getattr(rt.settings.server, "tailscale_serve", True)) and not is_loopback_bind(str(host))
+        if ts_enabled:
+            ts = ensure_serve(int(port))
+            rt.tailscale_url = ts.url
+            rt.tailscale_enable_url = ts.enable_url
+            if ts.configured and ts.url:
+                print(f"  Trusted: {ts.url}  (Tailscale HTTPS — no certificate setup on phones/Mac)")
+            elif ts.enable_url:
+                print("  Trusted Tailscale HTTPS is off for this tailnet — enable it once (no device setup):")
+                print(f"    {ts.enable_url}")
+                print("    Salfa publishes its trusted https:// address automatically once enabled.")
+            elif ts.message:
+                print(f"  Tailscale: {ts.message}")
     print()
     if not args.no_open and not os.environ.get("SALFA_NO_OPEN"):
         try:
             webbrowser.open(local_url)
         except Exception:  # noqa: BLE001
             pass
+    # Watcher: if Tailscale HTTPS is enabled after startup (one admin click), publish without a
+    # restart. Daemon thread; exits as soon as Serve is configured or the process ends.
+    if host not in ("127.0.0.1", "localhost", "::1") and bool(getattr(rt.settings.server, "tailscale_serve", True)) and not rt.tailscale_url:
+        import threading
+        import time
+
+        def _watch_tailscale() -> None:
+            delay = 15.0
+            while True:
+                time.sleep(delay)
+                res = ensure_serve(int(port))
+                if res.enable_url:
+                    rt.tailscale_enable_url = res.enable_url
+                if res.configured and res.url:
+                    rt.tailscale_url = res.url
+                    rt.tailscale_enable_url = ""
+                    print(f"\n  Trusted Tailscale URL ready: {res.url}  (Tailscale HTTPS)\n", flush=True)
+                    return
+                delay = min(delay * 2, 120.0)
+
+        threading.Thread(target=_watch_tailscale, name="salfa-tailscale", daemon=True).start()
     # Standalone binaries use the stdlib asyncio loop: uvloop's compiled extension is the most
     # fragile piece of a frozen bundle across macOS/Windows (and plain asyncio is plenty fast
     # for a local single-user server).
     loop = "asyncio" if getattr(sys, "frozen", False) else "auto"
-    uvicorn.run(
-        app, host=host, port=int(port), log_level=args.log_level, access_log=False, loop=loop,
-        ssl_certfile=str(tls.certfile) if tls else None,
-        ssl_keyfile=str(tls.keyfile) if tls else None,
-    )
+    uvicorn.run(app, host=host, port=int(port), log_level=args.log_level, access_log=False, loop=loop)
     return 0
 
 
@@ -380,8 +361,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--port", type=int, default=None)
     p_serve.add_argument("--home", default=None, help="override SALFA_HOME")
     p_serve.add_argument("--no-open", action="store_true")
-    p_serve.add_argument("--https", action="store_true", help="force HTTPS (local CA certificate) even on loopback")
-    p_serve.add_argument("--http", action="store_true", help="force plain HTTP even for non-loopback hosts (e.g. behind a TLS reverse proxy)")
+    # Legacy no-op flags kept so self-update restarts from older builds that pass --https /
+    # --http still start cleanly; HTTPS is now handled by Tailscale Serve automatically.
+    p_serve.add_argument("--https", action="store_true", help=argparse.SUPPRESS)
+    p_serve.add_argument("--http", action="store_true", help=argparse.SUPPRESS)
     p_serve.add_argument("--log-level", default="warning")
     p_serve.set_defaults(func=cmd_serve)
 
