@@ -9,6 +9,8 @@ for prereleases. The version has a single source of truth — `__version__` in
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-02
+
 ### Added
 
 - **OpenCode-style parallel tool execution** — consecutive independent calls in one assistant
