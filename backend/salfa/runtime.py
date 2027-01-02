@@ -40,6 +40,7 @@ from .auxiliary import aux_complete, aux_complete_vision
 from .changes import ChangeTracker
 from .client_servers import ClientServerStore
 from .config import SettingsManager
+from .stt import STTManager
 from .db import Database
 from .diffutil import parse_unified_diff, public_file, unified_diff_text
 from .events import EventBus
@@ -1248,6 +1249,7 @@ class Runtime:
         self.tracker = ChangeTracker(paths, db)
         self.review = ReviewService()
         self.client_servers = ClientServerStore(self.paths.home / "servers.json")
+        self.stt = STTManager(self.paths.home)
         self.sessions: dict[str, TaskSession] = {}
         self.pending_approvals: dict[str, asyncio.Future] = {}
         self.pending_questions: dict[str, asyncio.Future] = {}
@@ -1296,6 +1298,8 @@ class Runtime:
     def on_settings_changed(self) -> None:
         self.memory.limits = self._memory_limits()
         self.mcp.invalidate()
+        if not self.sm.settings.stt.enabled:
+            self.stt.cancel_install()
 
     # --- update checks ---------------------------------------------------
     def load_update_cache(self) -> dict[str, Any] | None:
@@ -1402,6 +1406,7 @@ class Runtime:
         for t in list(self._bg):
             t.cancel()
         await self.processes.shutdown()
+        await self.stt.shutdown()
 
     # --- events ----------------------------------------------------------
     def emit(self, task_id: str | None, type_: str, payload: dict[str, Any] | None = None, *, persist: bool = True) -> None:

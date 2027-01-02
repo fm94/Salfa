@@ -35,7 +35,7 @@ in `backend/pyproject.toml` (`[tool.ruff]`: `E4,E7,E9,F,B`, ignore `B008`, line-
 
 ```sh
 cd backend
-env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 326 tests, ~35 s
+env -u PYTHONPATH .venv/bin/python -m pytest tests -q          # 331 tests, ~36 s
 env -u PYTHONPATH .venv/bin/python -m pytest tests/test_api.py -q -k "task"   # subsets
 ```
 
@@ -86,7 +86,7 @@ practice (`try/finally`) for tests that start workers.
 
 ```sh
 cd e2e
-npx playwright test                  # 64 specs, ~2.8 min (serial, 1 worker)
+npx playwright test                  # 65 specs, ~2.8 min (serial, 1 worker)
 npx playwright test -g "streaming"   # single spec by title
 npx playwright show-trace test-results/…   # failure artifacts
 ```
@@ -270,6 +270,25 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   Settings → Backend and every row of the status-bar `server-menu` (`server-option` pick
   button + sibling `server-restart` icon, no nested buttons) call it. e2e mocks the remote
   restart/health routes and asserts both entry points.
+- **Dictation is TinyASR WebAssembly in the renderer, model served by the backend** —
+  `backend/salfa/stt.py` pins revision `8fe38eb` (Apache-2.0): downloads `en.tzf.gz` + `silero_vad.onnx.gz`
+  once to `<home>/stt/tinyasr/`, verifies SHA-256/size after gunzip, serves `/api/stt/status`
+  (enabled/installed/downloading/bytes/error/download_mb), `/api/stt/install` (background) and
+  `/api/stt/asset/{en.tzf|silero_vad.onnx}` (403 when `stt.enabled` is off, 404 unknown, 503
+  download failure; `httpx_verify()` required by the TLS test). Frontend `lib/stt.ts` +
+  `public/stt/tinyasr-worker.js` run the full-context `tinyasr_file_*` pass in a worker (single
+  thread, relaxed-SIMD wasm when `WebAssembly.validate` accepts it, plain fallback) and
+  `pcm-worklet.js` resamples the device-rate mic to 16 kHz mono. `Composer.tsx` mic first click
+  starts capture + prewarms worker/model, second click stops and appends transcript to the
+  draft; never auto-sends. `applySettingsPatch` and a Composer effect terminate the worker on
+  `stt.enabled: false`. Required security plumbing: CSP `script-src 'self' 'wasm-unsafe-eval'`
+  (plus nonce), `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, Electron
+  permission handlers allow `media` only with audio mediaTypes. e2e stubs
+  `**/stt/tinyasr-worker.js` + `**/api/stt/asset/**` (page.route intercepts the worker script
+  fetch in Chromium; the stub speaks the init/load/transcribe protocol) and uses Chromium
+  launch flags `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream`; real-model
+  verification uses a fake WAV capture and the installed model (4.5 s speech → ~0.9 s on
+  N100).
 - **Never hide tool token costs in the prompt** — the system prompt only names tools in
   prose; tool schema JSON lives exclusively in the request `tools` array (see
   [05](05-tools.md)); debug captures confirm `body.system` contains no schema definitions.

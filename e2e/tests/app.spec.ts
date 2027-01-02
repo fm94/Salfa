@@ -1796,6 +1796,79 @@ test('web tools: listed on the Tools page and gated from Settings → Web access
   expect(config).toMatch(/web:\s*\n\s+enabled: true/);
 });
 
+test('dictation: mic starts/stops recording, inserts into the draft, appends, and settings hides it', async ({ page, context }) => {
+  await context.grantPermissions(['microphone'], { origin: 'http://127.0.0.1:8792' });
+  // Stub the local TinyASR worker + model downloads for the UI flow; the real WebAssembly engine
+  // is exercised separately (the e2e fixture home has no 34 MiB model).
+  const replies = ['hello from dictation', 'second dictated phrase'];
+  await page.route('**/stt/tinyasr-worker.js', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: `let call = 0; const replies = ${JSON.stringify(replies)};
+        self.onmessage = (ev) => {
+          const m = ev.data || {};
+          if (m.type === 'init') postMessage({ type: 'ready' });
+          else if (m.type === 'load') postMessage({ type: 'loaded' });
+          else if (m.type === 'transcribe') {
+            const text = replies[Math.min(call++, replies.length - 1)];
+            setTimeout(() => postMessage({ type: 'result', id: m.id, text }), 40);
+          }
+        };`,
+    });
+  });
+  await page.route('**/api/stt/asset/**', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.alloc(64) });
+  });
+
+  await boot(page);
+  await createTask(page, 'E2E dictation');
+  const mic = page.getByTestId('composer-mic');
+  const input = page.getByTestId('composer-input');
+  await expect(mic).toBeVisible();
+  await expect(mic).toHaveAttribute('data-recording', '0');
+
+  // first click starts recording silently — nothing appears in the composer yet
+  await mic.click();
+  await expect(mic).toHaveAttribute('data-recording', '1');
+  await expect(input).toHaveValue('');
+  await page.waitForTimeout(350);
+  await mic.click();
+  // second click stops, transcribes locally and inserts the text into the draft
+  await expect(input).toHaveValue('hello from dictation');
+  await expect(mic).toHaveAttribute('data-recording', '0');
+  await expect(page.locator('.chat__inner')).not.toContainText('hello from dictation');
+  await expect(page.locator('.msg--user')).toHaveCount(0);
+
+  // the user can edit the draft before sending; dictating again appends to that text
+  await input.fill('edited prompt');
+  await mic.click();
+  await expect(mic).toHaveAttribute('data-recording', '1');
+  await page.waitForTimeout(350);
+  await mic.click();
+  await expect(input).toHaveValue('edited prompt second dictated phrase');
+  await expect(page.locator('.msg--user')).toHaveCount(0);
+
+  // Settings → Agent & compaction → Dictation toggle: off hides the mic, on restores it
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  const sttSwitch = page.getByTestId('stt-enabled');
+  await expect(sttSwitch).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('stt-status')).toBeVisible();
+  await sttSwitch.click();
+  await expect(sttSwitch).toHaveAttribute('aria-checked', 'false');
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/stt:\s*\n\s+enabled: false/);
+  await page.locator('.task-item', { hasText: 'E2E dictation' }).click();
+  await expect(page.getByTestId('composer-mic')).toHaveCount(0);
+  await page.locator('.navitem', { hasText: 'Settings' }).click();
+  await page.getByTestId('settings-nav-agent').click();
+  await page.getByTestId('stt-enabled').click();
+  await expect(page.getByTestId('stt-enabled')).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(() => fs.readFileSync(path.join(HOME, 'config.yaml'), 'utf8')).toMatch(/stt:\s*\n\s+enabled: true/);
+  await page.locator('.task-item', { hasText: 'E2E dictation' }).click();
+  await expect(page.getByTestId('composer-mic')).toBeVisible();
+});
+
 test('composer: reasoning effort can be changed mid-chat and persists', async ({ page }) => {
   await boot(page);
   await createTask(page, 'E2E effort');

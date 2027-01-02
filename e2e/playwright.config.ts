@@ -18,6 +18,11 @@ export default defineConfig({
     headless: true,
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
+    launchOptions: {
+      // Deterministic microphone for dictation tests (the worker is mocked there; no audio is
+      // interpreted by the fake device, it only lets getUserMedia succeed without prompting).
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+    },
   },
   webServer: {
     command: 'bash start-server.sh',

@@ -78,10 +78,14 @@ background tasks), and mounts the WebSocket + SPA routes.
   `SALFA_CORS_ORIGINS` (comma-separated, `*` is ignored); methods/headers are limited to the
   API's needs and credentials are off. The SPA served by the backend is same-origin.
 - **Security headers** on every HTTP response: `X-Content-Type-Options: nosniff`,
-  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and a CSP
-  (`script-src 'self'` plus the per-page token nonce, `style-src 'self' 'unsafe-inline'`,
-  images/media from self/data/blob/http(s), `connect-src 'self' ws: wss: http: https:`,
-  `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'none'`).
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy: camera=(), microphone=(self), geolocation=()` (same-origin microphone
+  for local dictation; camera denied), and a CSP
+  (`script-src 'self' 'wasm-unsafe-eval'` plus the per-page token nonce — WebAssembly needs
+  `'wasm-unsafe-eval'` for local dictation, JS `eval` stays blocked; `style-src 'self'
+  'unsafe-inline'`, images/media from self/data/blob/http(s), `connect-src 'self' ws: wss:
+  http: https:`, `worker-src 'self' blob:`, `object-src 'none'`, `base-uri 'none'`,
+  `form-action 'self'`, `frame-ancestors 'none'`).
   `GZipMiddleware` compresses JSON/JS/CSS/HTML responses above 1 KB for clients sending
   `Accept-Encoding: gzip` (SSE and already-compressed media are skipped by Starlette; the
   initial app load drops from ~916 KB to ~269 KB on the wire).

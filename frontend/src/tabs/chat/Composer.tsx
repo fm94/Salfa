@@ -2,8 +2,9 @@
    message chips, and GitHub-Copilot-style @ mentions: @path (file) and @path#symbol. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, Image as ImageIcon, ListPlus, Loader2, Paperclip, Play, Square, X } from 'lucide-react';
+import { ArrowUp, AtSign, Braces, CornerDownRight, FileCode2, FileText, Image as ImageIcon, ListPlus, Loader2, Mic, Paperclip, Play, Square, X } from 'lucide-react';
 import { api } from '../../lib/api';
+import { prewarmStt, startMicCapture, transcribeStt, unloadStt, type MicCapture } from '../../lib/stt';
 import { cls, formatBytes, parseErrorText } from '../../lib/format';
 import { useStore, type DetailState } from '../../lib/store';
 import type { Attachment, SendMode, SymbolInfo, Task } from '../../lib/types';
@@ -69,6 +70,12 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   const [text, setText] = useState('');
   const [mode, setMode] = useState<SendMode>(task.send_mode);
   const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [openingMic, setOpeningMic] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const micRef = useRef<MicCapture | null>(null);
+  const activeTaskRef = useRef(task.id);
+  activeTaskRef.current = task.id;
   const [mention, setMention] = useState<MentionState | null>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const attachRef = useRef<HTMLDivElement>(null);
@@ -83,6 +90,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   mentionRef.current = mention;
   const sendMessage = useStore((s) => s.sendMessage);
   const toast = useStore((s) => s.toast);
+  const sttEnabled = useStore((s) => s.settings?.stt?.enabled ?? true);
   const quick = task.kind === 'quick';
   const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
 
@@ -96,6 +104,11 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   };
 
   useEffect(() => {
+    micRef.current?.cancel();
+    micRef.current = null;
+    setRecording(false);
+    setOpeningMic(false);
+    setTranscribing(false);
     setText('');
     setMention(null);
     setAttachMenuOpen(false);
@@ -103,6 +116,24 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
     for (const p of draftsRef.current) if (p.preview) URL.revokeObjectURL(p.preview);
     setDrafts([]);
   }, [task.id]);
+
+  // Leaving the chat (or switching task) must never leave the microphone hot.
+  useEffect(() => () => {
+    micRef.current?.cancel();
+    micRef.current = null;
+  }, []);
+
+  // Dictation turned off in Settings (this tab or another client): stop the mic and release
+  // the TinyASR worker/model memory so "off" really means no memory held by the speech engine.
+  useEffect(() => {
+    if (sttEnabled) return;
+    micRef.current?.cancel();
+    micRef.current = null;
+    setRecording(false);
+    setOpeningMic(false);
+    setTranscribing(false);
+    unloadStt();
+  }, [sttEnabled]);
 
   // Attach menu: close when clicking outside or pressing Escape.
   useEffect(() => {
@@ -216,6 +247,65 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
       await api.stopTask(task.id);
     } catch (err) {
       toast('error', 'Stop failed', (err as Error).message);
+    }
+  };
+
+  // Dictation: first click starts recording silently (nothing is inserted), second click stops,
+  // transcribes locally and appends the text to the current draft so it can be edited before
+  // sending; clicking the mic again appends another utterance to the same draft.
+  const toggleDictation = async () => {
+    const taskId = task.id;
+    if (micRef.current) {
+      const capture = micRef.current;
+      micRef.current = null;
+      setRecording(false);
+      setTranscribing(true);
+      try {
+        const pcm = await capture.stop();
+        if (pcm.length < 1600) throw new Error('Recording is too short — hold the mic a little longer.');
+        const text = (await transcribeStt(pcm)).trim();
+        if (activeTaskRef.current !== taskId) return;
+        if (!text) {
+          toast('info', 'No speech detected', 'Try speaking a little longer or closer to the microphone.');
+          return;
+        }
+        setText((cur) => {
+          if (!cur) return text;
+          if (cur.endsWith(' ') || cur.endsWith('\n')) return cur + text;
+          return cur + ' ' + text;
+        });
+        requestAnimationFrame(() => {
+          const el = taRef.current;
+          if (!el) return;
+          el.focus();
+          const end = el.value.length;
+          el.setSelectionRange(end, end);
+        });
+      } catch (err) {
+        if (activeTaskRef.current === taskId) {
+          toast('error', 'Dictation failed', (err as Error).message || 'Could not transcribe the recording.');
+        }
+      } finally {
+        if (activeTaskRef.current === taskId) setTranscribing(false);
+      }
+      return;
+    }
+    if (!sttEnabled || openingMic || transcribing) return;
+    setOpeningMic(true);
+    try {
+      const capture = await startMicCapture();
+      if (activeTaskRef.current !== taskId || !useStore.getState().settings?.stt?.enabled) {
+        capture.cancel();
+        return;
+      }
+      micRef.current = capture;
+      setRecording(true);
+      // Warm the worker and model while the user speaks so the stop usually transcribes at once.
+      void prewarmStt().catch(() => undefined);
+    } catch (err) {
+      toast('error', 'Microphone unavailable', (err as Error).message || 'Could not start recording.');
+    } finally {
+      if (activeTaskRef.current === taskId) setOpeningMic(false);
     }
   };
 
@@ -566,6 +656,22 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
                 </div>
               )}
             </div>
+            {sttEnabled && (
+              <button
+                type="button"
+                className={cls('iconbtn composer__mic', recording && 'is-recording')}
+                title={recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
+                aria-label={recording ? 'Stop dictation' : 'Start dictation'}
+                aria-pressed={recording}
+                onClick={() => void toggleDictation()}
+                disabled={openingMic || transcribing}
+                data-testid="composer-mic"
+                data-recording={recording ? '1' : '0'}
+                data-busy={openingMic || transcribing ? '1' : '0'}
+              >
+                {openingMic || transcribing ? <Loader2 size={15} className="spin" /> : <Mic size={15} />}
+              </button>
+            )}
             <Segmented<SendMode>
               size="xs"
               value={mode}

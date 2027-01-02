@@ -186,10 +186,28 @@ database, config, frontend build, token and reports readable answers.
   enter at prompt-epoch boundaries: start a new task (or rebuild the task's prompt epoch by
   switching its model or toggling Workflow / Skills), or set Memory refresh to `new_epoch`.
 - **Cache rate dropped after an action** — anything that changes the system prompt starts a
-  new epoch: switching model, changing workspace folders, changing the agent, toggling
-  Workflow / Skills, compaction with `new_epoch` refresh. Normal chatting does not. (The task
-  workflow plan updates live without a new epoch.)
-  Changing the **reasoning effort** does not either (it is only a request parameter).
+  fresh prompt epoch and loses the cache prefix: switching model, changing workspace folders,
+  changing the agent, toggling Workflow / Skills, compaction with `new_epoch` refresh. Normal
+  chatting does not. (The task workflow plan updates live without a new epoch.) Changing the
+  **reasoning effort** does not either (it is only a request parameter). Check the status-bar
+  cold/hot flag and the Debug tab (see [Debugging](13-debugging.md)).
+- **No microphone button in the composer** — dictation is turned off in Settings → Agent &
+  compaction → Dictation (`stt.enabled: false`); turn it on and the mic returns.
+- **“Microphone permission was denied” / no microphone** — allow microphone access for the
+  app (macOS: System Settings → Privacy & Security → Microphone; Windows: Settings → Privacy
+  & security → Microphone; Linux: system recorder permission for Electron/Chromium) and check
+  the input device. Dictation needs `http://127.0.0.1` / `localhost` or HTTPS; plain-HTTP LAN
+  addresses cannot use the browser microphone. The desktop app allows only audio capture.
+- **Dictation says the speech model download failed** — check that the machine can reach
+  `raw.githubusercontent.com` (the model is fetched once from the pinned TinyASR revision and
+  verified by SHA-256), or download it via Settings → Agent & compaction → Dictation → Retry
+  download. The files live in `<Salfa home>/stt/tinyasr/` (`en.tzf`, `silero_vad.onnx`);
+  delete them to force a clean re-download. You can also install the English model ahead of
+  time with the Download button; no API key or external speech provider is ever needed.
+- **Dictation inserts nothing or “No speech detected”** — speak a little longer (very short
+  clips are rejected), check the right input device is selected, and wait for the worker’s
+  spinner to finish. Turning dictation off/on unloads/reloads the local model (~120 MB RAM);
+  English is the only language enabled for now.
 - **Cache rate stays at 0%** — usually not a bug: providers only cache prompts above a
   minimum size (a few hundred tokens; tiny quick chats and first greetings legitimately
   report 0), and some providers don't report cached tokens at all. Regular tasks with a frozen

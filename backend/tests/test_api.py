@@ -337,9 +337,11 @@ def test_spa_serves_index_with_local_token_injection(home: Path, tmp_path: Path)
     client = TestClient(app, base_url="http://127.0.0.1:8788")
     r = client.get("/")
     assert r.status_code == 200 and '__SALFA_TOKEN__="test-token"' in r.text
-    # CSP allows the injected script via a per-response nonce and blocks framing/objects/base.
+    # CSP allows the injected script via a per-response nonce (plus WebAssembly for local
+    # dictation) and blocks framing/objects/base; same-origin microphone is allowed.
     csp = r.headers["content-security-policy"]
-    assert "script-src 'self' 'nonce-" in csp and "frame-ancestors 'none'" in csp
+    assert "script-src 'self' 'wasm-unsafe-eval' 'nonce-" in csp and "frame-ancestors 'none'" in csp
+    assert "microphone=(self)" in r.headers["permissions-policy"] and "camera=()" in r.headers["permissions-policy"]
     assert "nonce=" in r.text and r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["x-frame-options"] == "DENY" and r.headers["referrer-policy"] == "no-referrer"
     r = client.get("/tasks/xyz")  # SPA fallback

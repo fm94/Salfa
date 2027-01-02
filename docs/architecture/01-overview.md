@@ -9,7 +9,7 @@
 | **Streaming and parallelism** | Each running task is an `asyncio.Task` (`TaskSession`) with its own provider stream; independent tool calls in one model step (read-only, `vision_analyze`, `subagent`, approval-free `shell`) run concurrently via `asyncio.gather`, with rows persisted in call order; long commands run as tracked background jobs (`shell(background: true)` or foreground-timeout adoption) and deliver `<background-result>` completion notices; events are fanned out over one WebSocket per browser tab; SQLite WAL + a single event loop make concurrent tasks simple and safe. |
 | **Local-first, portable** | One Python package, state in `SALFA_HOME` (plain files + SQLite), GUI served from `frontend/dist`. Linux, macOS and Windows (shell tool uses PowerShell on win32). |
 | **Extensible** | Provider presets + discovery, custom YAML tools, MCP servers, skills, workflows, agents, settings — all data-driven and stored in files the user can edit. |
-| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`), Pydantic settings, and 326 backend tests + 64 Playwright e2e specs. |
+| **Maintainable** | Small modules with one responsibility each, pure helpers (`agent/context.py`, `agent/prompt.py`, `agent/refs.py`, `agent/think.py`, `attachments.py`, `tool_sets.py`, `web.py`, `diffutil.py`, `changes.py`, `review.py`, `workflow.py`, `pricing.py`, `tools/output.py`, `tools/repair.py`, `stt.py`), Pydantic settings, and 331 backend tests + 65 Playwright e2e specs. |
 
 ## Tech stack
 
@@ -26,7 +26,7 @@
 | Editor | **CodeMirror 6** (`@codemirror/*`, `@codemirror/search`) | `components/CodeView.tsx`. |
 | Markdown | **react-markdown** + `remark-gfm` + `rehype-highlight` | Streaming-aware in `tabs/chat/Markdown.tsx`. |
 | Icons | **lucide-react** | |
-| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (326), `e2e/` (64). |
+| Tests | **pytest** (+ `pytest-asyncio`), **Playwright** | `backend/tests/` (331), `e2e/` (65). |
 
 No ORM, no state framework on the server, no build step for the backend.
 
@@ -51,6 +51,7 @@ backend/salfa/
 ├── workflow.py                task plan helper: create/update/validate/render (no file store)
 ├── changes.py, diffutil.py    per-task baselines, diffs, hunks, accept/reject
 ├── review.py                  git review (status, working diff, branch compare, stashes, commits)
+├── stt.py                     local dictation model manager (pinned TinyASR English model + Silero VAD download, SHA-256 verify, status)
 ├── update.py                  self-update (git ff / GitHub Releases desktop installer + legacy binary/wheel, install, build, restart)
 ├── presets.py                 provider presets (+ model defaults heuristics)
 ├── util.py                    ids, hashing, token estimates, atomic writes, truncation
@@ -74,7 +75,7 @@ backend/salfa/
 ├── web.py, web_worker.py      free web access: ddgs/SearXNG search, SSRF-guarded extractor, HTML→markdown
 ├── server/                    app.py (FastAPI app, WS, terminal WS, SPA), api.py (all REST handlers), terminal.py (POSIX PTY / Windows ConPTY shell sessions for the task terminal)
 ├── builtin_skills/            6 read-only SKILL.md packages
-└── tests → backend/tests/     326 pytest tests
+└── tests → backend/tests/     331 pytest tests
 frontend/src/
 ├── main.tsx, App.tsx          entry; app shell, mobile bar (← back on phones → home list), routing between home / task view / pages
 ├── lib/                       types.ts, api.ts (fetch + token), ws.ts, store.ts (zustand), format.ts, settings.ts, langs.ts, attachments.ts (authenticated blob URL cache/download)
@@ -82,7 +83,7 @@ frontend/src/
 ├── tabs/                      TaskView, ChatTab, FilesTab, ChangesTab, ReviewTab, WorkflowTab, chat/{Composer, ApprovalCard, QuestionCard, ToolCard, Markdown, useSmoothText}
 ├── pages/                     ToolsPage, McpPage, AgentsPage, SkillsPage, MemoryPage, SettingsPage, settings/{ProvidersSettings, StatsSection, UpdateSection}
 └── styles/                    tokens.css, base.css, shell.css, chat.css, tabs.css, pages.css, dialogs.css, features.css
-e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (64 specs)
+e2e/                           Playwright config, start script + fixture repo, tests/app.spec.ts (65 specs)
 scripts/                       install.sh, run.sh, install.ps1, run.ps1, build-release.sh, build-desktop.sh, smoke-desktop.mjs, bump_version.py
 packaging/                     PyInstaller entry.py + salfa.spec for standalone binaries
 desktop/                       Electron shell (main.js) + electron-builder config + build/ icons (bundles the standalone binary)

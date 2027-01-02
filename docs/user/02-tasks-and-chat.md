@@ -135,11 +135,22 @@ dialog show the workspace folders).
   `<workflow-status>` blocks) is sent and no workflow is generated. Toggling rebuilds the
   prompt epoch immediately; an existing plan stays stored but inactive while off.
 
-The composer below the chat holds the message tools: the paperclip attachment button and
-**Queue / Steer** toggle on the left; the **model** and **effort** text controls on the right,
-just before Stop / Send. Both are flat, text-like controls (icon + label, no border,
-background, pill or chevron) — clicking either still opens its picker menu.
+The composer below the chat holds the message tools: the paperclip attachment button, the
+**microphone** dictation button and the **Queue / Steer** toggle on the left; the **model**
+and **effort** text controls on the right, just before Stop / Send. The model and effort
+controls are flat, text-like controls (icon + label, no border, background, pill or chevron)
+— clicking either still opens its picker menu.
 
+- **Dictation (microphone)** — tiny **mic** button next to the paperclip (shown when
+  Settings → Agent & compaction → Dictation is on). Click it once and speak: nothing is
+  inserted while recording (the button turns red/pulses). Click it again: the local TinyASR
+  English model (run offline via WebAssembly, no cloud) transcribes the clip and puts the
+  text into the draft at the end — so you can edit it before sending. Click the mic again
+  and dictate more: the new text is appended to what is already in the draft. It never
+  sends automatically. The model downloads once (~35 MB, English only) on first use and
+  lives in `<Salfa home>/stt/tinyasr/`; see
+  [Settings → Dictation](10-settings-reference.md#dictation) to download it ahead of time or
+  turn dictation off (hides the mic and releases the ~120 MB worker memory).
 - **Model control** — shows the model icon and the model name (`mock`, `deepseek-v4.1-flash`,
   …) as plain text; click it to switch provider/model for *this task*. Providers start
   collapsed in the picker: click a provider to expand its models, click another to switch

@@ -1,0 +1,12 @@
+TinyASR runtime + speech model notices
+======================================
+
+- TinyASR (https://github.com/dkaraush/tinyasr), revision
+  8fe38ebb62eb4a3e20956a19eebe41331d333bcf (pinned):
+  - web/tinyasr.wasm, web/tinyasr-relaxed.wasm — WebAssembly speech engine, Apache-2.0
+  - models/en.tzf.gz — English speech model (33.7 MiB gzipped), Apache-2.0
+  - models/silero_vad.onnx.gz — Silero VAD (MIT), shipped with TinyASR
+- Hugging Face hub copy: https://huggingface.co/TelegramMessenger/TinyASR
+- The model files are downloaded once to <Salfa home>/stt/tinyasr/ and verified by SHA-256
+  before use; audio is recorded and transcribed locally in this browser/Electron window.
+- Full Apache-2.0 license text: LICENSE-TinyASR.txt (TinyASR upstream LICENSE).

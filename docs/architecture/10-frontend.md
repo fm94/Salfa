@@ -22,14 +22,19 @@ frontend/src/
 ├── App.tsx               boot gate → ConnectScreen | shellwrap with DesktopTitleBar (Electron only) + app (Sidebar, mobilebar, HomeScreen on phones / Landing on desktop, StatusBar, Toasts, NewTaskDialog); tracks `matchMedia('(max-width: 860px)')` → `store.setMobile`
 ├── lib/
 │   ├── types.ts          shared TS types mirroring the API (Task, Message, Approval, Question, ChangesData, SettingsData, Workflow…)
-│   ├── api.ts            typed fetch client (`api.*`), token header, ApiError
+│   ├── api.ts            typed fetch client (`api.*`), token header, ApiError (incl. `requestBuffer` for STT model bytes)
 │   ├── ws.ts             WebSocket client with auto-reconnect (+ synthetic __reconnected event); detaches old socket handlers so late close events cannot drop a new connection
 │   ├── store.ts          zustand store: all client state + event reducer + actions
 │   ├── attachments.ts    authenticated blob fetch → bounded LRU of object URLs (`useAttachmentUrl`, 32 entries / 24 MB budget, ref-counted leases while displayed, evicted URLs revoked; `openAttachment` uses an ephemeral 60 s URL), `downloadAttachment`/`formatBytes` (shared `lib/format.ts`)
-│   ├── settings.ts       theme/accent/density application (CSS variables, document classes)
+│   ├── settings.ts       theme/accent/density application (CSS variables, document classes) + unloads the STT worker when `stt.enabled` turns off
+│   ├── stt.ts            local dictation client: `startMicCapture()` (getUserMedia + `/stt/pcm-worklet.js` AudioWorklet resampling to 16 kHz mono Float32 chunks), `prewarmStt()`, `transcribeStt(pcm)` / `unloadStt()` around the single `/stt/tinyasr-worker.js` worker; worker/model loaded on first mic use, unloaded when dictation is disabled
 │   ├── format.ts         fmtTokens, fmtCost, fmtPercent, formatBytes, relativeTime, cls…
 │   └── langs.ts          CodeMirror language map by extension
 ├── assets/fonts/        great-vibes-salfa.woff2 (Great Vibes subset for the "Salfa" wordmark, SIL OFL) + OFL-GreatVibes.txt
+├── public/stt/          TinyASR runtime + notices copied verbatim by Vite to `/stt/`:
+│                        tinyasr-worker.js (init/load/transcribe protocol, `tinyasr_file_*` full-context pass),
+│                        pcm-worklet.js (16 kHz mono PCM resampler), tinyasr.wasm + tinyasr-relaxed.wasm (1 MB each),
+│                        LICENSE-TinyASR.txt + NOTICE.txt (Apache-2.0; pinned revision 8fe38eb)
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
@@ -57,7 +62,7 @@ frontend/src/
 │   ├── NotesTab.tsx      lazy-loaded per-task note list (`notes-tab`): composer (`notes-input`, Ctrl/Cmd+Enter, `notes-add`), cards (`note-item`, `note-text`, `note-edit` → inline `note-edit-input`/`note-save`/`note-cancel`, `note-delete`), empty state (`notes-empty`); notes live on `task.notes` and are never sent to the model
 │   ├── Pull-request dialog in TaskView: repository selector + PR URL only (`pr-url`) — the title is inferred from `/pull/<number>` (`#123`), no label field; `api.addPr({root, url})`
 │   ├── ChatTab.tsx       message list grouped into user turns (`data-testid="turn"`): each turn renders one collapsed TurnThinking section (all rounds: reasoning, intermediate text, tool cards — `ui.chat_detail`: everything / thinking / answer), pending ApprovalCard/QuestionCard (never collapsed) and the clean answer (AnswerMessage). ActiveTurnThinking subscribes to the live stream only for the active turn and renders its in-progress round inside the same section (single "Thinking" header; round count grows on completion); LiveSlot renders the streaming answer text (LiveText, `live-message`/`live-text`) plus `LiveRevealStart` for the smooth reveal handoff, and in Answers-only mode a `thinking-line`. User bubbles strip `<attachments>`/refs/workflow blocks, render `UserAttachments` and carry a copy button (`copy-user-message`, clipboard helper with fallback) that copies the cleaned prompt; assistant/tool messages render `meta.images` via `GeneratedImages` and strip `MEDIA:`/local-markdown tokens (`stripEmbeddedImages`); internal nudges hidden, error banner, empty state (quick / task)
-│   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining; tasks only) + paperclip menu (`composer-attach` → `composer-attach-menu` with **Insert image** / **Insert file**; hidden `composer-file-input` whose accept is set per choice) with paste/drop, upload progress/errors, draft chips (`composer-attachment*`), attachment-only sends
+│   ├── chat/Composer.tsx    textarea + Queue|Steer + send/stop + pending chips + @mention popup (#symbol chaining; tasks only) + paperclip menu (`composer-attach` → `composer-attach-menu` with **Insert image** / **Insert file**; hidden `composer-file-input` whose accept is set per choice) with paste/drop, upload progress/errors, draft chips (`composer-attachment*`), attachment-only sends; **dictation mic** (`composer-mic`, rendered only when `settings.stt.enabled`): click starts MediaRecorder-free WebAudio capture (`data-recording="1"`, red pulse), second click stops + inserts/appends the local TinyASR transcript into the draft without sending, busy spinner while loading/transcribing; task switch/unmount/settings-off cancel the mic
 │   ├── chat/ApprovalCard.tsx  preview (DiffView/command), Allow / Always allow / Deny…, expand/collapse
 │   ├── chat/QuestionCard.tsx  question + option buttons / free text / dismiss
 │   ├── chat/ToolCard.tsx      collapsible tool call card (name, args, status, output); `subagent` cards use the Bot icon and show the delegated description; `process_manage` uses the list icon; renders `meta.images` (`tool-generated-image`) inline for screenshot results
@@ -76,7 +81,7 @@ frontend/src/
 │   ├── AgentsPage.tsx    agent cards + edit modal (profile, soul, model/effort/approval, tool/MCP/custom/skill ChipSelects, memory)
 │   ├── SkillsPage.tsx    skill cards (origin badges, toggle, view/edit/delete, install) + edit modal + "Create with assistant" modal
 │   ├── MemoryPage.tsx    MEMORY.md/USER.md segmented editor + budget meter + history + Learnings inbox (filters, apply/dismiss/undo)
-│   ├── SettingsPage.tsx  sections: general, stats (StatsSection), providers (ProvidersSettings), models/auxiliary, agent&compaction, subagents (enabled switch + max parallel 1–10 + Save), approvals,
+│   ├── SettingsPage.tsx  sections: general, stats (StatsSection), providers (ProvidersSettings), models/auxiliary, agent&compaction (AgentSection + WebSection + DictationSection + DebugSection), subagents (enabled switch + max parallel 1–10 + Save), approvals,
 │   │                     context&learning, appearance, backend, update, about
 │   └── settings/ProvidersSettings.tsx  provider cards, add/edit modal, presets grid, test, discover-models picker, Copilot auth panel
 │       settings/StatsSection.tsx · settings/UpdateSection.tsx  statistics and self-update sections
@@ -603,6 +608,7 @@ old canvas/stage editor, its CSS and the `workflowsVersion` store counter were r
   `terminal-new-tab`, `terminal-session`, `terminal-host`, `terminal-clear`,
   `terminal-restart`, `terminal-collapse`, `model-provider-toggle`,
   `model-provider-models`, `discover-select-all`, `discover-deselect-all`, `desktop-titlebar`,
+  `composer-mic`, `stt-enabled`, `stt-status`, `stt-install`,
   `window-minimize`, `window-maximize`, `window-close`.
 - Attachment test ids: `composer-attach`,
   `composer-attach-menu`, `composer-insert-image`, `composer-insert-file`,

@@ -5,7 +5,7 @@ import type {
   ReviewDiff, ReviewStatus, SettingsData, SkillInfo, TaskDetail, Task, Preset, ProcessInfo,
   SearchResponse, DiscoveredModel, UpdateStatus, UpdateApplyResult, StatsData,
   SymbolInfo, SkillAssistResult, CopilotDevice, CopilotPoll, WorkspaceRoot,
-  DebugEntry, DebugEntryMeta,
+  DebugEntry, DebugEntryMeta, STTStatus,
 } from './types';
 
 export class ApiError extends Error {
@@ -96,6 +96,26 @@ function buildApi(getTarget: () => ApiTarget) {
     return resp.blob();
   }
 
+  async function requestBuffer(path: string): Promise<ArrayBuffer> {
+    const target = getTarget();
+    let resp: Response;
+    try {
+      resp = await fetch(target.baseUrl + path, { headers: { 'x-salfa-token': target.token } });
+    } catch {
+      throw new ApiError(0, 'Cannot reach the Salfa backend. Is `salfa serve` running?');
+    }
+    if (!resp.ok) {
+      const text = await resp.text();
+      let detail = text;
+      try {
+        const data = JSON.parse(text);
+        detail = typeof data?.detail === 'string' ? data.detail : text;
+      } catch { /* keep text */ }
+      throw new ApiError(resp.status, detail || `Request failed (${resp.status})`);
+    }
+    return resp.arrayBuffer();
+  }
+
   const get = <T,>(path: string) => request<T>('GET', path);
   const post = <T,>(path: string, body?: unknown) => request<T>('POST', path, body ?? {});
   const put = <T,>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {});
@@ -111,6 +131,9 @@ function buildApi(getTarget: () => ApiTarget) {
   // settings
   getSettings: () => get<SettingsData>('/api/settings'),
   patchSettings: (patchBody: Record<string, unknown>) => patch<SettingsData>('/api/settings', patchBody),
+  sttStatus: () => get<STTStatus>('/api/stt/status'),
+  sttInstall: () => post<STTStatus>('/api/stt/install'),
+  sttAsset: (name: string) => requestBuffer(`/api/stt/asset/${encodeURIComponent(name)}`),
   getClientServers: () => get<ClientServerRegistry>('/api/client-servers'),
   putClientServers: (body: { active_id: string; profiles: unknown[] }) => put<ClientServerRegistry>('/api/client-servers', body),
   testProvider: (pid: string, model?: string) => post<{ ok: boolean; message: string; latency_ms: number; fetched_models: string[] }>(`/api/providers/${encodeURIComponent(pid)}/test`, model ? { model } : {}),

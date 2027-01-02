@@ -17,6 +17,17 @@ for prereleases. The version has a single source of truth — `__version__` in
   creates/maintains the plan. Off: none of them are sent, workflow tool calls are rejected and
   no workflow is generated. Toggling rebuilds the prompt epoch immediately; the Workflow tab
   explains the off state and disables *Ask agent to create plan*.
+- **Local dictation (TinyASR English)** — a small microphone button in every task and quick-chat
+  composer starts recording on the first click (nothing is inserted while you speak) and, on the
+  second click, transcribes the recording and appends the text to the current draft so you can
+  edit it before sending; dictating again appends another utterance. The engine is
+  **TinyASR** (English model, 33.7 MiB, Apache-2.0) running fully offline as WebAssembly in a
+  browser/Electron worker — audio never leaves the device, no API key or external provider is
+  needed. The backend downloads/verifies the pinned model once to `<Salfa home>/stt/tinyasr/`
+  (`/api/stt/status`, `/api/stt/install`, `/api/stt/asset/{name}`); the Settings → Agent &
+  compaction **Dictation** toggle hides the mic and unloads the worker/model memory (~120 MB)
+  when off. CSP adds `'wasm-unsafe-eval'`, `Permissions-Policy` allows same-origin microphone,
+  and the Electron shell permits audio capture for the local app.
 - **Per-chat skills picker** — a **Skills** dropdown in the task/quick-chat header lists every
   skill with a checkbox (`task.skills_enabled`, JSON list or `null`). Only selected skills
   enter the `# Skill index` (name + description, never full bodies) and `skill_view` enforces

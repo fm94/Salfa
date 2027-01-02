@@ -83,6 +83,7 @@ export interface SettingsData {
   context: ContextSettings;
   web: WebSettings;
   debug: DebugSettings;
+  stt: { enabled: boolean; language: 'en' };
   mcp_servers: Record<string, McpServerConfig>;
   ui: { theme: 'dark' | 'light'; accent: string; density: 'comfortable' | 'compact'; status_bar: string[]; chat_detail: 'everything' | 'thinking' | 'answer' };
   update: UpdateSettings;
@@ -119,6 +120,19 @@ export interface DebugSettings {
   enabled: boolean;
   max_entries: number;
   max_chars: number;
+}
+
+export interface STTStatus {
+  enabled: boolean;
+  installed: boolean;
+  downloading: boolean;
+  bytes: number;
+  total: number;
+  error: string;
+  language: string;
+  model: string;
+  note: string;
+  download_mb: number;
 }
 
 export interface StatsBucket {

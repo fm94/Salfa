@@ -42,7 +42,10 @@ home screen). A new conversation opens immediately:
 - The **model** and **effort** controls sit in the composer footer on the right, just
   before Send, as flat icon+text controls (model icon + name; light bulb + `default` / `off`
   / `low` / `high` / `max`) — click them to switch provider/model/effort per chat if you
-  like. The composer has no “Enter to send / Shift+Enter” hint line.
+  like. The **microphone** dictation button also works in quick chats (first click starts
+  recording, second click inserts the local TinyASR transcript into the draft and further
+  clicks append to it; see [Tasks & chat](02-tasks-and-chat.md) and Settings → Dictation).
+  The composer has no “Enter to send / Shift+Enter” hint line.
 - The status bar shows the session **cost** for quick chats exactly as for tasks (see
   [Tasks & chat → Session cost](02-tasks-and-chat.md#session-cost)).
 - A new quick chat starts with the placeholder title **Quick chat** and is auto-titled from

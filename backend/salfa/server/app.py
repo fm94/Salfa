@@ -103,7 +103,9 @@ def _websocket_origin_allowed(websocket: WebSocket) -> bool:
 
 
 def _csp(nonce: str = "") -> str:
-    script = "'self'" + (f" 'nonce-{nonce}'" if nonce else "")
+    # 'wasm-unsafe-eval' lets the local TinyASR WebAssembly dictation engine instantiate;
+    # it does not enable JavaScript eval.
+    script = "'self' 'wasm-unsafe-eval'" + (f" 'nonce-{nonce}'" if nonce else "")
     return (
         "default-src 'self'; "
         f"script-src {script}; "
@@ -169,7 +171,7 @@ def create_app(rt: Runtime, *, dist_dir: Path | None = None) -> FastAPI:
         headers.setdefault("X-Content-Type-Options", "nosniff")
         headers.setdefault("X-Frame-Options", "DENY")
         headers.setdefault("Referrer-Policy", "no-referrer")
-        headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
         headers.setdefault("Content-Security-Policy", _csp(getattr(request.state, "csp_nonce", "")))
         return response
 

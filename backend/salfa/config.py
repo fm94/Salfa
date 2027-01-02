@@ -217,6 +217,13 @@ class DebugSettings(_Model):
     max_chars: int = 400_000    # cap per stored request/response JSON payload
 
 
+class STTSettings(_Model):
+    """Local dictation in the composer (TinyASR English model, runs in the UI worker)."""
+
+    enabled: bool = True
+    language: Literal["en"] = "en"  # English only for now
+
+
 # ---------------------------------------------------------------------------
 # MCP servers
 # ---------------------------------------------------------------------------
@@ -290,6 +297,7 @@ class Settings(_Model):
     context: ContextSettings = Field(default_factory=ContextSettings)
     web: WebSettings = Field(default_factory=WebSettings)
     debug: DebugSettings = Field(default_factory=DebugSettings)
+    stt: STTSettings = Field(default_factory=STTSettings)
     mcp_servers: dict[str, MCPServerSettings] = Field(default_factory=dict)
     ui: UISettings = Field(default_factory=UISettings)
     update: UpdateSettings = Field(default_factory=UpdateSettings)

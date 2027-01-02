@@ -375,11 +375,19 @@ if (!gotLock) {
     cleanupOldUpdateDirs();
     registerWindowIpc();
     registerUpdateIpc();
-    // The UI only needs clipboard writes; deny camera, mic, geolocation, notifications, etc.
+    // The UI needs clipboard writes and the microphone for local dictation; deny camera,
+    // geolocation, notifications, etc.
     try {
       const allowed = new Set(['clipboard-sanitized-write']);
-      session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(allowed.has(permission)));
-      session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+      session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+        if (permission === 'media') {
+          const types = (details && details.mediaTypes) || [];
+          callback(types.length === 0 || types.includes('audio'));
+          return;
+        }
+        callback(allowed.has(permission));
+      });
+      session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media' || allowed.has(permission));
     } catch { /* older Electron: webPreferences guards still apply */ }
     buildMenu();
     try {

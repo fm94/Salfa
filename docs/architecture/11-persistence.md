@@ -70,6 +70,9 @@ text and reads always scope by it.
 ├── snapshots/            per-task baselines for non-git working directories
 │   └── <task_id>/        manifest.json + copies of the baseline files
 ├── bin/                  CLI shims put on the agent's PATH: salfa (POSIX) / salfa.cmd (Windows)
+├── stt/tinyasr/          local dictation model files downloaded once and verified by SHA-256:
+│                         en.tzf (TinyASR English, 33.7 MiB model) + silero_vad.onnx; served
+│                         only while Settings.stt.enabled is on; audio never stored here
 └── logs/                 empty by default; restart.log from self-update restarts
 ```
 
@@ -81,7 +84,7 @@ writes outside the home (and the working directories of tasks, through tools).
 - **`config.yaml`** mirrors the `Settings` Pydantic model: `server`, `model` (default
   provider/model), `auxiliary` (title/compaction/reflection overrides), `providers` (dict),
   `agent`, `approvals`, `learning`, `memory`, `skills`, `standards`, `context`, `web`, `debug`,
-  `mcp_servers`, `ui`, `update`, `migrations` (`list[str]`: one-shot migrations already
+  `stt` (`enabled`, `language: en`), `mcp_servers`, `ui`, `update`, `migrations` (`list[str]`: one-shot migrations already
   applied, e.g. `commandcode-zdr`). `SettingsManager.load()` reads it (creating defaults on
   first run) and runs pending migrations (`_migrate()`), writing the file back when
   something changed; `sm.patch(partial)` deep-merges and writes atomically, emitting

@@ -11,7 +11,7 @@ the whole settings object, so hand edits made while the server runs can be overw
 | Statistics | Token usage, cost, cache hit rate, tasks, learning over time |
 | Providers | Endpoints, keys, models |
 | Models & auxiliary | Default model + per-purpose routing |
-| Agent & compaction | Loop, shell, context compaction |
+| Agent & compaction | Loop, shell, compaction, web access, dictation |
 | Subagents | Delegation switch and max parallel subagents (default 3, max 10) |
 | Approvals | Modes and allow rules |
 | Context & learning | Context injection, standards, memory, skills, learning |
@@ -121,6 +121,26 @@ how they work.
 Config-file-only keys (no GUI field, edit `config.yaml` and restart): `web.search_engines`
 (`auto` or a comma list such as `brave,duckduckgo,startpage,yahoo,mojeek`), `web.region`
 (`us-en`, `de-de`, …) and `web.safesearch` (`on` · `moderate` · `off`).
+
+### Dictation
+
+The card *Dictation — local speech to text* controls the composer’s microphone button.
+
+| Setting | Key | Default |
+| --- | --- | --- |
+| Enable dictation | `stt.enabled` | on |
+| Language | `stt.language` | `en` (English only for now) |
+
+TinyASR runs fully offline inside the browser/Electron window as a WebAssembly worker — audio
+never leaves the device and no API key or external provider is involved. The English model
+(33.7 MiB gzipped, ~40 MB on disk) is downloaded once to `<Salfa home>/stt/tinyasr/` and
+verified by SHA-256; the card shows whether it is installed, downloading (with live progress)
+or failed, with a **Download English model** / **Retry download** button. Clicking the mic in
+the composer also starts the download automatically if the model is missing. While the worker
+is loaded it uses roughly 120 MB of RAM; turning **Enable dictation** off immediately hides
+the mic button and terminates the worker to release that memory (the model stays on disk).
+The mic button needs a secure context — the desktop app, `http://127.0.0.1` / `localhost`;
+plain-HTTP LAN addresses are blocked by the browser’s microphone policy.
 
 ### Debug
 

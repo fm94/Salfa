@@ -250,6 +250,40 @@ async def _finish_update_restart(rt) -> None:
     os._exit(0)
 
 
+@router.get("/stt/status", dependencies=[Depends(require_auth)])
+async def stt_status(request: Request, response: Response) -> dict[str, Any]:
+    rt = rt_of(request)
+    response.headers["Cache-Control"] = "no-store"
+    return rt.stt.status(enabled=bool(rt.sm.settings.stt.enabled))
+
+
+@router.post("/stt/install", dependencies=[Depends(require_auth)])
+async def stt_install(request: Request, response: Response) -> dict[str, Any]:
+    rt = rt_of(request)
+    response.headers["Cache-Control"] = "no-store"
+    if not rt.sm.settings.stt.enabled:
+        raise _bad("Dictation is disabled in Settings.")
+    rt.stt.start_install()
+    return rt.stt.status(enabled=True)
+
+
+@router.get("/stt/asset/{name}", dependencies=[Depends(require_auth)])
+async def stt_asset(request: Request, name: str):
+    rt = rt_of(request)
+    if not rt.sm.settings.stt.enabled:
+        raise HTTPException(status_code=403, detail="Dictation is disabled in Settings.")
+    path = rt.stt.asset_path(name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Unknown speech model file.")
+    try:
+        await rt.stt.ensure_models()
+    except Exception as exc:  # noqa: BLE001 - surface download/verify failures as 503
+        raise HTTPException(status_code=503, detail=f"Speech model download failed: {exc}") from exc
+    if not path.is_file():
+        raise HTTPException(status_code=503, detail="Speech model file is missing.")
+    return FileResponse(path, media_type="application/octet-stream", headers={"Cache-Control": "private, max-age=3600"})
+
+
 @router.post("/system/restart", dependencies=[Depends(require_auth)])
 async def restart_backend(request: Request) -> dict[str, Any]:
     """Restart this backend process in place on the same host/port."""
