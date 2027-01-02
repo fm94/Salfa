@@ -28,8 +28,8 @@ for prereleases. The version has a single source of truth — `__version__` in
   section (its own nav entry) turns dictation off to hide the mic and unload the worker/model
   memory (~120 MB). CSP adds `'wasm-unsafe-eval'`, `Permissions-Policy` allows same-origin
   microphone, and the Electron shell permits audio capture for the local app. The mic sits
-  just left of Send; model/effort composer controls share the same font and the Send button
-  is a plain round accent button (no gradient).
+  just left of Send; model/effort composer controls share the same font and color (`--text-2`)
+  and the Send button is a plain round accent button (no gradient).
 - **Per-chat skills picker** — a **Skills** dropdown in the task/quick-chat header lists every
   skill with a checkbox (`task.skills_enabled`, JSON list or `null`). Only selected skills
   enter the `# Skill index` (name + description, never full bodies) and `skill_view` enforces
@@ -47,8 +47,9 @@ for prereleases. The version has a single source of truth — `__version__` in
 ### Changed
 
 - **Composer polish + own Dictation settings section** — the dictation mic moved next to the
-  Send button (immediately left of it), model name and effort level now use the same font,
-  and the Send button is a simple round accent button without the old gradient. Dictation
+  Send button (immediately left of it), model name and effort level now use the same font
+  and color (brighter `--text-2`, hover `--text`), and the Send button is a simple round accent
+  button without the old gradient. Dictation
   moved out of Agent & compaction into its own **Settings → Dictation** section, and the
   page no longer crashes when connected to an older backend that does not send `stt`
   settings (it hides the mic and shows a restart hint instead).

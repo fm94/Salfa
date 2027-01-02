@@ -1920,7 +1920,7 @@ test('composer: reasoning effort can be changed mid-chat and persists', async ({
       const el = document.querySelector(sel);
       if (!el) return null;
       const s = getComputedStyle(el);
-      return { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight };
+      return { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight, color: s.color };
     };
     return {
       model: look('.composer-textpick--model .composer-textpick__label'),
