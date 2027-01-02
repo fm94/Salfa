@@ -93,6 +93,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
   // Missing settings.stt means the connected backend predates dictation; keep the mic hidden
   // instead of crashing or calling endpoints that do not exist yet.
   const sttEnabled = useStore((s) => s.settings?.stt?.enabled === true);
+  const micNeedsHttps = typeof window !== 'undefined' && window.isSecureContext === false;
   const quick = task.kind === 'quick';
   const running = task.status === 'running' || task.status === 'awaiting_approval' || task.status === 'awaiting_input';
 
@@ -305,7 +306,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
       // Warm the worker and model while the user speaks so the stop usually transcribes at once.
       void prewarmStt().catch(() => undefined);
     } catch (err) {
-      toast('error', 'Microphone unavailable', (err as Error).message || 'Could not start recording.');
+      toast('error', micNeedsHttps ? 'Dictation needs HTTPS' : 'Microphone unavailable', (err as Error).message || 'Could not start recording.');
     } finally {
       if (activeTaskRef.current === taskId) setOpeningMic(false);
     }
@@ -680,7 +681,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
               <button
                 type="button"
                 className={cls('iconbtn composer__mic', recording && 'is-recording')}
-                title={recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
+                title={micNeedsHttps ? 'Dictation needs HTTPS — open Salfa via https:// or localhost (the desktop app)' : recording ? 'Stop dictation and insert the text' : transcribing ? 'Transcribing…' : 'Dictate (click to start, click again to insert)'}
                 aria-label={recording ? 'Stop dictation' : 'Start dictation'}
                 aria-pressed={recording}
                 onClick={() => void toggleDictation()}
@@ -688,6 +689,7 @@ export function Composer({ task, detail }: { task: Task; detail: DetailState }) 
                 data-testid="composer-mic"
                 data-recording={recording ? '1' : '0'}
                 data-busy={openingMic || transcribing ? '1' : '0'}
+                data-secure={micNeedsHttps ? '0' : '1'}
               >
                 {openingMic || transcribing ? <Loader2 size={15} className="spin" /> : <Mic size={15} />}
               </button>

@@ -256,6 +256,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
         print(f"  Listening on {host}:{port} (remote clients sign in with the token above)")
         print("  Security: this is plain HTTP — use a trusted network/VPN or a TLS reverse proxy;")
         print("            anyone with the token can read files and run commands on this host.")
+        print("  Dictation: browsers only allow microphones on HTTPS/localhost. For phones/Mac")
+        print("             open Salfa over HTTPS (e.g. `tailscale serve --bg 8788`) or use the desktop app.")
     print()
     if not args.no_open and not os.environ.get("SALFA_NO_OPEN"):
         try:

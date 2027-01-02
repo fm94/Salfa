@@ -194,6 +194,17 @@ database, config, frontend build, token and reports readable answers.
 - **No microphone button in the composer** — dictation is turned off in Settings →
   Dictation (`stt.enabled: false`); turn it on and the mic returns. If the Dictation section
   says it is unavailable, the backend predates dictation — restart Salfa.
+- **“Dictation needs HTTPS” / “Microphone capture needs the local app or a secure page”** —
+  browsers only expose the microphone on a secure origin: `https://…`,
+  `http://localhost` / `http://127.0.0.1`, or the Salfa desktop app. Opening Salfa from a Mac
+  or iPhone at `http://<LAN-IP>:8788` or `http://100.x.y.z:8788` (Tailscale IP) is plain HTTP,
+  so the browser blocks `getUserMedia` before Salfa can request permission. Use an HTTPS
+  address for those devices: with Tailscale on the host **and** phone/Mac, enable HTTPS
+  Serve for the tailnet once (Tailscale admin link shown by `tailscale serve --bg 8788`), run
+  `tailscale serve --bg 8788`, then open `https://<host>.<tailnet>.ts.net/` and sign in with
+  the Salfa token; or put Salfa behind an HTTPS reverse proxy (Caddy/nginx with a trusted
+  certificate). On the Mac you can also use the Salfa desktop app (it serves localhost).
+  Allow microphone access in the OS/browser once the page is on HTTPS.
 - **“Microphone permission was denied” / no microphone** — allow microphone access for the
   app (macOS: System Settings → Privacy & Security → Microphone; Windows: Settings → Privacy
   & security → Microphone; Linux: system recorder permission for Electron/Chromium) and check

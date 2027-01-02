@@ -53,6 +53,11 @@ for prereleases. The version has a single source of truth — `__version__` in
   moved out of Agent & compaction into its own **Settings → Dictation** section, and the
   page no longer crashes when connected to an older backend that does not send `stt`
   settings (it hides the mic and shows a restart hint instead).
+- **HTTPS guidance for network dictation** — the microphone error now says explicitly that
+  the page is on plain HTTP and browsers require HTTPS/localhost, the remote-server banner
+  and docs point to `tailscale serve --bg 8788` (trusted HTTPS for Mac/iPhone on the same
+  tailnet) or an HTTPS reverse proxy, and the mic button marks insecure pages with an
+  explanatory tooltip.
 - **Composer model/effort controls are plain text** — the model and effort pickers in the
   composer footer no longer look like bordered pills/buttons: they show only an icon + text
   (model icon + model name; light bulb + lowercase `default` / `off` / `low` / `high` /

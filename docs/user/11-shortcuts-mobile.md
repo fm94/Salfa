@@ -68,6 +68,13 @@ The GUI is responsive; below **860 px** width it switches to a phone layout:
    (`~/.salfa/token`).
 2. On the phone (same Wi-Fi / LAN / VPN), open `http://<computer-ip>:8788`. The sign-in screen
    asks for the token — paste it once, the browser stores it.
+   For **dictation** on a phone (or a Mac browser over the network) the page must be served
+   over HTTPS — browsers block microphones on plain HTTP. With Tailscale on both ends:
+   enable HTTPS Serve for the tailnet once (running `tailscale serve --bg 8788` prints the
+   admin link if it is off), run `tailscale serve --bg 8788` on the host, and open
+   `https://<host>.<tailnet>.ts.net/` on the phone/Mac (sign in once with the same token).
+   Alternatively use an HTTPS reverse proxy with a trusted certificate, or the desktop app
+   on the Mac.
 3. The backend must be reachable through your firewall for port 8788 (and keep the computer
    awake). Only expose it on networks you trust — the token grants shell access to your
    projects.

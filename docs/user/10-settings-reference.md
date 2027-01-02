@@ -141,8 +141,12 @@ or failed, with a **Download English model** / **Retry download** button. Clicki
 the composer also starts the download automatically if the model is missing. While the worker
 is loaded it uses roughly 120 MB of RAM; turning **Enable dictation** off immediately hides
 the mic button and terminates the worker to release that memory (the model stays on disk).
-The mic button needs a secure context — the desktop app, `http://127.0.0.1` / `localhost`;
-plain-HTTP LAN addresses are blocked by the browser’s microphone policy.
+The mic button needs a secure context — the desktop app, `http://127.0.0.1` / `localhost`, or
+an `https://` address. Plain-HTTP LAN/Tailscale addresses are blocked by the browser’s
+microphone policy; with Tailscale on the host and client, `tailscale serve --bg 8788` exposes
+Salfa over trusted HTTPS (`https://<host>.<tailnet>.ts.net/`) that phones and Macs can use
+(enabling HTTPS Serve for the tailnet is a one-time admin click). Allow microphone access in
+the browser/OS the first time.
 
 ### Debug
 

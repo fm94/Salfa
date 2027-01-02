@@ -284,7 +284,12 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `pcm-worklet.js` resamples the device-rate mic to 16 kHz mono. `Composer.tsx` mic first click
   starts capture + prewarms worker/model, second click stops and appends transcript to the
   draft; never auto-sends. `applySettingsPatch` and a Composer effect terminate the worker on
-  `stt.enabled: false`. Required security plumbing: CSP `script-src 'self' 'wasm-unsafe-eval'`
+  `stt.enabled: false`. The mic needs a secure context: desktop app / localhost or HTTPS —
+  plain-HTTP LAN/Tailscale pages cannot call `getUserMedia` on Mac/iPhone (docs recommend
+  `tailscale serve --bg 8788`, which gives a trusted `https://<host>.<tailnet>.ts.net/` URL
+  once HTTPS Serve is enabled in the tailnet); Composer shows “Dictation needs HTTPS” with
+  the current origin, marks the mic `data-secure="0"` and uses a matching tooltip on
+  insecure pages. Required security plumbing: CSP `script-src 'self' 'wasm-unsafe-eval'`
   (plus nonce), `Permissions-Policy: camera=(), microphone=(self), geolocation=()`, Electron
   permission handlers allow `media` only with audio mediaTypes. e2e stubs
   `**/stt/tinyasr-worker.js` + `**/api/stt/asset/**` (page.route intercepts the worker script
