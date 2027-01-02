@@ -32,12 +32,12 @@ frontend/src/
 ├── components/
 │   ├── ui.tsx            Button, Input, Textarea, Select, Switch, Segmented, Badge, Card/SectionCard, Field,
 │   │                     Modal (portal), EmptyState, PageHeader, Toasts, InlineError, useDismissable
-│   ├── Sidebar.tsx       brand (Salfa mark + name, update badge, single **New** dropdown at the right of the brand row: `new-menu` → `new-task` / `new-quick-chat`; no version), search, grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + **agent name** (`task-agent`, tasks only) + PR badge (no model/status text), pages nav; spans the full window height (desktop only; hidden ≤ 860 px) — no connection/server chip
+│   ├── Sidebar.tsx       brand (Salfa mark + name, update badge, single **New** dropdown at the right of the brand row: `new-menu` → `new-task` / `new-quick-chat`; no version), search, grouped task lists (Quick chats / Tasks) with lifecycle/status icons + relative time + **agent name** (`task-agent`, tasks only) + PR badge (no model/status text), pages nav; stops above the status bar (desktop only; hidden ≤ 860 px) — no connection/server chip
 │   ├── HomeScreen.tsx    phone default view: clean Quick chats / Tasks list, New task / Quick chat buttons, search, page-menu icon → Pages sheet (Tools, MCP, Agents, Skills, Memory, Settings)
 │   ├── DesktopTitleBar.tsx custom frameless window chrome for Electron: drag region, centered title and our own minimize / maximize / close buttons on every platform (`window-minimize`, `window-maximize`, `window-close`) via `window.salfaDesktop` preload bridge; renders nothing in a browser
 │   ├── ServerSwitcher.tsx status-bar server chip + popover menu (first status-bar element, before the status pill); chip label Live (ws open) / Connected (REST up, socket connecting) / Reconnecting… (REST down)
 │   ├── AttachmentView.tsx inline `AttachmentImage`, `UserAttachments` (image thumbnails + file download chips), `GeneratedImages` (assistant/tool inline screenshots)
-│   ├── StatusBar.tsx     starts after the sidebar (bottom bar only under the main area); first element is ServerSwitcher (`server-switcher-statusbar`), then segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders; the app version (`app-version`, `vX.Y.Z`) at the far right
+│   ├── StatusBar.tsx     spans the full width along the bottom (`.app` grid area `status`, under sidebar + main area); first element is ServerSwitcher (`server-switcher-statusbar`), then segments per settings.ui.status_bar (default: status, branches, model, context, tokens, cache, cache_state, cost, latency); `sb-cache-state` = cold/hot/unknown from last_usage; BranchSwitcher dropdown for workspace folders; the app version (`app-version`, `vX.Y.Z`) at the far right
 │   ├── BranchSwitcher.tsx workspace-branch popover per task (`branch-switcher`, `branch-menu`, `branch-row`, GitHub links, refresh)
 │   ├── Landing.tsx       empty state when no task is selected
 │   ├── NewTaskDialog.tsx agent, workspace folders builder (add/browse/remove chips, first = main; +DirBrowser), provider/model, reasoning effort, approval, **Enable subagents** checkbox (`new-task-subagents`, checked by default; disabled/off when `settings.subagents.enabled` is false), title (tasks only — quick chats never open a dialog)
@@ -300,8 +300,9 @@ useLiveStore.streams[tid] ──▶ <LiveSlot taskId> ──▶ <LiveText> ─�
 - `TurnThinking` accepts `startedAt`/`durationMs` (task-level turn timing) and sums real
   per-message `usage` (input + output; cached in the tooltip) and tool-call count. Its
   collapsed header shows `Thinking`/`Thought`, `· N rounds`, then `turn-duration`,
-  `turn-tokens` (`6.8k tok`) and `turn-tools` (`2 tools`); there is no first-line reasoning
-  preview anymore. While active a 250 ms ticker updates `nowMs` so elapsed time ticks live.
+  `turn-tokens` (`6.8k tok`) and `turn-tools` (`2 tools`) separated by the same `·`
+  (`.reasoning__dot`) between each; there is no first-line reasoning preview anymore. While
+  active a 250 ms ticker updates `nowMs` so elapsed time ticks live.
 - `useLayoutEffect` on `detail.messages.length`/`liveActive`/pending counts keeps the scroll
   pinned to the bottom when `atBottom`; the LiveText `onGrow` callback scrolls during the
   reveal (only when `atBottomRef.current`).
@@ -678,8 +679,8 @@ pane on the right for the selected file (`changes-file-view`).
   quick chat through `apiFor(local)` while a remote server is active, then switches back and
   opens it).
 - UI: `components/ServerSwitcher.tsx` renders the status-bar `Live · <name>` chip as the
-  **first element of the status bar** (`server-switcher-statusbar`; the status bar starts
-  after the full-height sidebar, and the version `vX.Y.Z` is its last item); the old sidebar
+  **first element of the status bar** (`server-switcher-statusbar`; the status bar spans the
+  full width below the sidebar, and the version `vX.Y.Z` is its last item); the old sidebar
   chip and the removable `backend` status-bar segment are gone (`drop-statusbar-backend`
   migrates old configs);
   its portal-rendered popover opens upward and lists every server with status dot, URL/version, active check,

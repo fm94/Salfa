@@ -199,7 +199,8 @@ Default segments (`ui.status_bar`): **status**, **branches**, **model**, **conte
 **cache**, **cache_state**, **cost**, **latency**. The **server switcher** (active backend,
 click to switch/manage) is always the first element of the status bar (the old removable
 `backend` segment was removed by migration), and the app version is the last item on the
-right; the sidebar spans the full window height. The **branches** segment opens a dropdown listing every workspace folder with its repository,
+right; the status bar spans the full window width along the bottom and the sidebar stops
+above it. The **branches** segment opens a dropdown listing every workspace folder with its repository,
 current git branch, dirty state and a GitHub branch link when the repo has a github.com
 remote; branch info refreshes periodically and after task/file events. Quick chats have no
 branches segment.

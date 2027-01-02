@@ -1,6 +1,6 @@
 /* Chat tab: transcript (user / assistant / tool / approvals / questions), live stream, composer. */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowDown, Brain, Check, ChevronDown, ChevronRight, Copy, FileCode2, FileDiff, Loader2, RotateCcw, Sparkles, Terminal } from 'lucide-react';
 import { api } from '../lib/api';
 import { copyText } from '../lib/clipboard';
@@ -334,6 +334,24 @@ function TurnThinking({ rounds, answerSeq, showTools, active, live, startedAt, d
   const tag = roundCount > 1
     ? `${base} · ${roundCount} rounds`
     : (roundCount === 1 && thinkingActive ? `${base} · 1 round` : base);
+  const meta: { testId: string; title: string; text: string }[] = [];
+  if (durationText) {
+    meta.push({
+      testId: 'turn-duration',
+      title: active ? 'Elapsed time for this turn' : `Total time for this turn — all ${rounds.length} model round${rounds.length === 1 ? '' : 's'} and tool calls`,
+      text: durationText,
+    });
+  }
+  if (tokens > 0) {
+    meta.push({
+      testId: 'turn-tokens',
+      title: `Tokens this turn — input ${fmtNumber(usage.input)} (cached ${fmtNumber(usage.cached)}), output ${fmtNumber(usage.output)}`,
+      text: `${fmtTokens(tokens)} tok`,
+    });
+  }
+  if (toolCount > 0) {
+    meta.push({ testId: 'turn-tools', title: '', text: `${toolCount} tool${toolCount === 1 ? '' : 's'}` });
+  }
   return (
     <div
       className={cls('turn-thinking', thinkingActive && 'is-live', open && 'is-open')}
@@ -348,19 +366,12 @@ function TurnThinking({ rounds, answerSeq, showTools, active, live, startedAt, d
         <span className="reasoning__label">
           <span className="reasoning__tag">{tag}</span>
         </span>
-        {durationText && (
-          <span
-            className="reasoning__meta" data-testid="turn-duration"
-            title={active ? 'Elapsed time for this turn' : `Total time for this turn — all ${rounds.length} model round${rounds.length === 1 ? '' : 's'} and tool calls`}
-          >{durationText}</span>
-        )}
-        {tokens > 0 && (
-          <span
-            className="reasoning__meta" data-testid="turn-tokens"
-            title={`Tokens this turn — input ${fmtNumber(usage.input)} (cached ${fmtNumber(usage.cached)}), output ${fmtNumber(usage.output)}`}
-          >{fmtTokens(tokens)} tok</span>
-        )}
-        {toolCount > 0 && <span className="reasoning__meta" data-testid="turn-tools">{toolCount} tool{toolCount === 1 ? '' : 's'}</span>}
+        {meta.map((m, i) => (
+          <Fragment key={m.testId}>
+            {i > 0 && <span className="reasoning__dot" aria-hidden="true">·</span>}
+            <span className="reasoning__meta" data-testid={m.testId} title={m.title || undefined}>{m.text}</span>
+          </Fragment>
+        ))}
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
       </button>
       {open && (

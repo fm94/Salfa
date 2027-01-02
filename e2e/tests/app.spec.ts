@@ -700,8 +700,8 @@ test('task view: compact single-row header, composer pickers and sidebar New but
   expect(Math.abs(headerLayout.titleTop - headerLayout.controlsTop)).toBeLessThan(12);
   expect(headerLayout.titleRight).toBeLessThanOrEqual(headerLayout.controlsLeft + 2);
 
-  // layout: sidebar spans the full height; the status bar starts after the sidebar, with the
-  // server switcher as its first element and the version at the far right.
+  // layout: the status bar spans the full width along the bottom; the sidebar stops above it.
+  // The server switcher is the status bar's first element and the version is at the far right.
   const layout = await page.evaluate(() => {
     const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect();
     const status = document.querySelector('[data-testid="statusbar"]')!.getBoundingClientRect();
@@ -710,15 +710,19 @@ test('task view: compact single-row header, composer pickers and sidebar New but
     const app = document.querySelector('.app')!.getBoundingClientRect();
     const firstIsSwitcher = !!document.querySelector('[data-testid="statusbar"]')!.firstElementChild?.querySelector('[data-testid="server-switcher-statusbar"]');
     return {
-      appBottom: app.bottom, sidebarBottom: sidebar.bottom, sidebarRight: sidebar.right,
-      statusLeft: status.left, statusBottom: status.bottom, switcherLeft: switcher.left,
-      pillLeft: statusPill.left, firstIsSwitcher,
+      appLeft: app.left, appRight: app.right, appBottom: app.bottom,
+      sidebarBottom: sidebar.bottom, sidebarRight: sidebar.right,
+      statusLeft: status.left, statusRight: status.right, statusTop: status.top, statusBottom: status.bottom,
+      switcherLeft: switcher.left, pillLeft: statusPill.left, firstIsSwitcher,
     };
   });
   expect(layout.firstIsSwitcher).toBe(true);
-  expect(layout.sidebarBottom).toBeGreaterThanOrEqual(layout.statusBottom - 2);
-  expect(layout.sidebarBottom).toBeGreaterThanOrEqual(layout.appBottom - 2);
-  expect(layout.statusLeft).toBeGreaterThanOrEqual(layout.sidebarRight - 2);
+  // status bar runs edge to edge across sidebar + main area
+  expect(layout.statusLeft).toBeLessThanOrEqual(layout.appLeft + 2);
+  expect(layout.statusRight).toBeGreaterThanOrEqual(layout.appRight - 2);
+  // sidebar stops at the status bar instead of running to the bottom
+  expect(Math.abs(layout.sidebarBottom - layout.statusTop)).toBeLessThanOrEqual(2);
+  expect(layout.sidebarBottom).toBeLessThan(layout.appBottom - 10);
   expect(layout.switcherLeft).toBeLessThan(layout.pillLeft);
 
   // new header controls: workflow is off by default; the skills picker is present
@@ -1657,6 +1661,9 @@ test('turn header shows total time, tokens and tool count instead of the reasoni
   await expect(tt.getByTestId('turn-tokens')).toContainText('tok');
   // the token figure is the real model usage sum, and its tooltip breaks input/output down
   await expect(tt.getByTestId('turn-tokens')).toHaveAttribute('title', /input .*cached .*output/);
+  // meta items are separated by the same middle dot as "Thought · N rounds"
+  expect(await tt.locator('.reasoning__meta, .reasoning__dot').evaluateAll((els) => els.map((el) => (el.classList.contains('reasoning__dot') ? '·' : el.getAttribute('data-testid')))))
+    .toEqual(['turn-duration', '·', 'turn-tokens']);
 
   // tool turn: tools + total time and token usage are shown alongside "Thought"
   await send(page, 'mock:reads README.md|src/math.js');
@@ -1669,6 +1676,8 @@ test('turn header shows total time, tokens and tool count instead of the reasoni
   await expect(tt2.getByTestId('turn-tokens')).toContainText('tok');
   await expect(tt2.getByTestId('turn-duration')).toHaveText(/\d+(\.\d+)?(ms|s)|m/);
   await expect(tt2.getByTestId('turn-duration')).toHaveAttribute('title', /Total time for this turn/);
+  expect(await tt2.locator('.reasoning__meta, .reasoning__dot').evaluateAll((els) => els.map((el) => (el.classList.contains('reasoning__dot') ? '·' : el.getAttribute('data-testid')))))
+    .toEqual(['turn-duration', '·', 'turn-tokens', '·', 'turn-tools']);
 });
 
 test('web tools: listed on the Tools page and gated from Settings → Web access', async ({ page }) => {

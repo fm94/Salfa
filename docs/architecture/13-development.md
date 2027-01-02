@@ -241,10 +241,12 @@ the stamped `Date` line, no unstable ordering), update [03](03-prompt-and-contex
   `workflow-toggle` / `workflow-toggle-state` edits `workflow_enabled` (off by default) via
   `PATCH /api/tasks/{tid}`; both rebuild the epoch server-side. Quick chats show only the
   Skills dropdown.
-- **Clarify the shell layout (full-height sidebar, status bar)** — `.sidebar` spans both
-  grid rows; the status bar begins at the sidebar's right edge and its first child is
-  `ServerSwitcher` (`server-switcher-statusbar`); the version (`app-version`) is the last
-  status-bar item. e2e asserts the side-by-side geometry and the first-child order.
+- **Clarify the shell layout (full-width status bar)** — `.app` grid areas are
+  `"sidebar main"` / `"status status"`: the status bar spans the full width along the bottom
+  and the sidebar stops above it. Its first child is `ServerSwitcher`
+  (`server-switcher-statusbar`); the version (`app-version`) is the last status-bar item. e2e
+  asserts the edge-to-edge status bar, sidebar-bottom == status-top geometry and the
+  first-child order.
 - **Never hide tool token costs in the prompt** — the system prompt only names tools in
   prose; tool schema JSON lives exclusively in the request `tools` array (see
   [05](05-tools.md)); debug captures confirm `body.system` contains no schema definitions.

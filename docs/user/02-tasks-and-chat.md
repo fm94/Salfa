@@ -232,8 +232,8 @@ Footer (status bar) starts with the **server switcher** (the active backend chip
 Connected / Reconnecting… · server name, opening the server list), then task status,
 **workspace branches** (dropdown), context usage, cache rate, **cache state** (cold / hot),
 tokens in/out, **session cost** and latency; the software version (`vX.Y.Z`) sits at the far
-right. The sidebar spans the full window height and the status bar starts after it (so the
-bottom bar only runs under the main area, never under the sidebar). The **branches** dropdown
+right. The status bar spans the full width along the bottom (under both the sidebar and the
+main area), so the sidebar stops above it instead of running to the bottom edge. The **branches** dropdown
 lists every opened workspace folder with its repository, current branch, dirty-file count and
 a GitHub link when the folder has a `github.com` remote; it refreshes after runs and file
 changes (see [Workspace folders](05-workspace-references.md)). The cost segment is present
@@ -283,7 +283,9 @@ Messages, tool calls, approvals and questions all appear in one timeline:
   header no longer previews the thinking text; instead it shows the **total execution time**
   for the whole turn (model rounds, tool calls and waits together), the **number of tokens**
   used in that turn (real model usage, input + output; hover for the input/cached/output
-  breakdown) and the **number of tool calls**, right after the round count. Click it to expand
+  breakdown) and the **number of tool calls**, right after the round count and separated from
+  each other by the same middle dot (`·`) as `Thought · N rounds` (e.g.
+  `Thought · 3 rounds  1.4s · 8.2k tok · 4 tools`). Click it to expand
   the rounds (reasoning in dimmer, smaller text; each tool call as a card with its output).
   While the agent is working, the word **Thinking** appears once in that section's header and
   the elapsed time ticks live; the in-progress round sits inside the expanded section as
@@ -398,7 +400,7 @@ the additional folders can be changed via the API, `PATCH /api/tasks/{id}` with
 ## Status bar server chip
 
 The **first element of the status bar** is the server switcher (also shown when no task is
-open); the sidebar itself no longer has a server chip and runs the full window height. The
+open); the sidebar itself has no server chip and stops above the full-width status bar. The
 chip shows:
 
 - **Live · &lt;server&gt;** — REST API reachable and the live WebSocket is connected;

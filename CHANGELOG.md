@@ -26,15 +26,16 @@ for prereleases. The version has a single source of truth — `__version__` in
 - **Chat turn metrics** — the collapsed `Thought · N rounds` header now shows total execution
   time for the turn (wall time across model rounds, tools and waits; ticking live while
   active), real token usage (input + output, with cached/input/output breakdown in the
-  tooltip) and the number of tool calls; the first-line reasoning preview was removed.
+  tooltip) and the number of tool calls, separated by the same middle dot (`·`) as the round
+  count; the first-line reasoning preview was removed.
 - **Debug JSON syntax highlighting** — request/response/stream-event JSON in the Debug tab is
   highlighted (keys, strings, numbers, booleans/null, punctuation) without new dependencies.
 
 ### Changed
 
 - **Status bar layout** — the server switcher moved from the sidebar to the **first element
-  of the status bar** (before the status pill); the sidebar now spans the full window height
-  and the status bar starts after it. The status bar's right end shows the bare software
+  of the status bar** (before the status pill); the status bar spans the full width along the
+  bottom and the sidebar stops above it. The status bar's right end shows the bare software
   version (`vX.Y.Z`) instead of the prompt-epoch readout.
 - **Review tab folder dropdown** — lists only the folders loaded into the task (primary
   working directory + extra workspace folders), never recent locations; the arbitrary folder
